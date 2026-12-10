@@ -1,0 +1,288 @@
+import { hasPermission } from "@qualichain/domain";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { linkCharacteristicFormAction, unlinkCharacteristicFormAction } from "@/actions/reference";
+import { SubmitButton } from "@/components/submit-button";
+import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
+import { formatDate, formatNumber } from "@/lib/format";
+import { createTranslator, getLocale, type MessageKey, translateDynamic } from "@/lib/i18n";
+import { getCharacteristic, listLinkableProcessSteps } from "@/server/reference-services";
+import { requireRequestContext } from "@/server/session";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const CLASS_TONES: Record<string, string> = {
+  CC: "tone-red",
+  SC: "tone-amber",
+  KC: "tone-indigo",
+};
+
+const CONSUMER_MODULES: MessageKey[] = [
+  "module.apqp",
+  "module.amdec",
+  "module.pds",
+  "module.spc",
+  "module.ppap",
+];
+
+function numberOrDash(locale: "fr" | "en", value: number | null): string {
+  return value === null ? "—" : formatNumber(locale, value);
+}
+
+export default async function CharacteristicDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ linked?: string; unlinked?: string; error?: string }>;
+}) {
+  const context = await requireRequestContext();
+  const locale = await getLocale();
+  const t = createTranslator(locale);
+  const { id } = await params;
+  const query = await searchParams;
+
+  if (!hasPermission(context.actor.role, "reference:read")) {
+    return (
+      <AccessDenied
+        title={t("common.forbiddenTitle")}
+        body={t("common.forbiddenBody")}
+        backLabel={t("common.backToDashboard")}
+      />
+    );
+  }
+  if (!UUID_PATTERN.test(id)) {
+    notFound();
+  }
+
+  const characteristic = await getCharacteristic(context.db, context.actor, id);
+  if (!characteristic) {
+    notFound();
+  }
+
+  const canWrite = hasPermission(context.actor.role, "reference:write");
+  const linkableSteps = canWrite
+    ? await listLinkableProcessSteps(context.db, context.actor, characteristic.id)
+    : [];
+  const returnTo = `/reference/characteristics/${characteristic.id}`;
+  const unitSuffix = characteristic.unit ? ` ${characteristic.unit}` : "";
+
+  return (
+    <>
+      <PageHeader
+        eyebrow={`${characteristic.productCode} · ${characteristic.revision}`}
+        title={`${characteristic.code} — ${characteristic.name}`}
+        subtitle={characteristic.description ?? undefined}
+        actions={
+          <Link className="btn btn-secondary" href="/reference">
+            {t("reference.characteristics.back")}
+          </Link>
+        }
+      />
+
+      {query.linked ? <Alert tone="success">{t("reference.characteristics.linked")}</Alert> : null}
+      {query.unlinked ? (
+        <Alert tone="success">{t("reference.characteristics.unlinked")}</Alert>
+      ) : null}
+      {query.error ? (
+        <Alert tone="error">{translateDynamic(locale, `errors.${query.error}`)}</Alert>
+      ) : null}
+
+      <div className="split">
+        <div className="stack">
+          <Card
+            title={t("reference.characteristics.facts")}
+            actions={
+              <Badge tone={CLASS_TONES[characteristic.classCode] ?? "tone-slate"}>
+                {characteristic.classCode}
+              </Badge>
+            }
+          >
+            <dl className="detail-list">
+              <div>
+                <dt>{t("common.product")}</dt>
+                <dd>
+                  {characteristic.productCode} · {characteristic.productName}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("common.revision")}</dt>
+                <dd>{characteristic.revision}</dd>
+              </div>
+              <div>
+                <dt>{t("common.project")}</dt>
+                <dd>{characteristic.projectCode ?? characteristic.projectName ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>{t("common.site")}</dt>
+                <dd>{characteristic.siteName ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>{t("common.class")}</dt>
+                <dd>{characteristic.classLabel}</dd>
+              </div>
+              <div>
+                <dt>{t("common.symbol")}</dt>
+                <dd>
+                  {characteristic.customerSymbolCode
+                    ? `${characteristic.customerSymbolCode} · ${characteristic.customerSymbolLabel ?? ""}`
+                    : t("common.notSet")}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("common.unit")}</dt>
+                <dd>{characteristic.unit ?? t("common.notSet")}</dd>
+              </div>
+              <div>
+                <dt>{t("reference.form.characteristic.nominal")}</dt>
+                <dd>
+                  {numberOrDash(locale, characteristic.nominalValue)}
+                  {characteristic.nominalValue !== null ? unitSuffix : ""}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("reference.characteristics.limits")}</dt>
+                <dd>
+                  {numberOrDash(locale, characteristic.lowerLimit)} …{" "}
+                  {numberOrDash(locale, characteristic.upperLimit)}
+                  {characteristic.lowerLimit !== null || characteristic.upperLimit !== null
+                    ? unitSuffix
+                    : ""}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("common.createdAt")}</dt>
+                <dd>{formatDate(locale, characteristic.createdAt)}</dd>
+              </div>
+            </dl>
+          </Card>
+
+          <Card
+            title={t("reference.characteristics.linkedSteps")}
+            actions={
+              <Badge tone={characteristic.links.length > 0 ? "tone-green" : "tone-slate"}>
+                {t("reference.characteristics.links", { count: characteristic.links.length })}
+              </Badge>
+            }
+          >
+            {characteristic.links.length === 0 ? (
+              <EmptyState title={t("reference.characteristics.noLinkedSteps")} />
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>{t("common.process")}</th>
+                      <th>{t("common.sequence")}</th>
+                      <th>{t("common.step")}</th>
+                      <th>{t("reference.processes.element")}</th>
+                      {canWrite ? <th>{t("common.actions")}</th> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {characteristic.links.map((link) => (
+                      <tr key={link.id}>
+                        <td>
+                          <div className="entity-cell">
+                            <strong>{link.processCode}</strong>
+                            <span className="muted">{link.processName}</span>
+                          </div>
+                        </td>
+                        <td>{link.sequence}</td>
+                        <td>
+                          <div className="entity-cell">
+                            <span className="code-pill">{link.stepCode}</span>
+                            <span>{link.stepName}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <Badge tone="tone-slate">{link.elementCount}</Badge>
+                        </td>
+                        {canWrite ? (
+                          <td>
+                            <form action={unlinkCharacteristicFormAction}>
+                              <input
+                                type="hidden"
+                                name="characteristicId"
+                                value={characteristic.id}
+                              />
+                              <input
+                                type="hidden"
+                                name="processStepId"
+                                value={link.processStepId}
+                              />
+                              <input type="hidden" name="returnTo" value={returnTo} />
+                              <SubmitButton
+                                label={t("reference.characteristics.unlink")}
+                                pendingLabel={t("common.loading")}
+                                className="btn btn-ghost btn-sm"
+                              />
+                            </form>
+                          </td>
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+
+        <aside className="stack">
+          <Card title={t("reference.characteristics.stableId")}>
+            <code className="inline-code stable-id">{characteristic.id}</code>
+            <p className="prose">{t("reference.characteristics.stableHelp")}</p>
+          </Card>
+
+          <Card
+            title={t("reference.characteristics.consumers")}
+            description={t("reference.characteristics.consumersBody")}
+          >
+            <div className="consumer-list">
+              {CONSUMER_MODULES.map((moduleKey) => (
+                <span className="consumer-chip" key={moduleKey}>
+                  {t(moduleKey)}
+                  <Badge tone="tone-slate">{t("reference.characteristics.consumersPending")}</Badge>
+                </span>
+              ))}
+            </div>
+          </Card>
+
+          {canWrite ? (
+            <Card
+              title={t("reference.characteristics.linkTitle")}
+              description={t("reference.characteristics.linkHelp")}
+            >
+              {linkableSteps.length === 0 ? (
+                <p className="muted">{t("reference.characteristics.noLinkable")}</p>
+              ) : (
+                <form action={linkCharacteristicFormAction} className="form">
+                  <input type="hidden" name="characteristicId" value={characteristic.id} />
+                  <input type="hidden" name="returnTo" value={returnTo} />
+                  <label className="field">
+                    <span>{t("common.step")}</span>
+                    <select name="processStepId" required defaultValue="">
+                      <option value="" disabled>
+                        {t("common.none")}
+                      </option>
+                      {linkableSteps.map((step) => (
+                        <option key={step.id} value={step.id}>
+                          {step.processCode} · {step.sequence} {step.code} — {step.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <SubmitButton
+                    label={t("reference.characteristics.link")}
+                    pendingLabel={t("common.loading")}
+                  />
+                </form>
+              )}
+            </Card>
+          ) : null}
+        </aside>
+      </div>
+    </>
+  );
+}

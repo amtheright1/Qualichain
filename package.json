@@ -1,0 +1,28 @@
+{
+  "name": "qualichain",
+  "private": true,
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @qualichain/web dev",
+    "dev:web": "pnpm --filter @qualichain/web dev",
+    "dev:mobile": "pnpm --filter @qualichain/mobile start",
+    "build": "pnpm --filter @qualichain/web build",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:migrate": "pnpm --filter @qualichain/db migrate",
+    "db:seed": "pnpm --filter @qualichain/db seed"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

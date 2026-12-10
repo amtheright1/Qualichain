@@ -1,0 +1,48 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import type { NextConfig } from "next";
+
+function findWorkspaceRoot(start: string): string {
+  let current = start;
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (existsSync(path.join(current, "pnpm-workspace.yaml"))) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return start;
+}
+
+// The web app runs with `apps/web` as its working directory. Load the shared
+// monorepo environment first so local development uses the same secret and
+// database path as the CLI scripts. CI supplies AUTH_SECRET directly.
+const workspaceRoot = findWorkspaceRoot(process.cwd());
+for (const candidate of [
+  path.join(workspaceRoot, ".env"),
+  path.join(process.cwd(), ".env.local"),
+]) {
+  if (existsSync(candidate)) {
+    process.loadEnvFile(candidate);
+  }
+}
+
+const nextConfig: NextConfig = {
+  transpilePackages: [
+    "@qualichain/auth",
+    "@qualichain/db",
+    "@qualichain/domain",
+    "@qualichain/validation",
+  ],
+  serverExternalPackages: ["@electric-sql/pglite", "bcryptjs"],
+  experimental: {
+    serverActions: {
+      bodySizeLimit: "11mb",
+    },
+  },
+};
+
+export default nextConfig;

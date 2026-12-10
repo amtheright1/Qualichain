@@ -1,0 +1,358 @@
+import {
+  characteristics,
+  controlPlanCriterionChecks,
+  fmeaWorkflowEvents,
+  processSteps,
+} from "@qualichain/db/schema";
+import { hasPermission } from "@qualichain/domain";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
+import { createTranslator, getLocale } from "@/lib/i18n";
+import { translateDynamic } from "@/lib/i18n/dictionaries";
+import {
+  analyzeControlPlanImpact,
+  getControlPlanRevision,
+  listControlPlanIssues,
+  listPlanExitCriteria,
+} from "@/server/control-plan-services";
+import { listFmeas } from "@/server/fmea-services";
+import { requireRequestContext } from "@/server/session";
+import { PlanForm } from "../../../../plan-form";
+
+export default async function ControlPlanRevisionPage({
+  params,
+}: {
+  params: Promise<{ id: string; revisionId: string }>;
+}) {
+  const { id, revisionId } = await params;
+  const { db, actor } = await requireRequestContext();
+  const locale = await getLocale(),
+    t = createTranslator(locale);
+  if (!hasPermission(actor.role, "control_plan:read"))
+    return (
+      <AccessDenied
+        title={t("common.forbiddenTitle")}
+        body={t("common.forbiddenBody")}
+        backLabel={t("common.backToDashboard")}
+      />
+    );
+  const detail = await getControlPlanRevision(db, actor, revisionId);
+  if (detail.plan.projectId !== id) notFound();
+  const [issues, criteria, checks, fmeas, approvals, canonical, steps] = await Promise.all([
+    listControlPlanIssues(db, actor, revisionId),
+    listPlanExitCriteria(db, actor, revisionId),
+    db
+      .select()
+      .from(controlPlanCriterionChecks)
+      .where(
+        and(
+          eq(controlPlanCriterionChecks.tenantId, actor.tenantId),
+          eq(controlPlanCriterionChecks.revisionId, revisionId),
+        ),
+      )
+      .orderBy(asc(controlPlanCriterionChecks.occurredAt), asc(controlPlanCriterionChecks.id)),
+    listFmeas(db, actor, id),
+    db
+      .select({ fmeaId: fmeaWorkflowEvents.fmeaId })
+      .from(fmeaWorkflowEvents)
+      .where(
+        and(
+          eq(fmeaWorkflowEvents.tenantId, actor.tenantId),
+          eq(fmeaWorkflowEvents.action, "approved"),
+        ),
+      ),
+    detail.lines.some((line) => line.characteristicId)
+      ? db
+          .select({
+            id: characteristics.id,
+            code: characteristics.code,
+            name: characteristics.name,
+          })
+          .from(characteristics)
+          .where(
+            and(
+              eq(characteristics.tenantId, actor.tenantId),
+              inArray(
+                characteristics.id,
+                detail.lines.flatMap((line) =>
+                  line.characteristicId ? [line.characteristicId] : [],
+                ),
+              ),
+            ),
+          )
+      : Promise.resolve([]),
+    detail.lines.some((line) => line.processStepId)
+      ? db
+          .select({ id: processSteps.id, code: processSteps.code, name: processSteps.name })
+          .from(processSteps)
+          .where(
+            and(
+              eq(processSteps.tenantId, actor.tenantId),
+              inArray(
+                processSteps.id,
+                detail.lines.flatMap((line) => (line.processStepId ? [line.processStepId] : [])),
+              ),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+  const source = fmeas.find((item) => item.id === detail.revision.sourceFmeaId);
+  const family = source?.parentFmeaId ?? source?.id;
+  const approvedIds = new Set(approvals.map((item) => item.fmeaId));
+  const candidates = fmeas.filter(
+    (item) =>
+      item.type === "pfmea" &&
+      item.status === "approved" &&
+      approvedIds.has(item.id) &&
+      (item.parentFmeaId ?? item.id) === family &&
+      item.version > (source?.version ?? 0),
+  );
+  const impacts = await Promise.all(
+    candidates.map(async (candidate) => ({
+      candidate,
+      impact: (await analyzeControlPlanImpact(db, actor, candidate.id)).find(
+        (item) => item.revisionId === revisionId,
+      ),
+    })),
+  );
+  const editable =
+    detail.revision.status === "draft" && hasPermission(actor.role, "control_plan:manage");
+  const latestChecks = new Map(checks.map((check) => [check.criterionId, check]));
+  const base = { projectId: id, revisionId };
+  const nextPhase = detail.phase?.sequence !== 4;
+  return (
+    <>
+      <PageHeader
+        eyebrow={t("controlPlan.title")}
+        title={`${detail.plan.code} — ${detail.plan.name} · v${detail.revision.version}`}
+        subtitle={`${translateDynamic(locale, `controlPlan.phase.${detail.phase?.phaseCode}`)} · ${t(`controlPlan.${detail.revision.status}`)}`}
+        actions={
+          <Link href={`/control-plans/projects/${id}`} className="btn btn-secondary">
+            {t("controlPlan.back")}
+          </Link>
+        }
+      />
+      <Card title={t("controlPlan.provenance")}>
+        <p>
+          {t("controlPlan.source")}:{" "}
+          {source ? (
+            <Link href={`/fmea/projects/${id}/${source.id}`}>
+              {source.code} — {source.name} · v{source.version}
+            </Link>
+          ) : (
+            detail.revision.sourceFmeaId
+          )}
+        </p>
+        <p>
+          {t("controlPlan.phaseProfile")}: {detail.phase?.profileId}
+        </p>
+        <p>{t("controlPlan.publishBlocked")}</p>
+      </Card>
+      <Card title={t("controlPlan.lines")} description={t("controlPlan.linesHelp")}>
+        {detail.lines.length ? (
+          detail.lines.map((line, index) => {
+            const characteristic = canonical.find((row) => row.id === line.characteristicId);
+            const step = steps.find((row) => row.id === line.processStepId);
+            return (
+              <div key={line.id} className="card">
+                <h3>
+                  {t("controlPlan.lineNumber", { number: index + 1 })} ·{" "}
+                  {translateDynamic(locale, `controlPlan.kind.${line.controlKind}`)}
+                </h3>
+                <p>
+                  {t("controlPlan.sourceControl")}: {line.sourceControlText}
+                </p>
+                <p>
+                  {t("controlPlan.sourceEntity")}:{" "}
+                  {translateDynamic(locale, `controlPlan.sourceKind.${line.sourceKind}`)} ·{" "}
+                  {line.sourceEntityId}
+                </p>
+                <p>
+                  {t("controlPlan.characteristic")}:{" "}
+                  {characteristic
+                    ? `${characteristic.code} — ${characteristic.name}`
+                    : t("controlPlan.none")}
+                </p>
+                <p>
+                  {t("controlPlan.processStep")}:{" "}
+                  {step ? `${step.code} — ${step.name}` : t("controlPlan.none")}
+                </p>
+                {editable ? (
+                  <PlanForm
+                    kind="line"
+                    locale={locale}
+                    label={t("controlPlan.saveLine")}
+                    hidden={{ ...base, lineId: line.id }}
+                    fields={[
+                      {
+                        name: "measurementMethod",
+                        label: t("controlPlan.measurementMethod"),
+                        required: true,
+                        value: line.measurementMethod ?? "",
+                      },
+                      {
+                        name: "measurementMeans",
+                        label: t("controlPlan.measurementMeans"),
+                        required: true,
+                        value: line.measurementMeans ?? "",
+                      },
+                      {
+                        name: "sample",
+                        label: t("controlPlan.sample"),
+                        required: true,
+                        value: line.sample ?? "",
+                      },
+                      {
+                        name: "frequency",
+                        label: t("controlPlan.frequency"),
+                        required: true,
+                        value: line.frequency ?? "",
+                      },
+                      {
+                        name: "reactionPlan",
+                        label: t("controlPlan.reactionPlan"),
+                        type: "textarea",
+                        required: true,
+                        value: line.reactionPlan ?? "",
+                      },
+                    ]}
+                  />
+                ) : (
+                  <p>
+                    {[
+                      [t("controlPlan.measurementMethod"), line.measurementMethod],
+                      [t("controlPlan.measurementMeans"), line.measurementMeans],
+                      [t("controlPlan.sample"), line.sample],
+                      [t("controlPlan.frequency"), line.frequency],
+                      [t("controlPlan.reactionPlan"), line.reactionPlan],
+                    ]
+                      .map(([label, value]) => `${label}: ${value ?? t("controlPlan.none")}`)
+                      .join(" · ")}
+                  </p>
+                )}
+              </div>
+            );
+          })
+        ) : (
+          <EmptyState title={t("controlPlan.noLines")} />
+        )}
+      </Card>
+      <Card title={t("controlPlan.issues")} description={t("controlPlan.issuesHelp")}>
+        {issues.length ? (
+          <ul>
+            {issues.map((issue) => (
+              <li
+                key={`${issue.code}-${issue.lineId ?? issue.sourceEntityId}-${issue.controlKind ?? ""}-${issue.field ?? ""}`}
+              >
+                {translateDynamic(locale, `controlPlan.issue.${issue.code}`)}
+                {"lineId" in issue && issue.lineId
+                  ? ` · ${t("controlPlan.lineNumber", {
+                      number: detail.lines.findIndex((line) => line.id === issue.lineId) + 1,
+                    })}`
+                  : null}
+                {"field" in issue && issue.field
+                  ? ` · ${translateDynamic(locale, `controlPlan.${issue.field}`)}`
+                  : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>{t("controlPlan.noIssues")}</p>
+        )}
+      </Card>
+      <Card title={t("controlPlan.exitCriteria")} description={t("controlPlan.exitHelp")}>
+        {criteria.length ? (
+          criteria.map((criterion) => {
+            const check = latestChecks.get(criterion.id);
+            return (
+              <div key={criterion.id}>
+                <h3>{criterion.description}</h3>
+                <p>
+                  {check
+                    ? `${check.met ? t("controlPlan.met") : t("controlPlan.unmet")} · ${check.comment}`
+                    : t("controlPlan.unchecked")}
+                </p>
+                {editable ? (
+                  <PlanForm
+                    kind="criterion"
+                    locale={locale}
+                    hidden={{ ...base, criterionId: criterion.id }}
+                    label={t("controlPlan.recordCheck")}
+                    fields={[
+                      {
+                        name: "met",
+                        label: t("controlPlan.result"),
+                        type: "select",
+                        required: true,
+                        options: [
+                          { id: "true", label: t("controlPlan.met") },
+                          { id: "false", label: t("controlPlan.unmet") },
+                        ],
+                      },
+                      {
+                        name: "comment",
+                        label: t("controlPlan.comment"),
+                        type: "textarea",
+                        required: true,
+                      },
+                    ]}
+                  />
+                ) : null}
+              </div>
+            );
+          })
+        ) : (
+          <EmptyState title={t("controlPlan.noCriteria")} />
+        )}
+        {editable && nextPhase ? (
+          <PlanForm
+            kind="advance"
+            locale={locale}
+            hidden={base}
+            label={t("controlPlan.advance")}
+            fields={[
+              {
+                name: "comment",
+                label: t("controlPlan.comment"),
+                type: "textarea",
+                required: true,
+              },
+            ]}
+          />
+        ) : null}
+      </Card>
+      <Card title={t("controlPlan.impact")} description={t("controlPlan.impactHelp")}>
+        {impacts.length ? (
+          impacts.map(({ candidate, impact }) => (
+            <div key={candidate.id}>
+              <p>
+                {candidate.code} · v{candidate.version} —{" "}
+                {impact?.impacted ? t("controlPlan.impacted") : t("controlPlan.noImpact")}
+              </p>
+              {editable && impact?.impacted ? (
+                <PlanForm
+                  kind="rebase"
+                  locale={locale}
+                  hidden={{ ...base, newFmeaId: candidate.id }}
+                  label={t("controlPlan.propose")}
+                  fields={[
+                    {
+                      name: "comment",
+                      label: t("controlPlan.comment"),
+                      type: "textarea",
+                      required: true,
+                    },
+                  ]}
+                />
+              ) : null}
+            </div>
+          ))
+        ) : (
+          <EmptyState title={t("controlPlan.noNewPfmea")} />
+        )}
+      </Card>
+    </>
+  );
+}

@@ -1,0 +1,818 @@
+import { randomUUID } from "node:crypto";
+import {
+  characteristicClasses,
+  characteristics,
+  controlPlanCriterionChecks,
+  controlPlanExitCriteria,
+  controlPlanLines,
+  controlPlanPhaseProfiles,
+  controlPlanPhaseRules,
+  controlPlanRevisions,
+  controlPlans,
+  controlPlanTransitions,
+  fmeaCauses,
+  fmeaFailureModes,
+  fmeas,
+  fmeaWorkflowEvents,
+} from "@qualichain/db/schema";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { assertProjectRead } from "./apqp-services";
+import { accessibleFmea } from "./fmea-workflow";
+import {
+  type Actor,
+  assertPermission,
+  type DbExecutor,
+  recordAudit,
+  ServiceError,
+} from "./services";
+
+export const PLAN_PHASE_CODES = ["prototype", "prelaunch", "production", "safe_launch"] as const;
+export type PlanPhase = (typeof PLAN_PHASE_CODES)[number];
+export type SourceControl = {
+  sourceKind: "mode" | "cause";
+  sourceEntityId: string;
+  controlKind: "prevention" | "detection";
+  sourceControlText: string;
+  characteristicId: string | null;
+  processStepId: string | null;
+};
+export type PlanIssue = {
+  code:
+    | "missing_pfmea_control"
+    | "source_text_changed"
+    | "missing_required_field"
+    | "instrument_msa_unverified"
+    | "workstation_unverified"
+    | "ppk_unavailable";
+  lineId?: string;
+  sourceKind?: "mode" | "cause";
+  sourceEntityId?: string;
+  controlKind?: "prevention" | "detection";
+  field?: string;
+};
+// Reserved for increments 9/13. A UUID alone is not proof of calibration or MSA acceptability.
+export type InstrumentVerification = {
+  instrumentId: string;
+  msaStudyId: string;
+  calibrationId: string;
+  acceptable: boolean;
+  verifiedAt: string;
+  policyVersion: string;
+};
+export type MobilePlanContract = {
+  planRevisionId: string;
+  workstationId: string | null;
+  version: number;
+  etag: string | null;
+  publishable: false;
+  issues: PlanIssue[];
+};
+
+function text(value: string | null | undefined, field: string): string {
+  const trimmed = value?.trim();
+  if (!trimmed) throw new ServiceError(`control_plan_${field}_required`, 400);
+  return trimmed;
+}
+
+export async function createPlanPhaseProfile(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    name: string;
+    version: number;
+    phases: { code: PlanPhase; exitCriteria: string[] }[];
+  },
+) {
+  assertPermission(actor, "control_plan:manage");
+  if (actor.role !== "admin_client") throw new ServiceError("forbidden", 403);
+  if (
+    !Number.isInteger(input.version) ||
+    input.version < 1 ||
+    input.phases.length !== 4 ||
+    new Set(input.phases.map((p) => p.code)).size !== 4 ||
+    input.phases.some(
+      (phase) =>
+        !PLAN_PHASE_CODES.includes(phase.code) ||
+        !phase.exitCriteria.length ||
+        phase.exitCriteria.some((criterion) => !criterion.trim()) ||
+        new Set(phase.exitCriteria.map((criterion) => criterion.trim())).size !==
+          phase.exitCriteria.length,
+    )
+  )
+    throw new ServiceError("control_plan_invalid_phase_profile", 400);
+  const name = text(input.name, "name"),
+    id = randomUUID();
+  await db.transaction(async (tx) => {
+    await tx.insert(controlPlanPhaseProfiles).values({
+      id,
+      tenantId: actor.tenantId,
+      name,
+      version: input.version,
+      createdByUserId: actor.userId,
+    });
+    for (const [index, phase] of input.phases.entries()) {
+      const ruleId = randomUUID();
+      await tx.insert(controlPlanPhaseRules).values({
+        id: ruleId,
+        tenantId: actor.tenantId,
+        profileId: id,
+        phaseCode: phase.code,
+        sequence: index + 1,
+      });
+      await tx.insert(controlPlanExitCriteria).values(
+        phase.exitCriteria.map((criterion) => ({
+          id: randomUUID(),
+          tenantId: actor.tenantId,
+          phaseRuleId: ruleId,
+          description: criterion.trim(),
+        })),
+      );
+    }
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "control_plan.phase_profile.created",
+      entityType: "control_plan_phase_profile",
+      entityId: id,
+      metadata: { name, version: input.version, phases: input.phases.map((phase) => phase.code) },
+    });
+  });
+  return { id };
+}
+
+export async function listPlanPhaseProfiles(db: DbExecutor, actor: Actor) {
+  assertPermission(actor, "control_plan:read");
+  const profiles = await db
+    .select()
+    .from(controlPlanPhaseProfiles)
+    .where(eq(controlPlanPhaseProfiles.tenantId, actor.tenantId));
+  return Promise.all(
+    profiles.map(async (profile) => ({
+      ...profile,
+      phases: await db
+        .select()
+        .from(controlPlanPhaseRules)
+        .where(
+          and(
+            eq(controlPlanPhaseRules.tenantId, actor.tenantId),
+            eq(controlPlanPhaseRules.profileId, profile.id),
+          ),
+        )
+        .orderBy(asc(controlPlanPhaseRules.sequence)),
+    })),
+  );
+}
+
+async function approvedPfmea(db: DbExecutor, actor: Actor, fmeaId: string) {
+  const fmea = await accessibleFmea(db, actor, fmeaId);
+  if (fmea.type !== "pfmea" || fmea.status !== "approved")
+    throw new ServiceError("control_plan_approved_pfmea_required", 409);
+  const [approval] = await db
+    .select({ id: fmeaWorkflowEvents.id })
+    .from(fmeaWorkflowEvents)
+    .where(
+      and(
+        eq(fmeaWorkflowEvents.tenantId, actor.tenantId),
+        eq(fmeaWorkflowEvents.fmeaId, fmeaId),
+        eq(fmeaWorkflowEvents.action, "approved"),
+      ),
+    )
+    .limit(1);
+  if (!approval) throw new ServiceError("control_plan_approved_pfmea_required", 409);
+  return fmea;
+}
+
+export async function listPfmeaControls(
+  db: DbExecutor,
+  actor: Actor,
+  fmeaId: string,
+): Promise<SourceControl[]> {
+  await approvedPfmea(db, actor, fmeaId);
+  const [modes, causes] = await Promise.all([
+    db
+      .select()
+      .from(fmeaFailureModes)
+      .where(
+        and(eq(fmeaFailureModes.tenantId, actor.tenantId), eq(fmeaFailureModes.fmeaId, fmeaId)),
+      ),
+    db
+      .select()
+      .from(fmeaCauses)
+      .where(and(eq(fmeaCauses.tenantId, actor.tenantId), eq(fmeaCauses.fmeaId, fmeaId))),
+  ]);
+  const result: SourceControl[] = [];
+  for (const row of [
+    ...modes.map((mode) => ({
+      sourceKind: "mode" as const,
+      id: mode.id,
+      prevention: mode.preventionControl,
+      detection: mode.detectionControl,
+      characteristicId: null,
+      processStepId: null,
+    })),
+    ...causes.map((cause) => ({
+      sourceKind: "cause" as const,
+      id: cause.id,
+      prevention: cause.preventionControl,
+      detection: cause.detectionControl,
+      characteristicId: cause.characteristicId,
+      processStepId: cause.processStepId,
+    })),
+  ]) {
+    for (const controlKind of ["prevention", "detection"] as const) {
+      const value = row[controlKind]?.trim();
+      if (value)
+        result.push({
+          sourceKind: row.sourceKind,
+          sourceEntityId: row.id,
+          controlKind,
+          sourceControlText: value,
+          characteristicId: row.characteristicId,
+          processStepId: row.processStepId,
+        });
+    }
+  }
+  return result;
+}
+
+async function planRevisionAccess(db: DbExecutor, actor: Actor, revisionId: string, write = false) {
+  assertPermission(actor, write ? "control_plan:manage" : "control_plan:read");
+  const [found] = await db
+    .select({ revision: controlPlanRevisions, plan: controlPlans })
+    .from(controlPlanRevisions)
+    .innerJoin(controlPlans, eq(controlPlanRevisions.planId, controlPlans.id))
+    .where(
+      and(
+        eq(controlPlanRevisions.id, revisionId),
+        eq(controlPlanRevisions.tenantId, actor.tenantId),
+        eq(controlPlans.tenantId, actor.tenantId),
+      ),
+    )
+    .limit(1);
+  if (!found) throw new ServiceError("invalid_control_plan_revision", 404);
+  await assertProjectRead(db, actor, found.plan.projectId);
+  await accessibleFmea(db, actor, found.revision.sourceFmeaId);
+  if (write && found.revision.status !== "draft")
+    throw new ServiceError("control_plan_revision_immutable", 409);
+  return found;
+}
+
+async function insertSourceLines(
+  tx: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+  controls: SourceControl[],
+) {
+  await tx.insert(controlPlanLines).values(
+    controls.map((control) => ({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      revisionId,
+      ...control,
+    })),
+  );
+}
+
+export async function createControlPlanFromPfmea(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    fmeaId: string;
+    profileId: string;
+    code: string;
+    name: string;
+  },
+) {
+  assertPermission(actor, "control_plan:manage");
+  const source = await approvedPfmea(db, actor, input.fmeaId);
+  await assertProjectRead(db, actor, source.projectId);
+  const [first] = await db
+    .select()
+    .from(controlPlanPhaseRules)
+    .where(
+      and(
+        eq(controlPlanPhaseRules.tenantId, actor.tenantId),
+        eq(controlPlanPhaseRules.profileId, input.profileId),
+        eq(controlPlanPhaseRules.sequence, 1),
+      ),
+    )
+    .limit(1);
+  const [profile] = await db
+    .select({ id: controlPlanPhaseProfiles.id })
+    .from(controlPlanPhaseProfiles)
+    .where(
+      and(
+        eq(controlPlanPhaseProfiles.tenantId, actor.tenantId),
+        eq(controlPlanPhaseProfiles.id, input.profileId),
+      ),
+    )
+    .limit(1);
+  if (!first || !profile) throw new ServiceError("invalid_control_plan_phase_profile", 400);
+  const controls = await listPfmeaControls(db, actor, source.id);
+  if (!controls.length) throw new ServiceError("control_plan_no_pfmea_controls", 400);
+  const id = randomUUID(),
+    revisionId = randomUUID();
+  await db.transaction(async (tx) => {
+    await tx.insert(controlPlans).values({
+      id,
+      tenantId: actor.tenantId,
+      projectId: source.projectId,
+      code: text(input.code, "code"),
+      name: text(input.name, "name"),
+      createdByUserId: actor.userId,
+    });
+    await tx.insert(controlPlanRevisions).values({
+      id: revisionId,
+      tenantId: actor.tenantId,
+      planId: id,
+      sourceFmeaId: source.id,
+      phaseRuleId: first.id,
+      version: 1,
+      createdByUserId: actor.userId,
+    });
+    await insertSourceLines(tx, actor, revisionId, controls);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "control_plan.generated",
+      entityType: "control_plan_revision",
+      entityId: revisionId,
+      metadata: {
+        planId: id,
+        sourceFmeaId: source.id,
+        phase: first.phaseCode,
+        controlCount: controls.length,
+      },
+    });
+  });
+  return { id, revisionId };
+}
+
+export async function getControlPlanRevision(db: DbExecutor, actor: Actor, revisionId: string) {
+  const found = await planRevisionAccess(db, actor, revisionId);
+  const [phase] = await db
+    .select()
+    .from(controlPlanPhaseRules)
+    .where(
+      and(
+        eq(controlPlanPhaseRules.tenantId, actor.tenantId),
+        eq(controlPlanPhaseRules.id, found.revision.phaseRuleId),
+      ),
+    )
+    .limit(1);
+  const lines = await db
+    .select()
+    .from(controlPlanLines)
+    .where(
+      and(
+        eq(controlPlanLines.tenantId, actor.tenantId),
+        eq(controlPlanLines.revisionId, revisionId),
+      ),
+    );
+  return { ...found, phase, lines };
+}
+
+export async function updateControlPlanLine(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    revisionId: string;
+    lineId: string;
+    measurementMethod: string;
+    measurementMeans: string;
+    sample: string;
+    frequency: string;
+    reactionPlan: string;
+  },
+) {
+  await planRevisionAccess(db, actor, input.revisionId, true);
+  const values = {
+    measurementMethod: text(input.measurementMethod, "method"),
+    measurementMeans: text(input.measurementMeans, "means"),
+    sample: text(input.sample, "sample"),
+    frequency: text(input.frequency, "frequency"),
+    reactionPlan: text(input.reactionPlan, "reaction"),
+  };
+  await db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(controlPlanLines)
+      .set(values)
+      .where(
+        and(
+          eq(controlPlanLines.id, input.lineId),
+          eq(controlPlanLines.tenantId, actor.tenantId),
+          eq(controlPlanLines.revisionId, input.revisionId),
+        ),
+      )
+      .returning({ id: controlPlanLines.id });
+    if (!updated) throw new ServiceError("invalid_control_plan_line", 404);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "control_plan.line.updated",
+      entityType: "control_plan_line",
+      entityId: input.lineId,
+      metadata: { revisionId: input.revisionId, ...values },
+    });
+  });
+}
+
+export async function listControlPlanIssues(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+): Promise<PlanIssue[]> {
+  const { revision, lines } = await getControlPlanRevision(db, actor, revisionId);
+  const controls = await listPfmeaControls(db, actor, revision.sourceFmeaId);
+  const issues: PlanIssue[] = [];
+  const special = await db
+    .select({ id: characteristics.id })
+    .from(characteristics)
+    .innerJoin(characteristicClasses, eq(characteristics.classId, characteristicClasses.id))
+    .where(
+      and(
+        eq(characteristics.tenantId, actor.tenantId),
+        eq(characteristicClasses.tenantId, actor.tenantId),
+        inArray(characteristicClasses.code, ["CC", "SC", "KC"]),
+      ),
+    );
+  const specialIds = new Set(special.map((row) => row.id));
+  for (const source of controls) {
+    const line = lines.find(
+      (item) =>
+        item.sourceKind === source.sourceKind &&
+        item.sourceEntityId === source.sourceEntityId &&
+        item.controlKind === source.controlKind,
+    );
+    if (!line) issues.push({ code: "missing_pfmea_control", ...source });
+    else if (line.sourceControlText !== source.sourceControlText)
+      issues.push({ code: "source_text_changed", lineId: line.id, ...source });
+  }
+  for (const line of lines) {
+    for (const field of [
+      "measurementMethod",
+      "measurementMeans",
+      "sample",
+      "frequency",
+      "reactionPlan",
+    ] as const) {
+      if (!line[field]?.trim())
+        issues.push({ code: "missing_required_field", lineId: line.id, field });
+    }
+    // Contracts only: the MSA/calibration and workstation services do not exist yet.
+    issues.push({ code: "instrument_msa_unverified", lineId: line.id });
+    issues.push({ code: "workstation_unverified", lineId: line.id });
+    if (line.characteristicId && specialIds.has(line.characteristicId))
+      issues.push({ code: "ppk_unavailable", lineId: line.id });
+  }
+  return issues;
+}
+
+export async function listPlanExitCriteria(db: DbExecutor, actor: Actor, revisionId: string) {
+  const { revision } = await planRevisionAccess(db, actor, revisionId);
+  return db
+    .select()
+    .from(controlPlanExitCriteria)
+    .where(
+      and(
+        eq(controlPlanExitCriteria.tenantId, actor.tenantId),
+        eq(controlPlanExitCriteria.phaseRuleId, revision.phaseRuleId),
+      ),
+    );
+}
+
+export async function recordPlanExitCriterion(
+  db: DbExecutor,
+  actor: Actor,
+  input: { revisionId: string; criterionId: string; met: boolean; comment: string },
+) {
+  const { revision } = await planRevisionAccess(db, actor, input.revisionId, true);
+  const [criterion] = await db
+    .select()
+    .from(controlPlanExitCriteria)
+    .where(
+      and(
+        eq(controlPlanExitCriteria.id, input.criterionId),
+        eq(controlPlanExitCriteria.tenantId, actor.tenantId),
+        eq(controlPlanExitCriteria.phaseRuleId, revision.phaseRuleId),
+      ),
+    )
+    .limit(1);
+  if (!criterion) throw new ServiceError("invalid_control_plan_criterion", 400);
+  const id = randomUUID(),
+    comment = text(input.comment, "comment");
+  await db.transaction(async (tx) => {
+    await tx.insert(controlPlanCriterionChecks).values({
+      id,
+      tenantId: actor.tenantId,
+      revisionId: revision.id,
+      criterionId: criterion.id,
+      met: input.met,
+      comment,
+      actorUserId: actor.userId,
+    });
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "control_plan.criterion.checked",
+      entityType: "control_plan_criterion_check",
+      entityId: id,
+      metadata: { revisionId: revision.id, criterionId: criterion.id, met: input.met, comment },
+    });
+  });
+}
+
+async function clonePlanRevision(
+  tx: DbExecutor,
+  actor: Actor,
+  current: typeof controlPlanRevisions.$inferSelect,
+  input: {
+    sourceFmeaId: string;
+    phaseRuleId: string;
+    kind: "phase" | "source_update";
+    comment: string;
+    controls?: SourceControl[];
+  },
+) {
+  const id = randomUUID(),
+    version = current.version + 1;
+  const [other] = await tx
+    .select({ id: controlPlanRevisions.id })
+    .from(controlPlanRevisions)
+    .where(
+      and(
+        eq(controlPlanRevisions.tenantId, actor.tenantId),
+        eq(controlPlanRevisions.planId, current.planId),
+        eq(controlPlanRevisions.version, version),
+      ),
+    )
+    .limit(1);
+  if (other) throw new ServiceError("control_plan_revision_conflict", 409);
+  await tx.insert(controlPlanRevisions).values({
+    id,
+    tenantId: actor.tenantId,
+    planId: current.planId,
+    version,
+    phaseRuleId: input.phaseRuleId,
+    sourceFmeaId: input.sourceFmeaId,
+    createdByUserId: actor.userId,
+  });
+  if (input.controls) await insertSourceLines(tx, actor, id, input.controls);
+  else {
+    const oldLines = await tx
+      .select()
+      .from(controlPlanLines)
+      .where(
+        and(
+          eq(controlPlanLines.tenantId, actor.tenantId),
+          eq(controlPlanLines.revisionId, current.id),
+        ),
+      );
+    await tx.insert(controlPlanLines).values(
+      oldLines.map((line) => ({
+        ...line,
+        id: randomUUID(),
+        revisionId: id,
+        createdAt: new Date(),
+      })),
+    );
+  }
+  const [updated] = await tx
+    .update(controlPlanRevisions)
+    .set({ status: "superseded" })
+    .where(
+      and(
+        eq(controlPlanRevisions.id, current.id),
+        eq(controlPlanRevisions.tenantId, actor.tenantId),
+        eq(controlPlanRevisions.status, "draft"),
+      ),
+    )
+    .returning({ id: controlPlanRevisions.id });
+  if (!updated) throw new ServiceError("control_plan_revision_conflict", 409);
+  await tx.insert(controlPlanTransitions).values({
+    id: randomUUID(),
+    tenantId: actor.tenantId,
+    fromRevisionId: current.id,
+    toRevisionId: id,
+    actorUserId: actor.userId,
+    kind: input.kind,
+    comment: input.comment,
+  });
+  await recordAudit(tx, {
+    tenantId: actor.tenantId,
+    actorUserId: actor.userId,
+    action: input.kind === "phase" ? "control_plan.phase.advanced" : "control_plan.update.proposed",
+    entityType: "control_plan_revision",
+    entityId: id,
+    metadata: {
+      previousRevisionId: current.id,
+      sourceFmeaId: input.sourceFmeaId,
+      phaseRuleId: input.phaseRuleId,
+      version,
+      comment: input.comment,
+    },
+  });
+  return { revisionId: id };
+}
+
+export async function advanceControlPlanPhase(
+  db: DbExecutor,
+  actor: Actor,
+  input: { revisionId: string; comment: string },
+) {
+  const { revision } = await planRevisionAccess(db, actor, input.revisionId, true);
+  const comment = text(input.comment, "comment");
+  const [current] = await db
+    .select()
+    .from(controlPlanPhaseRules)
+    .where(
+      and(
+        eq(controlPlanPhaseRules.tenantId, actor.tenantId),
+        eq(controlPlanPhaseRules.id, revision.phaseRuleId),
+      ),
+    )
+    .limit(1);
+  if (!current) throw new ServiceError("invalid_control_plan_phase", 409);
+  const [next] = await db
+    .select()
+    .from(controlPlanPhaseRules)
+    .where(
+      and(
+        eq(controlPlanPhaseRules.tenantId, actor.tenantId),
+        eq(controlPlanPhaseRules.profileId, current.profileId),
+        eq(controlPlanPhaseRules.sequence, current.sequence + 1),
+      ),
+    )
+    .limit(1);
+  if (!next) throw new ServiceError("control_plan_last_phase", 409);
+  return db.transaction(async (tx) => {
+    // No silent phase skips; the previous draft and its lines remain immutable.
+    const [fresh] = await tx
+      .select()
+      .from(controlPlanRevisions)
+      .where(
+        and(
+          eq(controlPlanRevisions.tenantId, actor.tenantId),
+          eq(controlPlanRevisions.id, revision.id),
+          eq(controlPlanRevisions.status, "draft"),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (!fresh) throw new ServiceError("control_plan_revision_conflict", 409);
+    const criteria = await listPlanExitCriteria(tx, actor, fresh.id);
+    if (!criteria.length) throw new ServiceError("control_plan_exit_criteria_required", 409);
+    const checks = await tx
+      .select()
+      .from(controlPlanCriterionChecks)
+      .where(
+        and(
+          eq(controlPlanCriterionChecks.tenantId, actor.tenantId),
+          eq(controlPlanCriterionChecks.revisionId, fresh.id),
+        ),
+      )
+      .orderBy(asc(controlPlanCriterionChecks.occurredAt), asc(controlPlanCriterionChecks.id));
+    if (
+      criteria.some(
+        (criterion) =>
+          checks.filter((check) => check.criterionId === criterion.id).at(-1)?.met !== true,
+      )
+    )
+      throw new ServiceError("control_plan_exit_criteria_unmet", 409);
+    const issues = await listControlPlanIssues(tx, actor, fresh.id);
+    if (
+      issues.some((issue) =>
+        ["missing_pfmea_control", "source_text_changed", "missing_required_field"].includes(
+          issue.code,
+        ),
+      )
+    )
+      throw new ServiceError("control_plan_coherence_unresolved", 409);
+    return clonePlanRevision(tx, actor, fresh, {
+      sourceFmeaId: fresh.sourceFmeaId,
+      phaseRuleId: next.id,
+      kind: "phase",
+      comment,
+    });
+  });
+}
+
+export async function analyzeControlPlanImpact(db: DbExecutor, actor: Actor, newFmeaId: string) {
+  assertPermission(actor, "control_plan:read");
+  const source = await approvedPfmea(db, actor, newFmeaId);
+  const familyId = source.parentFmeaId ?? source.id;
+  const versions = await db
+    .select({ id: fmeas.id })
+    .from(fmeas)
+    .where(and(eq(fmeas.tenantId, actor.tenantId), eq(fmeas.projectId, source.projectId)));
+  const related: string[] = [];
+  for (const version of versions) {
+    const row = await accessibleFmea(db, actor, version.id);
+    if ((row.parentFmeaId ?? row.id) === familyId) related.push(row.id);
+  }
+  const plans = await db
+    .select({ plan: controlPlans, revision: controlPlanRevisions })
+    .from(controlPlanRevisions)
+    .innerJoin(controlPlans, eq(controlPlanRevisions.planId, controlPlans.id))
+    .where(
+      and(
+        eq(controlPlanRevisions.tenantId, actor.tenantId),
+        eq(controlPlans.tenantId, actor.tenantId),
+        eq(controlPlans.projectId, source.projectId),
+        eq(controlPlanRevisions.status, "draft"),
+      ),
+    );
+  const versionsById = new Map(
+    (
+      await db
+        .select({ id: fmeas.id, version: fmeas.version })
+        .from(fmeas)
+        .where(and(eq(fmeas.tenantId, actor.tenantId), eq(fmeas.projectId, source.projectId)))
+    ).map((row) => [row.id, row.version]),
+  );
+  return plans
+    .filter(({ revision }) => related.includes(revision.sourceFmeaId))
+    .map(({ plan, revision }) => {
+      const impacted = source.version > (versionsById.get(revision.sourceFmeaId) ?? source.version);
+      return {
+        planId: plan.id,
+        revisionId: revision.id,
+        sourceFmeaId: revision.sourceFmeaId,
+        impacted,
+        proposedAction: impacted ? ("create_draft_revision" as const) : null,
+      };
+    });
+}
+
+export async function proposeControlPlanUpdate(
+  db: DbExecutor,
+  actor: Actor,
+  input: { revisionId: string; newFmeaId: string; comment: string },
+) {
+  const { revision, plan } = await planRevisionAccess(db, actor, input.revisionId, true);
+  const source = await approvedPfmea(db, actor, input.newFmeaId);
+  if (source.projectId !== plan.projectId || source.id === revision.sourceFmeaId)
+    throw new ServiceError("invalid_control_plan_source", 400);
+  const [old] = await db
+    .select()
+    .from(fmeas)
+    .where(and(eq(fmeas.id, revision.sourceFmeaId), eq(fmeas.tenantId, actor.tenantId)))
+    .limit(1);
+  if (
+    !old ||
+    (old.parentFmeaId ?? old.id) !== (source.parentFmeaId ?? source.id) ||
+    source.version <= old.version
+  )
+    throw new ServiceError("invalid_control_plan_source", 400);
+  const controls = await listPfmeaControls(db, actor, source.id);
+  if (!controls.length) throw new ServiceError("control_plan_no_pfmea_controls", 400);
+  const comment = text(input.comment, "comment");
+  return db.transaction(async (tx) => {
+    const [fresh] = await tx
+      .select()
+      .from(controlPlanRevisions)
+      .where(
+        and(
+          eq(controlPlanRevisions.id, revision.id),
+          eq(controlPlanRevisions.tenantId, actor.tenantId),
+          eq(controlPlanRevisions.status, "draft"),
+        ),
+      )
+      .limit(1);
+    if (!fresh) throw new ServiceError("control_plan_revision_conflict", 409);
+    return clonePlanRevision(tx, actor, fresh, {
+      sourceFmeaId: source.id,
+      phaseRuleId: fresh.phaseRuleId,
+      kind: "source_update",
+      comment,
+      controls,
+    });
+  });
+}
+
+export async function publishControlPlanRevision(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+): Promise<never> {
+  await planRevisionAccess(db, actor, revisionId, true);
+  // No trusted MSA/calibration/workstation services yet. Never publish a phantom package.
+  throw new ServiceError("control_plan_publish_blocked_dependencies", 409);
+}
+
+export async function getMobilePlanContract(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+): Promise<MobilePlanContract> {
+  const { revision } = await planRevisionAccess(db, actor, revisionId);
+  const issues = await listControlPlanIssues(db, actor, revisionId);
+  return {
+    planRevisionId: revision.id,
+    workstationId: null,
+    version: revision.version,
+    etag: null,
+    publishable: false,
+    issues,
+  };
+}

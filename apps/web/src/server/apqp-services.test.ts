@@ -1,0 +1,341 @@
+import { randomUUID } from "node:crypto";
+import { hashPassword } from "@qualichain/auth";
+import { ensureApqpDemoTemplate } from "@qualichain/db/apqp-template";
+import type { Database } from "@qualichain/db/client";
+import {
+  auditEvents,
+  memberships,
+  projectGateReviews,
+  sites,
+  tenants,
+  users,
+} from "@qualichain/db/schema";
+import { createTestDatabase } from "@qualichain/db/test-utils";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  createProjectFromTemplate,
+  getApqpProject,
+  listApqpProjects,
+  listApqpTemplates,
+  recordProjectGateReview,
+  setProjectPhaseStatus,
+  updateProjectDeliverable,
+  updateProjectPhaseSchedule,
+} from "./apqp-services";
+import {
+  createCharacteristic,
+  createProduct,
+  createProductRevision,
+  ensureReferenceCatalog,
+  listCharacteristicClasses,
+} from "./reference-services";
+import type { Actor } from "./services";
+
+let db: Database;
+let close: () => Promise<void>;
+let passwordHash: string;
+
+type Fixture = {
+  tenantId: string;
+  siteId: string;
+  managerId: string;
+  managerMembershipId: string;
+  qualityId: string;
+  qualityMembershipId: string;
+  methodsId: string;
+  methodsMembershipId: string;
+  operatorId: string;
+  operatorMembershipId: string;
+  outsiderMethodsId: string;
+};
+
+function actor(
+  fixture: Fixture,
+  userId: string,
+  role: Actor["role"],
+  siteId: string | null = null,
+): Actor {
+  return { userId, tenantId: fixture.tenantId, role, siteId };
+}
+
+async function createFixture(slug: string, siteCode = "APQ") {
+  const tenantId = randomUUID();
+  const siteId = randomUUID();
+  const managerId = randomUUID();
+  const qualityId = randomUUID();
+  const methodsId = randomUUID();
+  const operatorId = randomUUID();
+  const outsiderMethodsId = randomUUID();
+  const managerMembershipId = randomUUID();
+  const qualityMembershipId = randomUUID();
+  const methodsMembershipId = randomUUID();
+  const operatorMembershipId = randomUUID();
+
+  await db.insert(tenants).values({ id: tenantId, name: slug, slug });
+  await db.insert(sites).values({ id: siteId, tenantId, code: siteCode, name: `${slug} site` });
+  await db.insert(users).values([
+    {
+      id: managerId,
+      email: `${slug}.pm@example.test`,
+      displayName: "Project Manager",
+      passwordHash,
+    },
+    {
+      id: qualityId,
+      email: `${slug}.quality@example.test`,
+      displayName: "Quality Engineer",
+      passwordHash,
+    },
+    { id: methodsId, email: `${slug}.methods@example.test`, displayName: "Methods", passwordHash },
+    {
+      id: operatorId,
+      email: `${slug}.operator@example.test`,
+      displayName: "Operator",
+      passwordHash,
+    },
+    {
+      id: outsiderMethodsId,
+      email: `${slug}.outsider-methods@example.test`,
+      displayName: "Unassigned Methods",
+      passwordHash,
+    },
+  ]);
+  await db.insert(memberships).values([
+    { id: managerMembershipId, userId: managerId, tenantId, siteId, role: "project_manager" },
+    { id: qualityMembershipId, userId: qualityId, tenantId, siteId, role: "quality_engineer" },
+    { id: methodsMembershipId, userId: methodsId, tenantId, siteId, role: "methods" },
+    { id: operatorMembershipId, userId: operatorId, tenantId, siteId, role: "operator" },
+    { id: randomUUID(), userId: outsiderMethodsId, tenantId, siteId, role: "methods" },
+  ]);
+  await ensureReferenceCatalog(db, tenantId);
+  await ensureApqpDemoTemplate(db, tenantId);
+
+  return {
+    tenantId,
+    siteId,
+    managerId,
+    managerMembershipId,
+    qualityId,
+    qualityMembershipId,
+    methodsId,
+    methodsMembershipId,
+    operatorId,
+    operatorMembershipId,
+    outsiderMethodsId,
+  } satisfies Fixture;
+}
+
+async function createDemoProject(fixture: Fixture, code = "APQP-001") {
+  const manager = actor(fixture, fixture.managerId, "project_manager", fixture.siteId);
+  const template = (await listApqpTemplates(db, manager))[0];
+  if (!template) {
+    throw new Error("APQP demo template missing");
+  }
+  const created = await createProjectFromTemplate(db, manager, {
+    code,
+    name: `Projet ${code}`,
+    siteId: fixture.siteId,
+    templateId: template.id,
+    teamMembershipIds: [fixture.qualityMembershipId, fixture.methodsMembershipId],
+  });
+  const detail = await getApqpProject(db, manager, created.id);
+  if (!detail) {
+    throw new Error("Created APQP project was not readable by its manager");
+  }
+  return detail;
+}
+
+beforeAll(async () => {
+  const testDb = await createTestDatabase();
+  db = testDb.db;
+  close = () => testDb.client.close();
+  passwordHash = await hashPassword("Demo1234!");
+});
+
+afterAll(async () => {
+  await close();
+});
+
+describe("APQP project lifecycle", () => {
+  it("creates a five-phase project from a tenant demo template with a scoped team and deliverables", async () => {
+    const fixture = await createFixture("apqp-create");
+    const manager = actor(fixture, fixture.managerId, "project_manager", fixture.siteId);
+    const project = await createDemoProject(fixture);
+    const firstPhase = project.phases[0];
+    if (!firstPhase) {
+      throw new Error("First APQP phase missing");
+    }
+    await updateProjectPhaseSchedule(db, manager, {
+      projectId: project.id,
+      phaseId: firstPhase.id,
+      plannedStartDate: "2027-01-01",
+      dueDate: "2027-02-01",
+      comment: "Planning dates for the demo Gantt.",
+    });
+
+    const detail = await getApqpProject(db, manager, project.id);
+    expect(detail).toMatchObject({
+      code: "APQP-001",
+      templateCode: "DEMO-GENERIC-5",
+      isNonNormative: true,
+      teamMembers: expect.arrayContaining([
+        expect.objectContaining({ role: "project_manager" }),
+        expect.objectContaining({ role: "quality_engineer" }),
+        expect.objectContaining({ role: "methods" }),
+      ]),
+    });
+    expect(detail?.phases).toHaveLength(5);
+    expect(detail?.phases.map((phase) => phase.sequence)).toEqual([1, 2, 3, 4, 5]);
+    expect(detail?.phases[0]?.status).toBe("in_progress");
+    expect(detail?.phases[0]).toMatchObject({
+      plannedStartDate: "2027-01-01",
+      dueDate: "2027-02-01",
+    });
+    expect(detail?.phases.reduce((count, phase) => count + phase.deliverables.length, 0)).toBe(5);
+    expect((await listApqpProjects(db, manager)).map((item) => item.id)).toContain(project.id);
+  });
+
+  it("enforces project and site membership on reads and mutations", async () => {
+    const fixture = await createFixture("apqp-scope-a", "SITEA");
+    const siteB = randomUUID();
+    await db.insert(sites).values({
+      id: siteB,
+      tenantId: fixture.tenantId,
+      code: "SITEB",
+      name: "Autre site",
+    });
+    const project = await createDemoProject(fixture);
+    const outsider = actor(fixture, fixture.outsiderMethodsId, "methods", fixture.siteId);
+    const otherSite = actor(fixture, fixture.managerId, "project_manager", siteB);
+
+    await expect(getApqpProject(db, outsider, project.id)).rejects.toMatchObject({
+      code: "project_access_denied",
+      status: 403,
+    });
+    await expect(getApqpProject(db, otherSite, project.id)).resolves.toBeNull();
+    expect((await listApqpProjects(db, outsider)).map((item) => item.id)).not.toContain(project.id);
+  });
+
+  it("snapshots gate checklist, audits the decision, and blocks the next phase after stop", async () => {
+    const fixture = await createFixture("apqp-gates");
+    const manager = actor(fixture, fixture.managerId, "project_manager", fixture.siteId);
+    const project = await createDemoProject(fixture);
+    const phase1 = project.phases[0];
+    const phase2 = project.phases[1];
+    const deliverable = phase1?.deliverables[0];
+    if (!phase1 || !phase2 || !deliverable) {
+      throw new Error("Five-phase template did not provide the first gate checklist");
+    }
+
+    await updateProjectDeliverable(db, manager, {
+      projectId: project.id,
+      phaseId: phase1.id,
+      deliverableId: deliverable.id,
+      status: "complete",
+      assigneeMembershipId: fixture.methodsMembershipId,
+      dueDate: "2027-02-01",
+      comment: "Livrable démo terminé.",
+    });
+    await setProjectPhaseStatus(db, manager, {
+      projectId: project.id,
+      phaseId: phase1.id,
+      status: "complete",
+      comment: "Fin de la phase de démonstration.",
+    });
+    await recordProjectGateReview(db, manager, {
+      projectId: project.id,
+      phaseId: phase1.id,
+      decision: "stop",
+      comment: "Décision démo : corriger avant de poursuivre.",
+      confirmed: true,
+    });
+
+    await expect(
+      setProjectPhaseStatus(db, manager, {
+        projectId: project.id,
+        phaseId: phase2.id,
+        status: "in_progress",
+        comment: "Tentative de progression.",
+      }),
+    ).rejects.toMatchObject({ code: "project_gate_stopped", status: 409 });
+
+    await recordProjectGateReview(db, manager, {
+      projectId: project.id,
+      phaseId: phase1.id,
+      decision: "go_with_conditions",
+      comment: "Reprise de la revue après actions.",
+      confirmed: true,
+    });
+    await setProjectPhaseStatus(db, manager, {
+      projectId: project.id,
+      phaseId: phase2.id,
+      status: "in_progress",
+      comment: "Phase suivante autorisée après décision conditionnelle.",
+    });
+
+    const detail = await getApqpProject(db, manager, project.id);
+    expect(detail?.gateReviews[0]).toMatchObject({
+      decision: "stop",
+      actorUserId: fixture.managerId,
+      signatureIntent: "project_manager_gate_decision",
+      checklistSnapshot: [
+        expect.objectContaining({ deliverableId: deliverable.id, status: "complete" }),
+      ],
+    });
+    expect(detail?.gateReviews[1]?.decision).toBe("go_with_conditions");
+    const audit = await db
+      .select({ action: auditEvents.action, entityId: auditEvents.entityId })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "apqp.gate_review.recorded"));
+    expect(audit).toHaveLength(2);
+    expect(audit.map((item) => item.entityId)).toEqual(
+      detail?.gateReviews.map((review) => review.id),
+    );
+    const latestReviewId = detail?.gateReviews[1]?.id;
+    if (!latestReviewId) {
+      throw new Error("Gate review history missing");
+    }
+    await expect(
+      db
+        .update(projectGateReviews)
+        .set({ comment: "Altération" })
+        .where(eq(projectGateReviews.id, latestReviewId)),
+    ).rejects.toThrow();
+  });
+
+  it("exposes the same stable characteristic ID without copying it into APQP", async () => {
+    const fixture = await createFixture("apqp-characteristic");
+    const manager = actor(fixture, fixture.managerId, "project_manager", fixture.siteId);
+    const project = await createDemoProject(fixture);
+    const template = (await listApqpTemplates(db, manager))[0];
+    if (!template) {
+      throw new Error("APQP demo template missing");
+    }
+    const product = await createProduct(db, manager, { code: "APQP-CHAR", name: "Produit lié" });
+    const revision = await createProductRevision(db, manager, {
+      productId: product.id,
+      revision: "A",
+      siteId: fixture.siteId,
+      projectId: project.id,
+    });
+    const characteristicClass = (await listCharacteristicClasses(db, manager)).find(
+      (item) => item.code === "CC",
+    );
+    if (!characteristicClass) {
+      throw new Error("CC demo class missing");
+    }
+    const characteristic = await createCharacteristic(db, manager, {
+      productRevisionId: revision.id,
+      classId: characteristicClass.id,
+      code: "APQP-CC-1",
+      name: "Dimension démo",
+      unit: "mm",
+    });
+
+    const detail = await getApqpProject(db, manager, project.id);
+    expect(detail?.characteristics).toEqual([
+      expect.objectContaining({ id: characteristic.id, code: "APQP-CC-1" }),
+    ]);
+  });
+});

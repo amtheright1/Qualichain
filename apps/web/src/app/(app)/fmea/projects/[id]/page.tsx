@@ -1,0 +1,115 @@
+import { productRevisions, products } from "@qualichain/db/schema";
+import { hasPermission } from "@qualichain/domain";
+import { and, eq } from "drizzle-orm";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
+import { createTranslator, getLocale } from "@/lib/i18n";
+import { getApqpProject } from "@/server/apqp-services";
+import { listFmeaRatingProfiles, listFmeas } from "@/server/fmea-services";
+import { requireRequestContext } from "@/server/session";
+import { FmeaForm } from "../../forms";
+
+export default async function FmeaProjectPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { db, actor } = await requireRequestContext();
+  const locale = await getLocale(),
+    t = createTranslator(locale);
+  if (!hasPermission(actor.role, "fmea:read"))
+    return (
+      <AccessDenied
+        title={t("common.forbiddenTitle")}
+        body={t("common.forbiddenBody")}
+        backLabel={t("common.backToDashboard")}
+      />
+    );
+  const project = await getApqpProject(db, actor, id);
+  if (!project) notFound();
+  const [documents, profiles, revisions] = await Promise.all([
+    listFmeas(db, actor, id),
+    listFmeaRatingProfiles(db, actor),
+    db
+      .select({
+        id: productRevisions.id,
+        revision: productRevisions.revision,
+        productCode: products.code,
+      })
+      .from(productRevisions)
+      .innerJoin(products, eq(productRevisions.productId, products.id))
+      .where(
+        and(
+          eq(productRevisions.tenantId, actor.tenantId),
+          eq(products.tenantId, actor.tenantId),
+          eq(productRevisions.projectId, id),
+        ),
+      ),
+  ]);
+  return (
+    <>
+      <PageHeader
+        eyebrow={t("fmea.title")}
+        title={`${project.code} — ${project.name}`}
+        actions={
+          <Link href="/fmea" className="btn btn-secondary">
+            {t("fmea.back")}
+          </Link>
+        }
+      />
+      <Card title={t("fmea.documents")}>
+        {documents.length ? (
+          documents.map((document) => (
+            <p key={document.id}>
+              <Link href={`/fmea/projects/${id}/${document.id}`}>
+                {document.code} — {document.name} ({document.type.toUpperCase()})
+              </Link>
+            </p>
+          ))
+        ) : (
+          <EmptyState title={t("fmea.emptyDocuments")} />
+        )}
+      </Card>
+      {hasPermission(actor.role, "fmea:manage") ? (
+        <Card title={t("fmea.newDocument")}>
+          <FmeaForm
+            kind="document"
+            hidden={{ projectId: id }}
+            locale={locale}
+            label={t("common.create")}
+            fields={[
+              { name: "code", label: t("fmea.code"), required: true },
+              { name: "name", label: t("fmea.name"), required: true },
+              {
+                name: "type",
+                label: t("fmea.type"),
+                type: "select",
+                required: true,
+                options: [
+                  { id: "pfmea", label: "PFMEA" },
+                  { id: "dfmea", label: "DFMEA" },
+                ],
+              },
+              {
+                name: "productRevisionId",
+                label: t("fmea.revisionId"),
+                type: "select",
+                options: revisions.map((revision) => ({
+                  id: revision.id,
+                  label: `${revision.productCode} — ${revision.revision}`,
+                })),
+              },
+              {
+                name: "ratingProfileId",
+                label: t("fmea.profile"),
+                type: "select",
+                options: profiles.map((profile) => ({
+                  id: profile.id,
+                  label: `${profile.code} v${profile.version}${profile.isDemo ? ` — ${t("fmea.demo")}` : ""}`,
+                })),
+              },
+            ]}
+          />
+        </Card>
+      ) : null}
+    </>
+  );
+}

@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "QualiChain",
+    "slug": "qualichain",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#0b1b2b",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "local.qualichain.demo"
+    },
+    "android": {
+      "package": "local.qualichain.demo"
+    },
+    "plugins": ["expo-sqlite"]
+  }
+}

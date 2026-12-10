@@ -1,0 +1,51 @@
+# QualiChain — dossier de conception
+
+Documentation de référence pour réaliser un SaaS web et mobile de digitalisation des Core Tools qualité. Le cahier des charges original est conservé dans `sources/CDC- Application web et mobile de digitalisation des Core Tools.pdf` ; sa transcription de travail est [`cahier_des_charges_core_tools.md`](cahier_des_charges_core_tools.md). L'index des identifiants et priorités est dans [`sources/EXIGENCES-ORIGINE.md`](sources/EXIGENCES-ORIGINE.md).
+
+## Démarrage rapide
+
+Prérequis : Node.js ≥ 22 et pnpm 12.26.0. Aucun PostgreSQL ni Docker n'est requis en local : la base est PGlite, stockée dans `.data/pglite`.
+
+```bash
+pnpm install
+pnpm db:migrate
+pnpm db:seed
+pnpm dev            # http://localhost:3000
+```
+
+Mot de passe des comptes de démonstration : `Demo1234!`. Comptes principaux : `admin@demo.qualichain.local` (administrateur), `qualite@demo.qualichain.local` (ingénieur qualité), `operateur@demo.qualichain.local` (opérateur), `auditeur@demo.qualichain.local` (auditeur) et `consultant@demo.qualichain.local` (deux organisations). La liste complète et les commandes de vérification sont dans [`AGENTS.md`](AGENTS.md).
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm dev:mobile     # coquille Expo
+```
+
+Toutes les données et tous les comptes sont fictifs. Aucun calcul, seuil ou formulaire affiché n'est normatif tant qu'il n'a pas été validé par le métier.
+
+## Documents
+
+- [`AGENTS.md`](AGENTS.md) : consignes à lire par l'agent IA avant toute modification.
+- [`cahier_des_charges_core_tools.md`](cahier_des_charges_core_tools.md) : transcription de travail du cahier des charges.
+- [`docs/PLAN-IMPLEMENTATION.md`](docs/PLAN-IMPLEMENTATION.md) : plan directeur, incréments et couverture des 56 exigences.
+- [`docs/PRD.md`](docs/PRD.md) : besoin produit, utilisateurs, périmètre et priorités.
+- [`docs/TRD.md`](docs/TRD.md) : proposition technique, architecture, sécurité, offline et déploiement.
+- [`docs/MODELE-DONNEES.md`](docs/MODELE-DONNEES.md) : concepts métier et diagramme de données.
+- [`docs/DIAGRAMMES-UML.md`](docs/DIAGRAMMES-UML.md) : cas d'utilisation, composants, séquences, activités et états.
+- [`docs/CRITERES-ACCEPTATION.md`](docs/CRITERES-ACCEPTATION.md) : critères vérifiables et couverture des exigences.
+- [`docs/DECISIONS-ET-QUESTIONS.md`](docs/DECISIONS-ET-QUESTIONS.md) : décisions validées et questions encore ouvertes.
+- [`sources/EXIGENCES-ORIGINE.md`](sources/EXIGENCES-ORIGINE.md) : inventaire des identifiants et priorités du cahier des charges.
+
+## Statut des choix
+
+Ce dossier traduit le cahier des charges en conception initiale. Les décisions techniques D-01 à D-09 ont été validées le 2026-12-07 (voir [`docs/DECISIONS-ET-QUESTIONS.md`](docs/DECISIONS-ET-QUESTIONS.md)) ; la cible couvre l'ensemble des exigences M, S et V2, livrées par incréments. Les standards AIAG, IATF, EN9100 et EN9102 sont des références métier : ne pas inventer leur contenu, leurs grilles ou leurs formulaires. Les règles exactes devront être fournies/validées par l'équipe et utilisées selon les droits applicables.
+
+## Ordre de réalisation
+
+Le plan directeur complet, la couverture des 56 exigences et les 21 étapes (0 à 20) sont dans [`docs/PLAN-IMPLEMENTATION.md`](docs/PLAN-IMPLEMENTATION.md). Principe : socle et référentiel, puis APQP, AMDEC, plan de surveillance, MSA et SPC, mobile hors ligne, PPAP/FAI, fonctions transverses, V2, puis durcissement et recette finale.
+
+## Démarrage de l'agent
+
+Depuis la racine du dépôt, demander à l'agent de lire `AGENTS.md`, le cahier des charges, le plan directeur, puis le PRD, le TRD, le modèle de données, les diagrammes UML et les critères d'acceptation. Il doit suivre les incréments du plan et signaler les questions bloquantes avant d'implémenter. Chaque fonctionnalité devra être reliée à un identifiant d'exigence et à des critères d'acceptation.
