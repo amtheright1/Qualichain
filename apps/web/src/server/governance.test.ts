@@ -519,14 +519,12 @@ describe("governance lifecycle", () => {
     async function collaborator(tenantId = org.tenantId, siteId = org.testSiteId) {
       const userId = randomUUID();
       const membershipId = randomUUID();
-      await db
-        .insert(users)
-        .values({
-          id: userId,
-          email: `${userId}@example.test`,
-          displayName: "Test member",
-          passwordHash: hash,
-        });
+      await db.insert(users).values({
+        id: userId,
+        email: `${userId}@example.test`,
+        displayName: "Test member",
+        passwordHash: hash,
+      });
       await db
         .insert(memberships)
         .values({ id: membershipId, userId, tenantId, siteId, role: "collaborator" });

@@ -32,25 +32,21 @@ it("recovers only the existing platform account, invalidating its credentials an
       .insert(tenants)
       .values({ id: tenantId, slug: "preserved", name: "Preserved organization" });
     const expiresAt = new Date(Date.now() + 60_000);
-    await db
-      .insert(sessions)
-      .values(
-        [id, otherId].map((userId) => ({
-          id: randomUUID(),
-          userId,
-          tokenHash: randomUUID(),
-          expiresAt,
-        })),
-      );
-    await db
-      .insert(accountTokens)
-      .values({
-        userId: id,
+    await db.insert(sessions).values(
+      [id, otherId].map((userId) => ({
+        id: randomUUID(),
+        userId,
         tokenHash: randomUUID(),
-        purpose: "reset",
-        email: "platform@example.test",
         expiresAt,
-      });
+      })),
+    );
+    await db.insert(accountTokens).values({
+      userId: id,
+      tokenHash: randomUUID(),
+      purpose: "reset",
+      email: "platform@example.test",
+      expiresAt,
+    });
 
     expect(await listPlatformAdministrators(db)).toEqual([
       { id, email: "platform@example.test", active: true, verified: true },
