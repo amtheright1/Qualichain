@@ -11,7 +11,11 @@ import { GovernanceForm } from "@/components/governance-form";
 import { ProjectRoleAssignment } from "@/components/project-role-assignment";
 import { type Locale, translateDynamic } from "@/lib/i18n/dictionaries";
 import type { ProjectTeamMemberRow } from "@/server/apqp-services";
-import { canDelegateProjectRole, projectTeamDelegation } from "@/server/organization-governance";
+import {
+  canDelegateProjectRole,
+  projectTeamDelegation,
+  protectedProjectTeamUsers,
+} from "@/server/organization-governance";
 import type { RequestContext } from "@/server/session";
 
 export async function ProjectRoles({
@@ -20,7 +24,12 @@ export async function ProjectRoles({
   locale,
 }: {
   context: RequestContext;
-  project: { id: string; siteId: string | null; teamMembers: ProjectTeamMemberRow[] };
+  project: {
+    id: string;
+    siteId: string | null;
+    ownerUserId: string | null;
+    teamMembers: ProjectTeamMemberRow[];
+  };
   locale: Locale;
 }) {
   const { actor, db } = context;
@@ -64,17 +73,20 @@ export async function ProjectRoles({
       )
       .orderBy(asc(tenantRoles.name)),
   ]);
-  const canEdit = (member: { userId: string; role: string; roleManaged?: boolean }) =>
+  const protectedUsers =
+    delegation && !delegation.administrator
+      ? await protectedProjectTeamUsers(db, actor.tenantId, project.id, project.ownerUserId)
+      : new Set<string>();
+  const canEdit = (member: { userId: string; roleManaged?: boolean }) =>
     member.userId !== actor.userId &&
     (delegation?.administrator ||
-      (delegation && member.role !== "admin_client" && member.roleManaged !== false));
+      (delegation && !protectedUsers.has(member.userId) && member.roleManaged !== false));
   const [members, catalog] = delegation
     ? await Promise.all([
         db
           .select({
             id: memberships.id,
             userId: users.id,
-            role: memberships.role,
             label: users.displayName,
             email: users.email,
             suggestion: memberships.suggestedProjectRoleId,
@@ -124,6 +136,9 @@ export async function ProjectRoles({
         return (
           <article className="governance-detail" key={member.id}>
             <strong>{member.displayName}</strong>
+            {member.userId === project.ownerUserId && (
+              <span className="badge tone-teal">{fr ? "Chef de projet" : "Project lead"}</span>
+            )}
             <dl className="governance-review">
               <dt>{fr ? "Poste professionnel" : "Job title"}</dt>
               <dd>{member.jobTitle || "—"}</dd>
@@ -203,6 +218,7 @@ export async function ProjectRoles({
             locale={locale}
             roles={delegable}
             members={eligible}
+            canDesignateLead={delegation.administrator}
           />
         ) : (
           <p>

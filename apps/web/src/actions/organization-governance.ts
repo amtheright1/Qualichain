@@ -285,6 +285,7 @@ export async function scopedRoleAssignmentAction(_: FormState, form: FormData): 
       role.data,
       remove,
       previous.data,
+      form.get("designateLead") === "1",
     );
     const result =
       remove || !contact.notify

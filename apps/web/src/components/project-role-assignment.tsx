@@ -13,12 +13,14 @@ export function ProjectRoleAssignment({
   members,
   roles,
   replaceRoleId,
+  canDesignateLead = false,
 }: {
   projectId: string;
   locale: Locale;
   members: { id: string; label: string; suggestion: string | null }[];
   roles: Pick<typeof tenantRoles.$inferSelect, "id" | "name" | "scope" | "permissions">[];
   replaceRoleId?: string;
+  canDesignateLead?: boolean;
 }) {
   const fr = locale === "fr";
   const [memberId, setMemberId] = useState("");
@@ -88,6 +90,13 @@ export function ProjectRoleAssignment({
         </select>
       </label>
       <PermissionPreview role={roles.find(({ id }) => id === roleId)} locale={locale} />
+      {canDesignateLead &&
+        roles.find(({ id }) => id === roleId)?.permissions.includes("project:team_manage") && (
+          <label className="governance-check">
+            <input type="checkbox" name="designateLead" value="1" />
+            {fr ? "Désigner comme chef de projet" : "Designate as project lead"}
+          </label>
+        )}
     </GovernanceForm>
   );
 }

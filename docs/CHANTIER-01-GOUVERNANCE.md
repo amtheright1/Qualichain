@@ -126,6 +126,8 @@ Le socle de gouvernance peut servir au chantier 02. La validation du chantier 01
 
 ### Correction ciblée de la gestion d’équipe APQP
 
+Le [parcours 02-A de désignation du chef de projet](CHANTIER-02-A-DIAGNOSTIC.md#recette-utilisateur) complète cette procédure. L’administrateur peut désigner le responsable affiché au moment d’attribuer le rôle de gestion d’équipe.
+
 Le catalogue propose `project:team_manage` sous le libellé **Gérer l’équipe du projet**. Ce droit exige la consultation du projet. Son attribution nécessite une modification explicite du rôle personnalisé, puis une affectation sur le projet. Les rôles système et les rôles personnalisés déjà enregistrés conservent leurs permissions initiales.
 
 Le titulaire peut attribuer sur ce projet les rôles actifs dont il détient toutes les permissions. Le droit de gérer l’équipe est réservé à l’attribution par un administrateur d’organisation. Le délégué ne peut modifier ses propres affectations, intervenir sur une appartenance administratrice ou convertir une ancienne affectation héritée d’un rôle système. Le serveur vérifie l’appartenance, l’état du compte, le site, le projet et l’organisation. Il contrôle aussi le rôle retiré et le rôle ajouté lors d’un remplacement transactionnel.

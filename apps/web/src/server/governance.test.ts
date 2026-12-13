@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { hashPassword } from "@qualichain/auth";
+import { ensureApqpDemoTemplate } from "@qualichain/db/apqp-template";
 import {
   accountTokens,
+  apqpProjectTemplates,
+  auditEvents,
   invitations,
   memberships,
   projects,
@@ -36,6 +39,8 @@ import {
   assertProjectRead,
   assignProjectMember,
   canUseProjectModule,
+  createProjectFromTemplate,
+  getApqpProject,
   listApqpProjects,
 } from "./apqp-services";
 import { getOperationalDashboard } from "./dashboard-services";
@@ -492,15 +497,20 @@ describe("governance lifecycle", () => {
       code: "OTHER",
       name: "Other site",
     });
-    const [project, otherProject, foreignProject] = [randomUUID(), randomUUID(), randomUUID()];
+    const [otherProject, foreignProject] = [randomUUID(), randomUUID()];
+    await ensureApqpDemoTemplate(db, org.tenantId);
+    const [template] = await db
+      .select()
+      .from(apqpProjectTemplates)
+      .where(eq(apqpProjectTemplates.tenantId, org.tenantId));
+    const { id: project } = await createProjectFromTemplate(db, org, {
+      code: "D1",
+      name: "Delegated project",
+      siteId: org.testSiteId,
+      templateId: present(template).id,
+      teamMembershipIds: [],
+    });
     await db.insert(projects).values([
-      {
-        id: project,
-        code: "D1",
-        name: "Delegated project",
-        tenantId: org.tenantId,
-        siteId: org.testSiteId,
-      },
       {
         id: otherProject,
         code: "D2",
@@ -516,14 +526,15 @@ describe("governance lifecycle", () => {
         siteId: foreign.testSiteId,
       },
     ]);
-    async function collaborator(tenantId = org.tenantId, siteId = org.testSiteId) {
+    async function collaborator(tenantId = org.tenantId, siteId = org.testSiteId, jobTitle = "") {
       const userId = randomUUID();
       const membershipId = randomUUID();
       await db.insert(users).values({
         id: userId,
         email: `${userId}@example.test`,
-        displayName: "Test member",
+        displayName: jobTitle || "Test member",
         passwordHash: hash,
+        profile: { jobTitle },
       });
       await db
         .insert(memberships)
@@ -533,9 +544,11 @@ describe("governance lifecycle", () => {
         actor: { userId, tenantId, siteId, role: "collaborator" } satisfies Actor,
       };
     }
-    const [lead, member, peer, wrongSite, foreignMember] = await Promise.all([
-      collaborator(),
-      collaborator(),
+    const [lead, member, methods, metrologist, peer, wrongSite, foreignMember] = await Promise.all([
+      collaborator(org.tenantId, org.testSiteId, "Chef de projet"),
+      collaborator(org.tenantId, org.testSiteId, "Ingénieur qualité"),
+      collaborator(org.tenantId, org.testSiteId, "Ingénieur méthodes"),
+      collaborator(org.tenantId, org.testSiteId, "Métrologue"),
       collaborator(),
       collaborator(org.tenantId, secondSite),
       collaborator(foreign.tenantId, foreign.testSiteId),
@@ -552,7 +565,7 @@ describe("governance lifecycle", () => {
     await saveTenantRole(db, org, {
       ...role,
       name: "Lead",
-      permissions: ["project:team_manage", "apqp:read", "apqp:manage"],
+      permissions: ["project:team_manage", "apqp:read", "apqp:manage", "fmea:read", "msa:read"],
     });
     await saveTenantRole(db, org, { ...role, name: "Read", permissions: ["apqp:read"] });
     await saveTenantRole(db, org, {
@@ -560,7 +573,17 @@ describe("governance lifecycle", () => {
       name: "Schedule",
       permissions: ["apqp:read", "apqp:manage"],
     });
-    await saveTenantRole(db, org, { ...role, name: "Outside rights", permissions: ["fmea:read"] });
+    await saveTenantRole(db, org, {
+      ...role,
+      name: "Quality",
+      permissions: ["apqp:read", "fmea:read"],
+    });
+    await saveTenantRole(db, org, {
+      ...role,
+      name: "Metrology",
+      permissions: ["apqp:read", "msa:read"],
+    });
+    await saveTenantRole(db, org, { ...role, name: "Outside rights", permissions: ["ppap:read"] });
     await saveTenantRole(db, foreign, { ...role, name: "Read", permissions: ["apqp:read"] });
     const roles = await db.select().from(tenantRoles);
     const find = (name: string, tenantId = org.tenantId) =>
@@ -568,8 +591,32 @@ describe("governance lifecycle", () => {
     const reader = find("Read");
     const manager = find("Lead");
     const scheduler = find("Schedule");
-    await assignScopedProjectRole(db, org, project, lead.membershipId, manager, false);
+    await expect(
+      assignScopedProjectRole(db, org, project, lead.membershipId, reader, false, undefined, true),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await assignScopedProjectRole(
+      db,
+      org,
+      project,
+      lead.membershipId,
+      manager,
+      false,
+      undefined,
+      true,
+    );
+    expect(await getApqpProject(db, org, project)).toMatchObject({
+      ownerUserId: lead.actor.userId,
+      ownerName: "Chef de projet",
+    });
     await assignScopedProjectRole(db, org, project, peer.membershipId, scheduler, false);
+    const administratorSiteMembership = randomUUID();
+    await db.insert(memberships).values({
+      id: administratorSiteMembership,
+      userId: org.userId,
+      tenantId: org.tenantId,
+      siteId: org.testSiteId,
+      role: "collaborator",
+    });
     await expect(
       assignScopedProjectRole(db, peer.actor, project, member.membershipId, reader, false),
     ).rejects.toMatchObject({ code: "forbidden" });
@@ -581,6 +628,7 @@ describe("governance lifecycle", () => {
     ).rejects.toMatchObject({ code: "forbidden" });
     for (const [projectId, membershipId, roleId, code] of [
       [project, lead.membershipId, reader, "forbidden"],
+      [project, administratorSiteMembership, reader, "forbidden"],
       [project, member.membershipId, manager, "forbidden"],
       [project, member.membershipId, find("Outside rights"), "forbidden"],
       [project, member.membershipId, find("Read", foreign.tenantId), "invalid_input"],
@@ -593,8 +641,37 @@ describe("governance lifecycle", () => {
         assignScopedProjectRole(db, lead.actor, projectId, membershipId, roleId, false),
       ).rejects.toMatchObject({ code });
     }
-    await assignScopedProjectRole(db, lead.actor, project, member.membershipId, reader, false);
+    await expect(
+      assignScopedProjectRole(
+        db,
+        lead.actor,
+        project,
+        member.membershipId,
+        reader,
+        false,
+        undefined,
+        true,
+      ),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      saveTenantRole(db, lead.actor, { ...role, name: "Unauthorized", permissions: ["apqp:read"] }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    const quality = find("Quality");
+    const metrology = find("Metrology");
+    await assignScopedProjectRole(db, lead.actor, project, member.membershipId, quality, false);
+    await assignScopedProjectRole(db, lead.actor, project, methods.membershipId, scheduler, false);
+    await assignScopedProjectRole(
+      db,
+      lead.actor,
+      project,
+      metrologist.membershipId,
+      metrology,
+      false,
+    );
     await assertProjectRead(db, member.actor, project);
+    expect(await canUseProjectModule(db, member.actor, project, "fmea:read")).toBe(true);
+    expect(await canUseProjectModule(db, metrologist.actor, project, "msa:read")).toBe(true);
+    await assertProjectManage(db, methods.actor, project);
     await assignScopedProjectRole(
       db,
       lead.actor,
@@ -602,13 +679,16 @@ describe("governance lifecycle", () => {
       member.membershipId,
       scheduler,
       false,
-      reader,
+      quality,
     );
     await assertProjectManage(db, member.actor, project);
     await expect(
       assignScopedProjectRole(db, lead.actor, project, member.membershipId, reader, false, reader),
     ).rejects.toMatchObject({ code: "invalid_input" });
     await assignScopedProjectRole(db, org, project, member.membershipId, manager, false);
+    await expect(
+      assignScopedProjectRole(db, lead.actor, project, member.membershipId, reader, false),
+    ).rejects.toMatchObject({ code: "forbidden" });
     await expect(
       assignScopedProjectRole(db, lead.actor, project, member.membershipId, null, true),
     ).rejects.toMatchObject({ code: "forbidden" });
@@ -628,6 +708,31 @@ describe("governance lifecycle", () => {
         .from(projectTeamRoles)
         .where(eq(projectTeamRoles.teamMemberId, present(teamRow).id)),
     ).toEqual([]);
+    const history = await db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.tenantId, org.tenantId), eq(auditEvents.entityId, project)));
+    expect(history).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ action: "apqp.project.created", actorUserId: org.userId }),
+        expect.objectContaining({
+          action: "project.lead_designated",
+          actorUserId: org.userId,
+          metadata: expect.objectContaining({
+            userId: lead.actor.userId,
+            previousOwnerUserId: org.userId,
+          }),
+        }),
+        expect.objectContaining({
+          action: "project.role_replaced",
+          actorUserId: lead.actor.userId,
+        }),
+        expect.objectContaining({
+          action: "project.member_removed",
+          actorUserId: lead.actor.userId,
+        }),
+      ]),
+    );
   });
 
   it("retains verified requests and data through decline, reconsideration and archive restoration", async () => {

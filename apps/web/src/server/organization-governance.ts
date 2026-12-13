@@ -551,6 +551,60 @@ export function canDelegateProjectRole(
   );
 }
 
+export async function protectedProjectTeamUsers(
+  db: DbExecutor,
+  tenantId: string,
+  projectId: string,
+  ownerUserId: string | null,
+): Promise<Set<string>> {
+  const [administrators, assigned] = await Promise.all([
+    db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.tenantId, tenantId),
+          eq(memberships.role, "admin_client"),
+          eq(memberships.status, "active"),
+        ),
+      ),
+    db
+      .select({ userId: memberships.userId, permissions: tenantRoles.permissions })
+      .from(projectTeamRoles)
+      .innerJoin(
+        projectTeamMembers,
+        and(
+          eq(projectTeamMembers.id, projectTeamRoles.teamMemberId),
+          eq(projectTeamMembers.tenantId, projectTeamRoles.tenantId),
+        ),
+      )
+      .innerJoin(
+        memberships,
+        and(
+          eq(memberships.id, projectTeamMembers.membershipId),
+          eq(memberships.tenantId, projectTeamMembers.tenantId),
+        ),
+      )
+      .innerJoin(
+        tenantRoles,
+        and(
+          eq(tenantRoles.id, projectTeamRoles.roleId),
+          eq(tenantRoles.tenantId, projectTeamRoles.tenantId),
+        ),
+      )
+      .where(
+        and(eq(projectTeamRoles.tenantId, tenantId), eq(projectTeamMembers.projectId, projectId)),
+      ),
+  ]);
+  return new Set([
+    ...(ownerUserId ? [ownerUserId] : []),
+    ...administrators.map(({ userId }) => userId),
+    ...assigned
+      .filter(({ permissions }) => permissions.includes("project:team_manage"))
+      .map(({ userId }) => userId),
+  ]);
+}
+
 export async function assignScopedProjectRole(
   db: Database,
   actor: Actor,
@@ -559,11 +613,13 @@ export async function assignScopedProjectRole(
   roleId: string | null,
   remove: boolean,
   replaceRoleId?: string,
+  designateLead = false,
 ) {
   return db.transaction(async (tx) => {
     const tenant = await lockActiveTenant(tx, actor.tenantId);
     const delegation = await projectTeamDelegation(tx, actor, projectId);
     if (!delegation) throw new ServiceError("forbidden", 403);
+    if (designateLead && !delegation.administrator) throw new ServiceError("forbidden", 403);
     if ((!remove && !roleId) || (replaceRoleId && (remove || replaceRoleId === roleId)))
       throw new ServiceError("invalid_input");
     const [project] = await tx
@@ -579,6 +635,11 @@ export async function assignScopedProjectRole(
           .limit(1)
       : [];
     if (!project || (roleId && role?.scope !== "project") || (!remove && role?.status !== "active"))
+      throw new ServiceError("invalid_input");
+    if (
+      designateLead &&
+      (remove || replaceRoleId || !role?.permissions.includes("project:team_manage"))
+    )
       throw new ServiceError("invalid_input");
     if (role && !canDelegateProjectRole(delegation, role)) throw new ServiceError("forbidden", 403);
     if (project.siteId) {
@@ -597,7 +658,6 @@ export async function assignScopedProjectRole(
     const [member] = await tx
       .select({
         id: memberships.id,
-        role: memberships.role,
         userId: users.id,
         email: users.email,
         locale: users.locale,
@@ -625,11 +685,16 @@ export async function assignScopedProjectRole(
       )
       .limit(1);
     if (!member) throw new ServiceError("invalid_project_member");
-    if (
-      member.userId === actor.userId ||
-      (!delegation.administrator && member.role === "admin_client")
-    )
-      throw new ServiceError("forbidden", 403);
+    if (member.userId === actor.userId) throw new ServiceError("forbidden", 403);
+    if (!delegation.administrator) {
+      const protectedUsers = await protectedProjectTeamUsers(
+        tx,
+        actor.tenantId,
+        projectId,
+        project.ownerUserId,
+      );
+      if (protectedUsers.has(member.userId)) throw new ServiceError("forbidden", 403);
+    }
     const [existing] = await tx
       .select({ id: projectTeamMembers.id, roleManaged: projectTeamMembers.roleManaged })
       .from(projectTeamMembers)
@@ -705,7 +770,8 @@ export async function assignScopedProjectRole(
         .values({ tenantId: actor.tenantId, teamMemberId, roleId })
         .onConflictDoNothing()
         .returning();
-      if (!inserted.length) throw new ServiceError("project_member_duplicate", 409);
+      if (!inserted.length && (!designateLead || project.ownerUserId === member.userId))
+        throw new ServiceError("project_member_duplicate", 409);
       if (existing && !existing.roleManaged)
         await tx
           .update(projectTeamMembers)
@@ -717,19 +783,33 @@ export async function assignScopedProjectRole(
             ),
           );
     }
+    if (designateLead) {
+      await tx
+        .update(projects)
+        .set({ ownerUserId: member.userId })
+        .where(and(eq(projects.id, projectId), eq(projects.tenantId, actor.tenantId)));
+    }
     await recordAudit(tx, {
       tenantId: actor.tenantId,
       actorUserId: actor.userId,
-      action: replaceRoleId
-        ? "project.role_replaced"
-        : remove
-          ? roleId
-            ? "project.role_removed"
-            : "project.member_removed"
-          : "project.role_assigned",
+      action: designateLead
+        ? "project.lead_designated"
+        : replaceRoleId
+          ? "project.role_replaced"
+          : remove
+            ? roleId
+              ? "project.role_removed"
+              : "project.member_removed"
+            : "project.role_assigned",
       entityType: "project",
       entityId: projectId,
-      metadata: { membershipId, userId: member.userId, roleId, previousRoleId: replaceRoleId },
+      metadata: {
+        membershipId,
+        userId: member.userId,
+        roleId,
+        previousRoleId: replaceRoleId,
+        ...(designateLead ? { previousOwnerUserId: project.ownerUserId } : {}),
+      },
     });
     return {
       email: member.email,

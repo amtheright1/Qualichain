@@ -1243,6 +1243,7 @@ export const fr = {
   "audit.detail": "Détail",
   "audit.action.role.created": "Rôle créé",
   "audit.action.role.updated": "Rôle modifié",
+  "audit.action.project.lead_designated": "Chef de projet désigné",
   "audit.action.project.role_assigned": "Rôle de projet attribué",
   "audit.action.project.role_replaced": "Rôle de projet remplacé",
   "audit.action.project.member_removed": "Membre retiré du projet",

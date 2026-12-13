@@ -139,6 +139,7 @@ export type ProjectCharacteristicRow = {
 };
 
 export type ApqpProjectDetail = ProjectSummary & {
+  ownerUserId: string | null;
   teamMembers: ProjectTeamMemberRow[];
   phases: ProjectPhaseRow[];
   gateReviews: ProjectGateReviewRow[];
@@ -888,6 +889,7 @@ export async function getApqpProject(
         templateName: apqpProjectTemplates.name,
         templateVersion: apqpProjectTemplates.version,
         isNonNormative: apqpProjectTemplates.isDemo,
+        ownerUserId: projects.ownerUserId,
         ownerName: users.displayName,
       })
       .from(projects)

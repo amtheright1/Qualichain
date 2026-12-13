@@ -1213,6 +1213,7 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "audit.detail": "Detail",
   "audit.action.role.created": "Role created",
   "audit.action.role.updated": "Role updated",
+  "audit.action.project.lead_designated": "Project lead designated",
   "audit.action.project.role_assigned": "Project role assigned",
   "audit.action.project.role_replaced": "Project role replaced",
   "audit.action.project.member_removed": "Member removed from project",
