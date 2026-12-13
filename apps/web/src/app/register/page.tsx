@@ -1,25 +1,19 @@
-import { redirect } from "next/navigation";
 import { AuthShell } from "@/components/auth-shell";
-import { createTranslator, getLocale } from "@/lib/i18n";
-import { getRequestContext } from "@/server/session";
+import { getLocale } from "@/lib/i18n";
 import { RegisterForm } from "./register-form";
 
-export const dynamic = "force-dynamic";
-
 export default async function RegisterPage() {
-  const context = await getRequestContext();
-  if (context) {
-    redirect("/dashboard");
-  }
-
   const locale = await getLocale();
-  const t = createTranslator(locale);
-
   return (
     <AuthShell
       locale={locale}
-      title={t("auth.register.title")}
-      subtitle={t("auth.register.subtitle")}
+      wide
+      title={locale === "fr" ? "Créer un espace entreprise" : "Create a company workspace"}
+      subtitle={
+        locale === "fr"
+          ? "Présentez votre organisation. Un lien de vérification vous permettra de soumettre la demande."
+          : "Tell us about your organization. A verification link lets you submit the request."
+      }
     >
       <RegisterForm locale={locale} />
     </AuthShell>

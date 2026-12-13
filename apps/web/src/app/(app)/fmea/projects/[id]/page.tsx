@@ -1,11 +1,10 @@
 import { productRevisions, products } from "@qualichain/db/schema";
-import { hasPermission } from "@qualichain/domain";
 import { and, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
-import { getApqpProject } from "@/server/apqp-services";
+import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
 import { listFmeaRatingProfiles, listFmeas } from "@/server/fmea-services";
 import { requireRequestContext } from "@/server/session";
 import { FmeaForm } from "../../forms";
@@ -15,7 +14,7 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "fmea:read"))
+  if (!(await canUseProjectModule(db, actor, id, "fmea:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -23,11 +22,12 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
         backLabel={t("common.backToDashboard")}
       />
     );
-  const project = await getApqpProject(db, actor, id);
+  const project = await assertProjectModulePermission(db, actor, id, "fmea:read", true);
+  const canManage = await canUseProjectModule(db, actor, id, "fmea:manage");
   if (!project) notFound();
   const [documents, profiles, revisions] = await Promise.all([
     listFmeas(db, actor, id),
-    listFmeaRatingProfiles(db, actor),
+    listFmeaRatingProfiles(db, actor, id),
     db
       .select({
         id: productRevisions.id,
@@ -68,7 +68,7 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
           <EmptyState title={t("fmea.emptyDocuments")} />
         )}
       </Card>
-      {hasPermission(actor.role, "fmea:manage") ? (
+      {canManage ? (
         <Card title={t("fmea.newDocument")}>
           <FmeaForm
             kind="document"

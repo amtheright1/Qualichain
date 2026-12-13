@@ -1,9 +1,9 @@
-import { hasPermission } from "@qualichain/domain";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
+import { Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { canUseProjectModule } from "@/server/apqp-services";
 import { listInstruments } from "@/server/msa-services";
 import { requireRequestContext } from "@/server/session";
 import {
@@ -32,14 +32,6 @@ export default async function SpcAnnotationsPage({
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "quality:read"))
-    return (
-      <AccessDenied
-        title={t("common.forbiddenTitle")}
-        body={t("common.forbiddenBody")}
-        backLabel={t("common.backToDashboard")}
-      />
-    );
   const characteristic = await getAccessibleCharacteristic(db, actor, id);
   if (!characteristic) notFound();
   const kind = query.kind && isKind(query.kind) ? query.kind : undefined;
@@ -49,7 +41,9 @@ export default async function SpcAnnotationsPage({
   const [annotations, measurements, instruments] = await Promise.all([
     listAnnotations(db, actor, { characteristicId: id, kind, from, to }),
     listMeasurements(db, actor, { characteristicId: id, limit: 200 }),
-    listInstruments(db, actor, now),
+    (await canUseProjectModule(db, actor, characteristic.projectId, "msa:read"))
+      ? listInstruments(db, actor, now, characteristic.projectId)
+      : Promise.resolve([]),
   ]);
   const siteInstruments = instruments.filter(
     (instrument) => instrument.siteId === characteristic.siteId,
@@ -59,7 +53,7 @@ export default async function SpcAnnotationsPage({
     const found = siteInstruments.find((instrument) => instrument.id === instrumentId);
     return found ? `${found.code} — ${found.name}` : instrumentId;
   };
-  const canWrite = hasPermission(actor.role, "quality:write");
+  const canWrite = await canUseProjectModule(db, actor, characteristic.projectId, "quality:write");
   return (
     <>
       <PageHeader

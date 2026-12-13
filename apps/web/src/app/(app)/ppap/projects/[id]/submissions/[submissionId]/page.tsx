@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AccessDenied, Alert, Badge, Card, PageHeader, StatCard } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { canUseProjectModule } from "@/server/apqp-services";
 import { getPpapSubmission } from "@/server/ppap-services";
 import { requireRequestContext } from "@/server/session";
 import { type PpapField, PpapForm } from "../../../../ppap-form";
@@ -17,7 +18,7 @@ export default async function PpapSubmissionPage({
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
-  if (!hasPermission(actor.role, "ppap:read"))
+  if (!(await canUseProjectModule(db, actor, projectId, "ppap:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -30,7 +31,7 @@ export default async function PpapSubmissionPage({
   if (!submission || submission.submission.projectId !== projectId) notFound();
 
   const canSign = hasPermission(actor.role, "ppap:sign");
-  const canManage = hasPermission(actor.role, "ppap:manage");
+  const canManage = await canUseProjectModule(db, actor, projectId, "ppap:manage");
   const elementLabel = (code: string, fallback: string) => {
     const key = `ppap.element.${code}`;
     const translated = translateDynamic(locale, key);

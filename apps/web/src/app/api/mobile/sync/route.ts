@@ -8,7 +8,14 @@ export async function POST(request: Request) {
     const { db } = await getDatabase();
     const session = await resolveSession(db, token, getAuthSecret());
     const membership = session?.memberships.find((entry) => entry.tenantId === tenantId);
-    if (!session || !membership) return null;
+    if (
+      !session ||
+      session.user.platformAdmin ||
+      !membership ||
+      membership.industrialAccess === false ||
+      (membership.onboardingStep ?? 8) < 8
+    )
+      return null;
     return {
       db,
       actor: {

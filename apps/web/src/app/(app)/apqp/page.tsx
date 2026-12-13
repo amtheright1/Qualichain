@@ -4,6 +4,7 @@ import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/comp
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { getProgramMetrics } from "@/server/apqp-risk-services";
 import { listApqpProjects, listApqpTemplates } from "@/server/apqp-services";
+import { scopedProjectIds } from "@/server/project-role-access";
 import { listSites } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import { CreateApqpProjectForm } from "./apqp-forms";
@@ -12,7 +13,8 @@ export default async function ApqpProjectsPage() {
   const context = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
-  if (!hasPermission(context.actor.role, "apqp:read")) {
+  const legacyRead = hasPermission(context.actor.role, "apqp:read");
+  if (!legacyRead && !(await scopedProjectIds(context.db, context.actor, "apqp:read")).length) {
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -25,8 +27,8 @@ export default async function ApqpProjectsPage() {
   const canManage = hasPermission(context.actor.role, "apqp:manage");
   const [projects, templates, metrics] = await Promise.all([
     listApqpProjects(context.db, context.actor),
-    listApqpTemplates(context.db, context.actor),
-    getProgramMetrics(context.db, context.actor),
+    legacyRead ? listApqpTemplates(context.db, context.actor) : Promise.resolve([]),
+    legacyRead ? getProgramMetrics(context.db, context.actor) : Promise.resolve(null),
   ]);
   const sites = canManage ? await listSites(context.db, context.actor) : [];
   const templateOptions = templates.map((template) => ({
@@ -42,57 +44,68 @@ export default async function ApqpProjectsPage() {
         title={t("apqp.title")}
         subtitle={t("apqp.subtitle")}
       />
-      <Card title={t("apqp.risks.metrics")}>
-        <div className="metric-grid">
-          <div>
-            <span className="muted">{t("apqp.metrics.projects")}</span>
-            <strong>
-              {metrics.projectsActive} / {metrics.projectsTotal}
-            </strong>
+      {metrics ? (
+        <Card title={t("apqp.risks.metrics")}>
+          <div className="metric-grid">
+            <div>
+              <span className="muted">{t("apqp.metrics.projects")}</span>
+              <strong>
+                {metrics.projectsActive} / {metrics.projectsTotal}
+              </strong>
+            </div>
+            <div>
+              <span className="muted">{t("apqp.metrics.phases")}</span>
+              <strong>
+                {metrics.phasesComplete} / {metrics.phasesTotal}
+              </strong>
+            </div>
+            <div>
+              <span className="muted">{t("apqp.metrics.deliverables")}</span>
+              <strong>
+                {metrics.deliverablesComplete} / {metrics.deliverablesTotal}
+              </strong>
+            </div>
+            <div>
+              <span className="muted">{t("apqp.metrics.deliverablesOverdue")}</span>
+              <strong>{metrics.deliverablesOverdue}</strong>
+            </div>
+            <div>
+              <span className="muted">{t("apqp.metrics.gateStops")}</span>
+              <strong>{metrics.gateStops}</strong>
+            </div>
+            <div>
+              <span className="muted">{t("apqp.metrics.risks")}</span>
+              <strong>{metrics.risksOpen}</strong>
+            </div>
+            <div>
+              <span className="muted">{t("apqp.metrics.risksOverdue")}</span>
+              <strong>{metrics.risksOverdue}</strong>
+            </div>
+            <div>
+              <span className="muted">{t("apqp.metrics.averageRiskScore")}</span>
+              <strong>
+                {metrics.averageOpenRiskScore === null
+                  ? "—"
+                  : metrics.averageOpenRiskScore.toFixed(1)}
+              </strong>
+            </div>
           </div>
-          <div>
-            <span className="muted">{t("apqp.metrics.phases")}</span>
-            <strong>
-              {metrics.phasesComplete} / {metrics.phasesTotal}
-            </strong>
-          </div>
-          <div>
-            <span className="muted">{t("apqp.metrics.deliverables")}</span>
-            <strong>
-              {metrics.deliverablesComplete} / {metrics.deliverablesTotal}
-            </strong>
-          </div>
-          <div>
-            <span className="muted">{t("apqp.metrics.deliverablesOverdue")}</span>
-            <strong>{metrics.deliverablesOverdue}</strong>
-          </div>
-          <div>
-            <span className="muted">{t("apqp.metrics.gateStops")}</span>
-            <strong>{metrics.gateStops}</strong>
-          </div>
-          <div>
-            <span className="muted">{t("apqp.metrics.risks")}</span>
-            <strong>{metrics.risksOpen}</strong>
-          </div>
-          <div>
-            <span className="muted">{t("apqp.metrics.risksOverdue")}</span>
-            <strong>{metrics.risksOverdue}</strong>
-          </div>
-          <div>
-            <span className="muted">{t("apqp.metrics.averageRiskScore")}</span>
-            <strong>
-              {metrics.averageOpenRiskScore === null
-                ? "—"
-                : metrics.averageOpenRiskScore.toFixed(1)}
-            </strong>
-          </div>
-        </div>
-      </Card>
+        </Card>
+      ) : null}
       <div className={canManage ? "split" : "stack"}>
         <section className="stack">
           <Card title={t("apqp.projects.title")}>
             {projects.length === 0 ? (
-              <EmptyState title={t("apqp.projects.empty")} body={t("apqp.projects.emptyBody")} />
+              <EmptyState
+                title={t("apqp.projects.empty")}
+                body={
+                  canManage
+                    ? t("apqp.projects.emptyBody")
+                    : locale === "fr"
+                      ? "L’accès à ce module est ouvert. Aucun projet ne vous est affecté pour le moment."
+                      : "You can access this module. No project is currently assigned to you."
+                }
+              />
             ) : (
               <ul className="apqp-project-list">
                 {projects.map((project) => (

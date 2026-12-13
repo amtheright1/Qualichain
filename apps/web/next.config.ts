@@ -31,6 +31,23 @@ for (const candidate of [
 }
 
 const nextConfig: NextConfig = {
+  logging: { serverFunctions: false },
+  distDir:
+    process.env.NEXT_ISOLATED_BUILD === "1"
+      ? ".next/chantier-01"
+      : process.env.NEXT_ISOLATED_BUILD === "2"
+        ? ".next/chantier-01-build"
+        : ".next",
+  async headers() {
+    return ["/activate", "/verify-email", "/reset-password"].map((source) => ({
+      source,
+      headers: [
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Cache-Control", value: "no-store" },
+        { key: "X-Robots-Tag", value: "noindex, nofollow" },
+      ],
+    }));
+  },
   transpilePackages: [
     "@qualichain/auth",
     "@qualichain/db",

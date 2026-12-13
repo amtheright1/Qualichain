@@ -8,7 +8,8 @@ import { requireRequestContext } from "@/server/session";
 export default async function ControlPlansPage() {
   const { db, actor } = await requireRequestContext();
   const t = createTranslator(await getLocale());
-  if (!hasPermission(actor.role, "control_plan:read"))
+  const projects = await listApqpProjects(db, actor, "control_plan:read");
+  if (!projects.length && !hasPermission(actor.role, "control_plan:read"))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -16,16 +17,17 @@ export default async function ControlPlansPage() {
         backLabel={t("common.backToDashboard")}
       />
     );
-  const projects = await listApqpProjects(db, actor);
   return (
     <>
       <PageHeader
         title={t("controlPlan.title")}
         subtitle={t("controlPlan.subtitle")}
         actions={
-          <Link href="/control-plans/phases" className="btn btn-secondary">
-            {t("controlPlan.phaseProfiles")}
-          </Link>
+          hasPermission(actor.role, "control_plan:read") ? (
+            <Link href="/control-plans/phases" className="btn btn-secondary">
+              {t("controlPlan.phaseProfiles")}
+            </Link>
+          ) : null
         }
       />
       <Card title={t("controlPlan.projects")}>

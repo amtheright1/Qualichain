@@ -5,6 +5,7 @@ import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/comp
 import { formatDate } from "@/lib/format";
 import { createTranslator, getLocale, type MessageKey } from "@/lib/i18n";
 import {
+  canManageApqpProject,
   getApqpProject,
   listApqpTemplates,
   listAssignableProjectMemberships,
@@ -19,6 +20,7 @@ import {
   ProjectPhaseScheduleForm,
   ProjectPhaseStatusForm,
 } from "../../apqp-forms";
+import { ProjectRoles } from "./project-roles";
 
 const PHASE_STATUS_TONES: Record<string, string> = {
   planned: "tone-slate",
@@ -58,15 +60,6 @@ export default async function ApqpProjectDetailPage({
   const locale = await getLocale();
   const t = createTranslator(locale);
   const { id } = await params;
-  if (!hasPermission(context.actor.role, "apqp:read")) {
-    return (
-      <AccessDenied
-        title={t("common.forbiddenTitle")}
-        body={t("common.forbiddenBody")}
-        backLabel={t("common.backToDashboard")}
-      />
-    );
-  }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
     notFound();
   }
@@ -90,10 +83,12 @@ export default async function ApqpProjectDetailPage({
     notFound();
   }
 
-  const canManage = hasPermission(context.actor.role, "apqp:manage");
+  const canManage = await canManageApqpProject(context.db, context.actor, project);
+  const canInitialize = hasPermission(context.actor.role, "apqp:manage");
+  const canDelegate = context.actor.role === "admin_client" && context.actor.siteId === null;
   const [templates, assignable] = await Promise.all([
-    canManage ? listApqpTemplates(context.db, context.actor) : Promise.resolve([]),
-    canManage && project.siteId
+    canInitialize ? listApqpTemplates(context.db, context.actor) : Promise.resolve([]),
+    canDelegate && project.siteId
       ? listAssignableProjectMemberships(context.db, context.actor, project.siteId)
       : Promise.resolve([]),
   ]);
@@ -147,7 +142,7 @@ export default async function ApqpProjectDetailPage({
       {!project.templateCode ? (
         <div className="split">
           <Card title={t("apqp.project.initializeTitle")}>
-            {canManage && project.siteId ? (
+            {canInitialize && project.siteId ? (
               <InitializeApqpProjectForm
                 projectId={project.id}
                 templates={templateOptions}
@@ -156,6 +151,10 @@ export default async function ApqpProjectDetailPage({
             ) : (
               <EmptyState title={t("apqp.project.notInitialized")} />
             )}
+          </Card>
+          <Card title={locale === "fr" ? "Équipe et responsabilités" : "Team and responsibilities"}>
+            {!project.teamMembers.length && <EmptyState title={t("apqp.team.empty")} />}
+            <ProjectRoles locale={locale} project={project} context={context} />
           </Card>
           <Card title={t("apqp.project.characteristics")}>
             <p className="prose">{t("apqp.project.characteristicsLinkHelp")}</p>
@@ -187,14 +186,16 @@ export default async function ApqpProjectDetailPage({
             </div>
           </div>
 
-          <div className="inline-actions">
-            <Link className="btn btn-secondary" href={`/apqp/projects/${project.id}/risks`}>
-              {t("apqp.risks.open")}
-            </Link>
-            <Link className="btn btn-secondary" href={`/apqp/projects/${project.id}/files`}>
-              {t("apqp.files.open")}
-            </Link>
-          </div>
+          {hasPermission(context.actor.role, "apqp:read") ? (
+            <div className="inline-actions">
+              <Link className="btn btn-secondary" href={`/apqp/projects/${project.id}/risks`}>
+                {t("apqp.risks.open")}
+              </Link>
+              <Link className="btn btn-secondary" href={`/apqp/projects/${project.id}/files`}>
+                {t("apqp.files.open")}
+              </Link>
+            </div>
+          ) : null}
 
           <Card title={t("apqp.gantt.title")} description={t("apqp.gantt.subtitle")}>
             {project.phases.length === 0 ? (
@@ -373,29 +374,20 @@ export default async function ApqpProjectDetailPage({
           </Card>
 
           <div className="split">
-            <Card title={t("apqp.project.team")}>
-              {project.teamMembers.length === 0 ? (
-                <EmptyState title={t("apqp.team.empty")} />
-              ) : (
-                <ul className="catalog-list">
-                  {project.teamMembers.map((member) => (
-                    <li key={member.id}>
-                      <strong>{member.displayName}</strong>
-                      <Badge>{t(`role.${member.role}` as MessageKey)}</Badge>
-                      <span className="muted">{member.siteName ?? t("common.globalScope")}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {canManage && project.siteId && unassignedMembers.length > 0 ? (
+            <Card
+              title={locale === "fr" ? "Équipe et responsabilités" : "Team and responsibilities"}
+            >
+              {!project.teamMembers.length && <EmptyState title={t("apqp.team.empty")} />}
+              {canDelegate && project.siteId && unassignedMembers.length > 0 ? (
                 <AssignProjectMemberForm
                   projectId={project.id}
                   memberships={unassignedMembers}
                   locale={locale}
                 />
-              ) : canManage && project.siteId ? (
+              ) : canDelegate && project.siteId ? (
                 <p className="muted">{t("apqp.team.allAssigned")}</p>
               ) : null}
+              <ProjectRoles locale={locale} project={project} context={context} />
             </Card>
             <Card
               title={t("apqp.project.characteristics")}

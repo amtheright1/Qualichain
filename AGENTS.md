@@ -87,19 +87,7 @@ apps/web/public/brand/  logo servi par l'interface web
 
 ## Comptes de démonstration
 
-Mot de passe commun : `Demo1234!`. Les comptes sont fictifs et les données ne sont pas normatives.
-
-| Compte | Rôle | Organisation |
-| --- | --- | --- |
-| `admin@demo.qualichain.local` | Administrateur client | RAMAQS Démo |
-| `chef@demo.qualichain.local` | Chef de projet | RAMAQS Démo |
-| `qualite@demo.qualichain.local` | Ingénieur qualité | RAMAQS Démo |
-| `methodes@demo.qualichain.local` | Méthodes | RAMAQS Démo |
-| `operateur@demo.qualichain.local` | Opérateur | RAMAQS Démo |
-| `atelier@demo.qualichain.local` | Responsable atelier | RAMAQS Démo |
-| `auditeur@demo.qualichain.local` | Auditeur | RAMAQS Démo |
-| `consultant@demo.qualichain.local` | Consultant | RAMAQS Démo + Nova Aéro Démo |
-| `auditeur.nova@demo.qualichain.local` | Auditeur | Nova Aéro Démo |
+Les comptes fictifs du seed local sont recensés dans docs/DEMO-ACCOUNTS.local.md, ignoré par Git.
 
 ## Vérifications exécutées (incrément 1)
 

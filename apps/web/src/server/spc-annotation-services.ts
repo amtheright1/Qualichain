@@ -9,14 +9,8 @@ import {
   users,
 } from "@qualichain/db/schema";
 import { and, asc, eq, gte, lte } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
-import {
-  type Actor,
-  assertPermission,
-  type DbExecutor,
-  recordAudit,
-  ServiceError,
-} from "./services";
+import { assertProjectModulePermission } from "./apqp-services";
+import { type Actor, type DbExecutor, recordAudit, ServiceError } from "./services";
 
 export const ANNOTATION_KINDS = ["lot", "tool", "adjustment", "other"] as const;
 export type AnnotationKind = (typeof ANNOTATION_KINDS)[number];
@@ -36,7 +30,12 @@ const annotationKind = (value: string): AnnotationKind => {
   return value as AnnotationKind;
 };
 
-async function accessibleCharacteristic(db: DbExecutor, actor: Actor, characteristicId: string) {
+async function accessibleCharacteristic(
+  db: DbExecutor,
+  actor: Actor,
+  characteristicId: string,
+  write = false,
+) {
   const [found] = await db
     .select({
       id: characteristics.id,
@@ -58,7 +57,12 @@ async function accessibleCharacteristic(db: DbExecutor, actor: Actor, characteri
   if (!found?.projectId) throw new ServiceError("spc_characteristic_not_found", 404);
   if (actor.siteId && found.siteId !== actor.siteId)
     throw new ServiceError("spc_characteristic_not_found", 404);
-  await assertProjectRead(db, actor, found.projectId);
+  await assertProjectModulePermission(
+    db,
+    actor,
+    found.projectId,
+    write ? "quality:write" : "quality:read",
+  );
   return { ...found, projectId: found.projectId };
 }
 
@@ -79,8 +83,7 @@ export async function createAnnotation(
     annotatedAt: string | Date;
   },
 ) {
-  assertPermission(actor, "quality:write");
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
+  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
   const kind = annotationKind(input.kind);
   const label = required(input.label, "spc_annotation_label_required");
   const annotatedAt = asDate(input.annotatedAt);
@@ -161,7 +164,6 @@ export async function listAnnotations(
     limit?: number;
   },
 ) {
-  assertPermission(actor, "quality:read");
   await accessibleCharacteristic(db, actor, input.characteristicId);
   const conditions = [
     eq(spcChartAnnotations.tenantId, actor.tenantId),

@@ -13,10 +13,11 @@ import { notFound } from "next/navigation";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
-import { getApqpProject } from "@/server/apqp-services";
+import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
 import { listFmeaExports, listFmeaExportTemplates } from "@/server/fmea-export";
 import {
   FMEA_STEPS,
+  listFmeaActionOwners,
   listFmeaActions,
   listFmeaChains,
   listFmeaLibraries,
@@ -43,7 +44,7 @@ export default async function FmeaDetailPage({
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "fmea:read"))
+  if (!(await canUseProjectModule(db, actor, id, "fmea:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -51,10 +52,12 @@ export default async function FmeaDetailPage({
         backLabel={t("common.backToDashboard")}
       />
     );
-  const project = await getApqpProject(db, actor, id);
+  const project = await assertProjectModulePermission(db, actor, id, "fmea:read", true);
+  const canManage = await canUseProjectModule(db, actor, id, "fmea:manage");
   if (!project) notFound();
   const document = (await listFmeas(db, actor, id)).find((row) => row.id === fmeaId);
   if (!document) notFound();
+  const actionOwners = canManage ? await listFmeaActionOwners(db, actor, fmeaId) : [];
   const [
     structure,
     functions,
@@ -75,8 +78,8 @@ export default async function FmeaDetailPage({
     listFmeaChains(db, actor, fmeaId),
     listFmeaActions(db, actor, fmeaId, new Date().toISOString().slice(0, 10)),
     listFmeaSteps(db, actor, fmeaId),
-    listFmeaRatingProfiles(db, actor),
-    listFmeaLibraries(db, actor),
+    listFmeaRatingProfiles(db, actor, id),
+    hasPermission(actor.role, "fmea:read") ? listFmeaLibraries(db, actor) : Promise.resolve([]),
     document.productRevisionId
       ? db
           .select({
@@ -132,10 +135,7 @@ export default async function FmeaDetailPage({
     listFmeaExports(db, actor, fmeaId),
     listFmeaExportTemplates(db, actor, fmeaId),
   ]);
-  const editable =
-    hasPermission(actor.role, "fmea:manage") &&
-    document.status !== "approved" &&
-    document.status !== "archived";
+  const editable = canManage && document.status !== "approved" && document.status !== "archived";
   const hidden = { projectId: id, fmeaId };
   const option = (rows: { id: string; name?: string; text?: string; code?: string }[]) =>
     rows.map((row) => ({
@@ -384,10 +384,7 @@ export default async function FmeaDetailPage({
               label: t("fmea.owner"),
               type: "select",
               required: true,
-              options: project.teamMembers.map((member) => ({
-                id: member.userId,
-                label: member.displayName,
-              })),
+              options: actionOwners,
             },
             { name: "dueDate", label: t("fmea.due"), type: "date", required: true },
           ])}
@@ -607,7 +604,7 @@ export default async function FmeaDetailPage({
                 ) : null}
               </div>
             ))}
-            {editable ? null : hasPermission(actor.role, "fmea:manage") ? (
+            {editable ? null : canManage ? (
               <FmeaForm
                 review
                 kind="proposal"

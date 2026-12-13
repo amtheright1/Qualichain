@@ -13,20 +13,27 @@ import {
   DEFAULT_APQP_RISK_PROFILE,
   DEFAULT_CHARACTERISTIC_CLASSES,
   DEFAULT_WORK_ELEMENT_CATEGORIES,
-  DEMO_TENANT_SLUG,
 } from "@qualichain/db/demo";
 import {
+  accountTokens,
   auditEvents,
   characteristicClasses,
   memberships,
+  projects,
   riskRatingProfiles,
   sessions,
   sites,
+  tenantRoles,
   tenants,
   users,
   workElementCategories,
 } from "@qualichain/db/schema";
-import { hasPermission, type Permission, type Role } from "@qualichain/domain";
+import {
+  hasPermission,
+  ORGANIZATION_PERMISSION_GROUP,
+  type Permission,
+  type Role,
+} from "@qualichain/domain";
 import {
   and,
   asc,
@@ -35,11 +42,14 @@ import {
   desc,
   eq,
   ilike,
-  inArray,
   isNull,
+  lte,
   ne,
   or,
+  sql,
 } from "drizzle-orm";
+
+import { allowAuthAttempt } from "./auth-rate-limit";
 
 export type DbExecutor = Pick<
   Database,
@@ -52,6 +62,8 @@ export type Actor = {
   role: Role;
   siteId: string | null;
   sessionId?: string;
+  industrialAccess?: boolean;
+  organizationPermissions?: readonly Permission[];
 };
 
 export type AuthenticatedUser = {
@@ -60,6 +72,7 @@ export type AuthenticatedUser = {
   displayName: string;
   locale: string;
   createdAt: Date;
+  platformAdmin?: boolean;
 };
 
 export type MembershipSummary = {
@@ -71,6 +84,9 @@ export type MembershipSummary = {
   siteCode: string | null;
   siteName: string | null;
   role: Role;
+  onboardingStep?: number;
+  industrialAccess?: boolean;
+  organizationPermissions?: readonly Permission[];
 };
 
 export type SessionResolution = {
@@ -96,8 +112,18 @@ function assertSecret(secret: string): void {
   }
 }
 
+export function actorHasPermission(actor: Actor, permission: Permission): boolean {
+  if (actor.industrialAccess === false && permission === "site:read") return false;
+  return (
+    hasPermission(actor.role, permission) ||
+    (actor.siteId === null &&
+      ORGANIZATION_PERMISSION_GROUP.capabilities.some((item) => item.permission === permission) &&
+      (actor.organizationPermissions?.includes(permission) ?? false))
+  );
+}
+
 export function assertPermission(actor: Actor, permission: Permission): void {
-  if (!hasPermission(actor.role, permission)) {
+  if (!actorHasPermission(actor, permission)) {
     throw new ServiceError("forbidden", 403);
   }
 }
@@ -312,7 +338,11 @@ export async function registerTenant(
   return { tenantId, tenantName: input.tenantName.trim(), tenantSlug, userId };
 }
 
-export async function getMemberships(db: DbExecutor, userId: string): Promise<MembershipSummary[]> {
+export async function getMemberships(
+  db: DbExecutor,
+  userId: string,
+  issuedAt?: Date,
+): Promise<MembershipSummary[]> {
   return db
     .select({
       id: memberships.id,
@@ -323,12 +353,47 @@ export async function getMemberships(db: DbExecutor, userId: string): Promise<Me
       siteCode: sites.code,
       siteName: sites.name,
       role: memberships.role,
+      onboardingStep: tenants.onboardingStep,
+      industrialAccess: memberships.industrialAccess,
+      organizationPermissions: tenantRoles.permissions,
     })
     .from(memberships)
     .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
-    .leftJoin(sites, eq(sites.id, memberships.siteId))
-    .where(eq(memberships.userId, userId))
-    .orderBy(asc(tenants.name));
+    .leftJoin(
+      tenantRoles,
+      and(
+        eq(tenantRoles.id, memberships.organizationRoleId),
+        eq(tenantRoles.tenantId, memberships.tenantId),
+        eq(tenantRoles.status, "active"),
+        eq(tenantRoles.scope, "organization"),
+      ),
+    )
+    .leftJoin(
+      sites,
+      and(eq(sites.id, memberships.siteId), eq(sites.tenantId, memberships.tenantId)),
+    )
+    .where(
+      and(
+        eq(memberships.userId, userId),
+        eq(memberships.status, "active"),
+        eq(tenants.status, "active"),
+        eq(memberships.scopeEnabled, true),
+        or(isNull(memberships.siteId), eq(sites.status, "active")),
+        ...(issuedAt
+          ? [
+              or(isNull(tenants.accessChangedAt), lte(tenants.accessChangedAt, issuedAt)),
+              or(isNull(memberships.accessChangedAt), lte(memberships.accessChangedAt, issuedAt)),
+            ]
+          : []),
+      ),
+    )
+    .orderBy(asc(tenants.name))
+    .then((rows) =>
+      rows.map((row) => ({
+        ...row,
+        organizationPermissions: row.organizationPermissions ?? undefined,
+      })),
+    );
 }
 
 async function createSession(
@@ -351,6 +416,13 @@ async function createSession(
   return { token, sessionId, expiresAt };
 }
 
+export function demoBlocked(user: { isDemo: boolean; email: string }): boolean {
+  return (
+    process.env.NODE_ENV === "production" &&
+    (user.isDemo || user.email.toLowerCase().endsWith("@demo.qualichain.local"))
+  );
+}
+
 export async function authenticate(
   db: DbExecutor,
   input: { email: string; password: string },
@@ -364,6 +436,9 @@ export async function authenticate(
 }> {
   assertSecret(secret);
   const email = input.email.trim().toLowerCase();
+  if (!(await allowAuthAttempt(db, "login", email, secret, 10))) {
+    throw new ServiceError("invalid_credentials", 401);
+  }
   const [record] = await db
     .select({
       id: users.id,
@@ -371,6 +446,9 @@ export async function authenticate(
       displayName: users.displayName,
       locale: users.locale,
       isActive: users.isActive,
+      isDemo: users.isDemo,
+      emailVerified: users.emailVerified,
+      platformAdmin: users.platformAdmin,
       createdAt: users.createdAt,
       passwordHash: users.passwordHash,
     })
@@ -383,7 +461,13 @@ export async function authenticate(
     record?.passwordHash ?? DUMMY_PASSWORD_HASH,
   );
 
-  if (!record || !passwordMatches || !record.isActive) {
+  if (
+    !record ||
+    !passwordMatches ||
+    !record.isActive ||
+    !record.emailVerified ||
+    demoBlocked(record)
+  ) {
     await recordAudit(db, {
       tenantId: null,
       actorUserId: record?.id ?? null,
@@ -397,32 +481,45 @@ export async function authenticate(
     throw new ServiceError("invalid_credentials", 401);
   }
 
-  const session = await createSession(db, record.id, secret);
-  const memberList = await getMemberships(db, record.id);
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(users).where(eq(users.id, record.id)).for("update");
+    if (
+      !current?.isActive ||
+      !current.emailVerified ||
+      current.email !== email ||
+      current.passwordHash !== record.passwordHash ||
+      demoBlocked(current)
+    ) {
+      throw new ServiceError("invalid_credentials", 401);
+    }
+    const session = await createSession(tx, record.id, secret);
+    const memberList = await getMemberships(tx, record.id);
 
-  await recordAudit(db, {
-    tenantId: memberList[0]?.tenantId ?? null,
-    actorUserId: record.id,
-    action: "auth.login",
-    entityType: "session",
-    entityId: session.sessionId,
-    metadata: { memberships: memberList.length },
-    ipAddress: meta.ipAddress,
-    userAgent: meta.userAgent,
+    await recordAudit(tx, {
+      tenantId: memberList[0]?.tenantId ?? null,
+      actorUserId: record.id,
+      action: "auth.login",
+      entityType: "session",
+      entityId: session.sessionId,
+      metadata: { memberships: memberList.length },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return {
+      token: session.token,
+      expiresAt: session.expiresAt,
+      user: {
+        id: record.id,
+        email: record.email,
+        displayName: record.displayName,
+        locale: record.locale,
+        createdAt: record.createdAt,
+        platformAdmin: record.platformAdmin,
+      },
+      memberships: memberList,
+    };
   });
-
-  return {
-    token: session.token,
-    expiresAt: session.expiresAt,
-    user: {
-      id: record.id,
-      email: record.email,
-      displayName: record.displayName,
-      locale: record.locale,
-      createdAt: record.createdAt,
-    },
-    memberships: memberList,
-  };
 }
 
 export async function resolveSession(
@@ -431,7 +528,7 @@ export async function resolveSession(
   secret: string,
 ): Promise<SessionResolution | null> {
   assertSecret(secret);
-  if (!token) {
+  if (!/^[a-f0-9]{64}$/.test(token) && !/^[A-Za-z0-9_-]{43}$/.test(token)) {
     return null;
   }
 
@@ -439,6 +536,7 @@ export async function resolveSession(
   const [row] = await db
     .select({
       sessionId: sessions.id,
+      issuedAt: sessions.createdAt,
       expiresAt: sessions.expiresAt,
       revokedAt: sessions.revokedAt,
       lastUsedAt: sessions.lastUsedAt,
@@ -447,6 +545,9 @@ export async function resolveSession(
       displayName: users.displayName,
       locale: users.locale,
       isActive: users.isActive,
+      isDemo: users.isDemo,
+      emailVerified: users.emailVerified,
+      platformAdmin: users.platformAdmin,
       createdAt: users.createdAt,
     })
     .from(sessions)
@@ -454,7 +555,14 @@ export async function resolveSession(
     .where(eq(sessions.tokenHash, tokenHash))
     .limit(1);
 
-  if (!row || row.revokedAt || !row.isActive || row.expiresAt.getTime() <= Date.now()) {
+  if (
+    !row ||
+    row.revokedAt ||
+    !row.isActive ||
+    !row.emailVerified ||
+    demoBlocked(row) ||
+    row.expiresAt.getTime() <= Date.now()
+  ) {
     return null;
   }
 
@@ -462,10 +570,7 @@ export async function resolveSession(
     await db.update(sessions).set({ lastUsedAt: new Date() }).where(eq(sessions.id, row.sessionId));
   }
 
-  const memberList = await getMemberships(db, row.userId);
-  if (memberList.length === 0) {
-    return null;
-  }
+  const memberList = await getMemberships(db, row.userId, row.issuedAt);
 
   return {
     sessionId: row.sessionId,
@@ -476,6 +581,7 @@ export async function resolveSession(
       displayName: row.displayName,
       locale: row.locale,
       createdAt: row.createdAt,
+      platformAdmin: row.platformAdmin,
     },
     memberships: memberList,
   };
@@ -676,26 +782,56 @@ export type AuditRow = {
   actorEmail: string | null;
 };
 
+function auditScope(actor: Actor) {
+  return and(
+    eq(auditEvents.tenantId, actor.tenantId),
+    actor.siteId
+      ? or(
+          and(eq(auditEvents.entityType, "site"), eq(auditEvents.entityId, actor.siteId)),
+          sql`${auditEvents.metadata}->>'siteId' = ${actor.siteId}`,
+          sql`exists (
+            select 1 from ${projects}
+            where ${projects.tenantId} = ${actor.tenantId} and ${projects.siteId} = ${actor.siteId}
+            and (
+              ${projects.id}::text = ${auditEvents.metadata}->>'projectId'
+              or (${auditEvents.entityType} = 'project' and ${projects.id}::text = ${auditEvents.entityId})
+            )
+          )`,
+        )
+      : undefined,
+  );
+}
+
 export async function listAudit(
   db: DbExecutor,
   actor: Actor,
-  options: { query?: string; limit?: number } = {},
+  options: {
+    query?: string;
+    limit?: number;
+    offset?: number;
+    action?: string;
+    oldestFirst?: boolean;
+  } = {},
 ): Promise<AuditRow[]> {
   assertPermission(actor, "audit:read");
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 200);
-  const query = options.query?.trim();
+  const query = options.query?.trim().slice(0, 120);
   const pattern = query ? `%${query}%` : null;
 
-  const scope = pattern
-    ? and(
-        eq(auditEvents.tenantId, actor.tenantId),
-        or(
+  const scope = and(
+    auditScope(actor),
+    options.action ? eq(auditEvents.action, options.action) : undefined,
+    pattern
+      ? or(
           ilike(auditEvents.action, pattern),
           ilike(auditEvents.entityType, pattern),
           ilike(auditEvents.entityId, pattern),
-        ),
-      )
-    : eq(auditEvents.tenantId, actor.tenantId);
+          ilike(users.displayName, pattern),
+          ilike(sql`${auditEvents.metadata}->>'reason'`, pattern),
+        )
+      : undefined,
+  );
+  const order = options.oldestFirst ? asc : desc;
 
   return db
     .select({
@@ -711,8 +847,9 @@ export async function listAudit(
     .from(auditEvents)
     .leftJoin(users, eq(users.id, auditEvents.actorUserId))
     .where(scope)
-    .orderBy(desc(auditEvents.occurredAt))
-    .limit(limit);
+    .orderBy(order(auditEvents.occurredAt), order(auditEvents.id))
+    .limit(limit)
+    .offset(Math.max(0, options.offset ?? 0));
 }
 
 export type TenantOverview = {
@@ -726,7 +863,7 @@ export type TenantOverview = {
 export async function getTenantOverview(db: DbExecutor, actor: Actor): Promise<TenantOverview> {
   const overview: TenantOverview = { role: actor.role, roles: 0 };
 
-  if (hasPermission(actor.role, "site:read")) {
+  if (actorHasPermission(actor, "site:read")) {
     const [row] = await db
       .select({ value: count() })
       .from(sites)
@@ -734,7 +871,7 @@ export async function getTenantOverview(db: DbExecutor, actor: Actor): Promise<T
     overview.sites = Number(row?.value ?? 0);
   }
 
-  if (hasPermission(actor.role, "user:read")) {
+  if (actorHasPermission(actor, "user:read")) {
     const [row] = await db
       .select({ value: countDistinct(memberships.userId) })
       .from(memberships)
@@ -742,11 +879,8 @@ export async function getTenantOverview(db: DbExecutor, actor: Actor): Promise<T
     overview.users = Number(row?.value ?? 0);
   }
 
-  if (hasPermission(actor.role, "audit:read")) {
-    const [row] = await db
-      .select({ value: count() })
-      .from(auditEvents)
-      .where(eq(auditEvents.tenantId, actor.tenantId));
+  if (actorHasPermission(actor, "audit:read")) {
+    const [row] = await db.select({ value: count() }).from(auditEvents).where(auditScope(actor));
     overview.auditEvents = Number(row?.value ?? 0);
   }
 
@@ -757,39 +891,6 @@ export async function getTenantOverview(db: DbExecutor, actor: Actor): Promise<T
   overview.roles = roleRows.length;
 
   return overview;
-}
-
-export type DemoAccount = {
-  email: string;
-  displayName: string;
-  role: Role;
-  tenantName: string;
-};
-
-/**
- * Demo-only helper used by the sign-in screen. It reads the seeded tenant and
- * is never used for authorisation decisions.
- */
-export async function listDemoAccounts(db: DbExecutor): Promise<DemoAccount[]> {
-  return db
-    .select({
-      email: users.email,
-      displayName: users.displayName,
-      role: memberships.role,
-      tenantName: tenants.name,
-    })
-    .from(users)
-    .innerJoin(memberships, eq(memberships.userId, users.id))
-    .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
-    .where(
-      and(
-        eq(tenants.slug, DEMO_TENANT_SLUG),
-        eq(users.isActive, true),
-        inArray(memberships.role, ["admin_client", "quality_engineer", "operator", "auditor"]),
-      ),
-    )
-    .orderBy(asc(memberships.role), asc(users.displayName))
-    .limit(6);
 }
 
 export async function changePassword(
@@ -812,33 +913,45 @@ export async function changePassword(
     throw new ServiceError("current_password_invalid", 400);
   }
 
-  await db
-    .update(users)
-    .set({ passwordHash: await hashPassword(input.newPassword), updatedAt: new Date() })
-    .where(eq(users.id, actor.userId));
+  const passwordHash = await hashPassword(input.newPassword);
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(users)
+      .set({ passwordHash, updatedAt: new Date() })
+      .where(and(eq(users.id, actor.userId), eq(users.passwordHash, record.passwordHash)))
+      .returning({ id: users.id });
+    if (!updated) throw new ServiceError("current_password_invalid", 400);
 
-  const revocationScope = actor.sessionId
-    ? and(
-        eq(sessions.userId, actor.userId),
-        isNull(sessions.revokedAt),
-        ne(sessions.id, actor.sessionId),
-      )
-    : and(eq(sessions.userId, actor.userId), isNull(sessions.revokedAt));
-
-  const revoked = await db
-    .update(sessions)
-    .set({ revokedAt: new Date() })
-    .where(revocationScope)
-    .returning({ id: sessions.id });
-
-  await recordAudit(db, {
-    tenantId: actor.tenantId,
-    actorUserId: actor.userId,
-    action: "auth.password_changed",
-    entityType: "user",
-    entityId: actor.userId,
-    metadata: { revokedSessions: revoked.length },
+    const revocationScope = actor.sessionId
+      ? and(
+          eq(sessions.userId, actor.userId),
+          isNull(sessions.revokedAt),
+          ne(sessions.id, actor.sessionId),
+        )
+      : and(eq(sessions.userId, actor.userId), isNull(sessions.revokedAt));
+    const revoked = await tx
+      .update(sessions)
+      .set({ revokedAt: new Date() })
+      .where(revocationScope)
+      .returning({ id: sessions.id });
+    await tx
+      .update(accountTokens)
+      .set({ consumedAt: new Date() })
+      .where(
+        and(
+          eq(accountTokens.userId, actor.userId),
+          isNull(accountTokens.consumedAt),
+          or(eq(accountTokens.purpose, "reset"), eq(accountTokens.purpose, "email_change")),
+        ),
+      );
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "auth.password_changed",
+      entityType: "user",
+      entityId: actor.userId,
+      metadata: { revokedSessions: revoked.length },
+    });
+    return { revokedSessions: revoked.length };
   });
-
-  return { revokedSessions: revoked.length };
 }

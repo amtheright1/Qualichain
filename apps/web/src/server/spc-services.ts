@@ -24,8 +24,8 @@ import {
   type SpcRule,
   type XbarRConstants,
 } from "@qualichain/quality";
-import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { assertProjectModulePermission, listApqpProjects } from "./apqp-services";
 import { accessibleInstrument, assessInstrumentForSpc } from "./msa-services";
 import {
   type Actor,
@@ -62,7 +62,12 @@ const asDate = (value: string | Date) => {
 };
 const measurementLimit = (value: number | undefined) => Math.min(Math.max(value ?? 200, 2), 1000);
 
-async function accessibleCharacteristic(db: DbExecutor, actor: Actor, characteristicId: string) {
+async function accessibleCharacteristic(
+  db: DbExecutor,
+  actor: Actor,
+  characteristicId: string,
+  write = false,
+) {
   const [found] = await db
     .select({
       id: characteristics.id,
@@ -87,8 +92,18 @@ async function accessibleCharacteristic(db: DbExecutor, actor: Actor, characteri
   if (!found?.projectId) throw new ServiceError("spc_characteristic_not_found", 404);
   if (actor.siteId && found.siteId !== actor.siteId)
     throw new ServiceError("spc_characteristic_not_found", 404);
-  await assertProjectRead(db, actor, found.projectId);
+  await assertProjectModulePermission(
+    db,
+    actor,
+    found.projectId,
+    write ? "quality:write" : "quality:read",
+  );
   return { ...found, projectId: found.projectId };
+}
+
+export async function measurementProject(db: DbExecutor, actor: Actor, characteristicId: string) {
+  const { projectId } = await accessibleCharacteristic(db, actor, characteristicId, true);
+  return { id: projectId };
 }
 
 async function verifyPlanLink(
@@ -253,8 +268,9 @@ export async function createSpcRuleSet(
   return { id };
 }
 
-export async function listSpcRuleSets(db: DbExecutor, actor: Actor) {
-  assertPermission(actor, "quality:read");
+export async function listSpcRuleSets(db: DbExecutor, actor: Actor, projectId?: string) {
+  if (projectId) await assertProjectModulePermission(db, actor, projectId, "quality:read");
+  else assertPermission(actor, "quality:read");
   return db
     .select()
     .from(spcRuleSets)
@@ -281,9 +297,13 @@ export async function ingestMeasurement(
     metadata?: Record<string, unknown>;
   },
 ) {
-  assertPermission(actor, "quality:write");
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
+  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+  );
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   const unit = required(input.unit, "spc_unit_required");
   if (characteristic.unit && characteristic.unit !== unit)
@@ -394,14 +414,13 @@ export async function listMeasurements(
     limit?: number;
   },
 ) {
-  assertPermission(actor, "quality:read");
   await accessibleCharacteristic(db, actor, input.characteristicId);
   const conditions = [
     eq(spcMeasurements.tenantId, actor.tenantId),
     eq(spcMeasurements.characteristicId, input.characteristicId),
   ];
   if (input.instrumentId) {
-    await accessibleInstrument(db, actor, input.instrumentId);
+    await accessibleInstrument(db, actor, input.instrumentId, input.characteristicId);
     conditions.push(eq(spcMeasurements.instrumentId, input.instrumentId));
   }
   if (input.from) conditions.push(gte(spcMeasurements.measuredAt, asDate(input.from)));
@@ -428,9 +447,13 @@ export async function evaluateChart(
     createAlerts?: boolean;
   },
 ) {
-  assertPermission(actor, "quality:read");
   const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+  );
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   const [ruleSet] = await db
     .select()
@@ -587,9 +610,13 @@ export async function recordCapabilityStudy(
     d2: number;
   },
 ) {
-  assertPermission(actor, "quality:write");
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
+  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+  );
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   if (input.ruleSetId) {
     const [ruleSet] = await db
@@ -665,11 +692,30 @@ export async function listAlerts(
   actor: Actor,
   input?: { status?: "open" | "closed"; characteristicId?: string },
 ) {
-  assertPermission(actor, "quality:read");
   const conditions = [eq(spcAlerts.tenantId, actor.tenantId)];
   if (input?.characteristicId) {
     await accessibleCharacteristic(db, actor, input.characteristicId);
     conditions.push(eq(spcAlerts.characteristicId, input.characteristicId));
+  } else {
+    const projectIds = (await listApqpProjects(db, actor, "quality:read")).map(({ id }) => id);
+    if (!projectIds.length) return [];
+    const visibleCharacteristics = db
+      .select({ id: characteristics.id })
+      .from(characteristics)
+      .innerJoin(
+        productRevisions,
+        and(
+          eq(productRevisions.id, characteristics.productRevisionId),
+          eq(productRevisions.tenantId, actor.tenantId),
+        ),
+      )
+      .where(
+        and(
+          eq(characteristics.tenantId, actor.tenantId),
+          inArray(productRevisions.projectId, projectIds),
+        ),
+      );
+    conditions.push(inArray(spcAlerts.characteristicId, visibleCharacteristics));
   }
   if (input?.status) conditions.push(eq(spcAlerts.status, input.status));
   return db
@@ -680,7 +726,6 @@ export async function listAlerts(
 }
 
 export async function listReactionSteps(db: DbExecutor, actor: Actor, alertId: string) {
-  assertPermission(actor, "quality:read");
   const [alert] = await db
     .select()
     .from(spcAlerts)
@@ -702,7 +747,6 @@ export async function addReactionStep(
   actor: Actor,
   input: { alertId: string; kind: ReactionKind; notes: string },
 ) {
-  assertPermission(actor, "quality:write");
   if (!REACTIONS.includes(input.kind)) throw new ServiceError("spc_invalid_reaction", 400);
   const [alert] = await db
     .select()
@@ -710,8 +754,8 @@ export async function addReactionStep(
     .where(and(eq(spcAlerts.tenantId, actor.tenantId), eq(spcAlerts.id, input.alertId)))
     .limit(1);
   if (!alert) throw new ServiceError("spc_alert_not_found", 404);
+  await accessibleCharacteristic(db, actor, alert.characteristicId, true);
   if (alert.status === "closed") throw new ServiceError("spc_alert_closed", 409);
-  await accessibleCharacteristic(db, actor, alert.characteristicId);
   const notes = required(input.notes, "spc_reaction_notes_required");
   const id = randomUUID();
   await db.transaction(async (tx) => {

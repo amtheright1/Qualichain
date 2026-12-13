@@ -1,4 +1,4 @@
-import type { Role } from "@qualichain/domain";
+import type { Permission, Role } from "@qualichain/domain";
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -15,12 +15,65 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+export type OrganizationStatus = "pending" | "active" | "rejected" | "suspended" | "archived";
+export type SiteStatus = "active" | "inactive" | "archived";
+export type AccessStatus = "active" | "suspended" | "archived";
+export type TokenPurpose = "verify" | "invite" | "reset" | "email_change";
+export type OrganizationProfile = {
+  tradeName?: string;
+  sector?: string;
+  country?: string;
+  city?: string;
+  address?: string;
+  website?: string;
+  contactEmail?: string;
+  phone?: string;
+  language?: "fr" | "en";
+  timeZone?: string;
+  dateFormat?: "dmy" | "mdy" | "ymd";
+  hourFormat?: "12" | "24";
+  numberFormat?: string;
+  decimalSeparator?: "." | ",";
+  weekStart?: "monday" | "sunday";
+  units?: "metric" | "imperial";
+  standards?: string[];
+  notifications?: boolean;
+};
+
+export type PersonProfile = {
+  firstName?: string;
+  lastName?: string;
+  jobTitle?: string;
+  timeZone?: string;
+  notifications?: boolean;
+  photo?: string;
+};
+
+export type SiteProfile = {
+  type?: string;
+  country?: string;
+  city?: string;
+  address?: string;
+  manager?: string;
+  managerUserId?: string;
+  timeZone?: string;
+  description?: string;
+};
+
 export const tenants = pgTable(
   "tenants",
   {
     id: uuid("id").primaryKey(),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
+    status: text("status").$type<OrganizationStatus>().notNull().default("active"),
+    archivedFrom: text("archived_from").$type<"pending" | "rejected" | "suspended">(),
+    accessChangedAt: timestamp("access_changed_at", { withTimezone: true }),
+    onboardingStep: integer("onboarding_step").notNull().default(8),
+    profile: jsonb("profile").$type<OrganizationProfile>().notNull().default({}),
+    logo: text("logo"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    requestedBy: uuid("requested_by").references(() => users.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex("tenants_slug_unique").on(table.slug)],
@@ -34,6 +87,8 @@ export const sites = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
     code: text("code").notNull(),
+    status: text("status").$type<SiteStatus>().notNull().default("active"),
+    profile: jsonb("profile").$type<SiteProfile>().notNull().default({}),
     name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -52,6 +107,10 @@ export const users = pgTable(
     passwordHash: text("password_hash").notNull(),
     locale: text("locale").notNull().default("fr"),
     isActive: boolean("is_active").notNull().default(true),
+    emailVerified: boolean("email_verified").notNull().default(true),
+    isDemo: boolean("is_demo").notNull().default(false),
+    platformAdmin: boolean("platform_admin").notNull().default(false),
+    profile: jsonb("profile").$type<PersonProfile>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -70,6 +129,12 @@ export const memberships = pgTable(
       .references(() => tenants.id, { onDelete: "cascade" }),
     siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
     role: text("role").$type<Role>().notNull(),
+    accessChangedAt: timestamp("access_changed_at", { withTimezone: true }),
+    scopeEnabled: boolean("scope_enabled").notNull().default(true),
+    industrialAccess: boolean("industrial_access").notNull().default(true),
+    organizationRoleId: uuid("organization_role_id"),
+    suggestedProjectRoleId: uuid("suggested_project_role_id"),
+    status: text("status").$type<AccessStatus>().notNull().default("active"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -249,6 +314,7 @@ export const projectTeamMembers = pgTable(
     assignedByUserId: uuid("assigned_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    roleManaged: boolean("role_managed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -2362,3 +2428,64 @@ export const v2TrainingAttempts = pgTable(
     ),
   ],
 );
+
+export const invitations = pgTable("invitations", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id")
+    .notNull()
+    .references(() => tenants.id),
+  email: text("email").notNull(),
+  firstName: text("first_name").notNull(),
+  lastName: text("last_name").notNull(),
+  jobTitle: text("job_title").notNull().default(""),
+  message: text("message").notNull().default(""),
+  administrator: boolean("administrator").notNull().default(false),
+  siteScope: text("site_scope").$type<"all" | "selected" | "none">(),
+  organizationRoleId: uuid("organization_role_id"),
+  suggestedProjectRoleId: uuid("suggested_project_role_id"),
+  locale: text("locale").$type<"fr" | "en">().notNull(),
+  status: text("status").$type<"pending" | "accepted" | "cancelled">().notNull().default("pending"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const invitationSites = pgTable("invitation_sites", {
+  tenantId: uuid("tenant_id").notNull(),
+  invitationId: uuid("invitation_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+});
+
+export const accountTokens = pgTable("account_tokens", {
+  tokenHash: text("token_hash").primaryKey(),
+  purpose: text("purpose").$type<TokenPurpose>().notNull(),
+  userId: uuid("user_id").references(() => users.id),
+  tenantId: uuid("tenant_id").references(() => tenants.id),
+  invitationId: uuid("invitation_id"),
+  email: text("email").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+});
+
+export const authRateLimits = pgTable("auth_rate_limits", {
+  key: text("key").primaryKey(),
+  attempts: integer("attempts").notNull(),
+  resetsAt: timestamp("resets_at", { withTimezone: true }).notNull(),
+});
+
+export const tenantRoles = pgTable("tenant_roles", {
+  scope: text("scope").$type<"organization" | "project">().notNull().default("project"),
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id")
+    .notNull()
+    .references(() => tenants.id),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  permissions: jsonb("permissions").$type<Permission[]>().notNull().default([]),
+  status: text("status").$type<SiteStatus>().notNull().default("active"),
+});
+
+export const projectTeamRoles = pgTable("project_team_roles", {
+  tenantId: uuid("tenant_id").notNull(),
+  teamMemberId: uuid("team_member_id").notNull(),
+  roleId: uuid("role_id").notNull(),
+});

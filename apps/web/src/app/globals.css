@@ -1685,6 +1685,11 @@ button {
   border-color: #fecaca;
 }
 
+.field-error {
+  color: #991b1b;
+  font-size: 0.875rem;
+}
+
 .alert-warning {
   color: #92400e;
   background: #fffbeb;
@@ -2913,5 +2918,134 @@ button {
   overflow: auto;
   max-height: 420px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.governance-detail {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  padding: 0.8rem 1rem;
+}
+
+.governance-detail summary {
+  cursor: pointer;
+  color: var(--ink);
+  padding-block: 0.3rem;
+}
+
+.governance-detail[open] summary {
+  margin-bottom: 0.8rem;
+}
+
+.governance-detail form + form {
+  margin-top: 1rem;
+}
+.governance-fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.governance-fieldset:not([hidden]) {
+  display: grid;
+  gap: 0.8rem;
+}
+.governance-identity,
+.governance-assignment,
+.governance-filters,
+.governance-checks {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.permission-toolbar {
+  margin-bottom: 0.75rem;
+}
+
+.permission-matrix {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.permission-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+}
+
+.permission-option > input {
+  flex: none;
+  margin-top: 0.25rem;
+}
+
+.permission-copy {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.governance-filters {
+  align-items: end;
+}
+.governance-filters .field {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.governance-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.governance-check input {
+  accent-color: #157c70;
+}
+
+.company-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 8px;
+  object-fit: contain;
+  background: #e8f7f3;
+  color: #175448;
+  font-weight: 750;
+}
+
+.governance-list {
+  padding-inline-start: 1.2rem;
+}
+.governance-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0;
+  list-style: none;
+}
+.governance-steps li {
+  padding: 0.35rem 0.62rem;
+  border: 1px solid #d3e5e3;
+  border-radius: 5px;
+  font-size: 0.82rem;
+}
+.governance-steps [aria-current] {
+  background: #d7f1eb;
+  border-color: #8ccdc1;
+  font-weight: 700;
+}
+.governance-review {
+  display: grid;
+  grid-template-columns: minmax(auto, 12rem) minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.governance-review dt {
+  font-weight: 680;
+}
+.governance-review dd {
+  margin: 0;
   overflow-wrap: anywhere;
 }

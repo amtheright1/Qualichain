@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { spcCapabilityStudies, spcEvaluations, users } from "@qualichain/db/schema";
-import { hasPermission } from "@qualichain/domain";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
+import { Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { canUseProjectModule } from "@/server/apqp-services";
 import { assessInstrumentForSpc, listInstruments } from "@/server/msa-services";
 import { requireRequestContext } from "@/server/session";
 import { listAnnotations } from "@/server/spc-annotation-services";
@@ -36,14 +36,6 @@ export default async function SpcCharacteristicPage({
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "quality:read"))
-    return (
-      <AccessDenied
-        title={t("common.forbiddenTitle")}
-        body={t("common.forbiddenBody")}
-        backLabel={t("common.backToDashboard")}
-      />
-    );
   const characteristic = await getAccessibleCharacteristic(db, actor, id);
   if (!characteristic) notFound();
   const now = new Date();
@@ -56,9 +48,11 @@ export default async function SpcCharacteristicPage({
     openAlerts,
     annotationRows,
   ] = await Promise.all([
-    listInstruments(db, actor, now),
+    (await canUseProjectModule(db, actor, characteristic.projectId, "msa:read"))
+      ? listInstruments(db, actor, now, characteristic.projectId)
+      : Promise.resolve([]),
     listMeasurements(db, actor, { characteristicId: id, limit: 50 }),
-    listSpcRuleSets(db, actor),
+    listSpcRuleSets(db, actor, characteristic.projectId),
     db
       .select()
       .from(spcEvaluations)
@@ -129,7 +123,7 @@ export default async function SpcCharacteristicPage({
     : [];
   const personName = (userId: string) =>
     people.find((person) => person.id === userId)?.displayName ?? userId;
-  const canWrite = hasPermission(actor.role, "quality:write");
+  const canWrite = await canUseProjectModule(db, actor, characteristic.projectId, "quality:write");
   const shown = (value: number | null, digits = 3) =>
     value === null ? t("msa.indeterminate") : value.toFixed(digits);
   return (

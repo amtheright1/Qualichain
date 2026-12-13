@@ -1,6 +1,6 @@
 import { characteristics, productRevisions, projects } from "@qualichain/db/schema";
 import { and, asc, eq } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { canUseProjectModule } from "./apqp-services";
 import type { Actor, DbExecutor } from "./services";
 
 export type SpcCharacteristic = {
@@ -36,6 +36,7 @@ const columns = {
 export async function listAccessibleCharacteristics(
   db: DbExecutor,
   actor: Actor,
+  permission: "quality:read" | "msa:read" = "quality:read",
 ): Promise<SpcCharacteristic[]> {
   const rows = await db
     .select(columns)
@@ -54,12 +55,7 @@ export async function listAccessibleCharacteristics(
   const access = new Map<string, boolean>();
   await Promise.all(
     [...new Set(rows.map((row) => row.projectId))].map(async (projectId) => {
-      try {
-        await assertProjectRead(db, actor, projectId);
-        access.set(projectId, true);
-      } catch {
-        access.set(projectId, false);
-      }
+      access.set(projectId, await canUseProjectModule(db, actor, projectId, permission));
     }),
   );
   return rows.filter((row) => access.get(row.projectId) === true);
@@ -86,10 +82,6 @@ export async function getAccessibleCharacteristic(
     )
     .limit(1);
   if (!row) return null;
-  try {
-    await assertProjectRead(db, actor, row.projectId);
-  } catch {
-    return null;
-  }
+  if (!(await canUseProjectModule(db, actor, row.projectId, "quality:read"))) return null;
   return row;
 }

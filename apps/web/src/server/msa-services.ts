@@ -20,7 +20,7 @@ import {
   type VariableObservation,
 } from "@qualichain/quality";
 import { and, desc, eq, inArray, lte } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { assertProjectModulePermission } from "./apqp-services";
 import {
   type Actor,
   assertPermission,
@@ -46,8 +46,14 @@ const day = (date: Date) => {
   if (Number.isNaN(date.getTime())) throw new ServiceError("msa_invalid_date", 400);
   return date.toISOString().slice(0, 10);
 };
-export async function accessibleInstrument(db: DbExecutor, actor: Actor, instrumentId: string) {
-  assertPermission(actor, "msa:read");
+export async function accessibleInstrument(
+  db: DbExecutor,
+  actor: Actor,
+  instrumentId: string,
+  characteristicId?: string,
+  write = false,
+) {
+  if (!characteristicId) assertPermission(actor, write ? "msa:manage" : "msa:read");
   const [instrument] = await db
     .select()
     .from(msaInstruments)
@@ -55,6 +61,8 @@ export async function accessibleInstrument(db: DbExecutor, actor: Actor, instrum
     .limit(1);
   if (!instrument || (actor.siteId && instrument.siteId !== actor.siteId))
     throw new ServiceError("msa_instrument_not_found", 404);
+  if (characteristicId)
+    await assertCharacteristicScope(db, actor, characteristicId, instrument.siteId, write);
   return instrument;
 }
 async function assertCharacteristicScope(
@@ -62,6 +70,7 @@ async function assertCharacteristicScope(
   actor: Actor,
   characteristicId: string,
   instrumentSiteId: string,
+  write = false,
 ) {
   const [found] = await db
     .select({
@@ -84,11 +93,21 @@ async function assertCharacteristicScope(
     .limit(1);
   if (!found?.projectId || found.siteId !== instrumentSiteId)
     throw new ServiceError("msa_characteristic_not_found", 404);
-  await assertProjectRead(db, actor, found.projectId);
+  await assertProjectModulePermission(
+    db,
+    actor,
+    found.projectId,
+    write ? "msa:manage" : "msa:read",
+  );
   return found;
 }
-export async function listInstruments(db: DbExecutor, actor: Actor, at: Date) {
-  assertPermission(actor, "msa:read");
+export async function listInstruments(db: DbExecutor, actor: Actor, at: Date, projectId?: string) {
+  const project = projectId
+    ? await assertProjectModulePermission(db, actor, projectId, "msa:read")
+    : null;
+  if (!project) assertPermission(actor, "msa:read");
+  if (project && !project.siteId) return [];
+  const siteId = project?.siteId ?? actor.siteId;
   const today = day(at);
   const rows = await db
     .select()
@@ -96,7 +115,7 @@ export async function listInstruments(db: DbExecutor, actor: Actor, at: Date) {
     .where(eq(msaInstruments.tenantId, actor.tenantId));
   return Promise.all(
     rows
-      .filter((row) => !actor.siteId || row.siteId === actor.siteId)
+      .filter((row) => !siteId || row.siteId === siteId)
       .map(async (row) => {
         const calibrations = await db
           .select()
@@ -317,8 +336,13 @@ export async function recordMsaStudy(
     rangeConstants?: { repeatability: number; reproducibility: number; partVariation: number };
   },
 ) {
-  assertPermission(actor, "msa:manage");
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+    true,
+  );
   if (instrument.status !== "active") throw new ServiceError("msa_instrument_withdrawn", 409);
   const [rules] = await db
     .select()
@@ -332,6 +356,7 @@ export async function recordMsaStudy(
       actor,
       input.characteristicId,
       instrument.siteId,
+      true,
     );
     if (characteristic.unit && characteristic.unit !== instrument.unit)
       throw new ServiceError("msa_unit_mismatch", 400);
@@ -427,9 +452,12 @@ export async function assessInstrumentForSpc(
     at: Date;
   },
 ) {
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
-  if (input.characteristicId)
-    await assertCharacteristicScope(db, actor, input.characteristicId, instrument.siteId);
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+  );
   const today = day(input.at),
     reasons: string[] = [];
   if (instrument.status !== "active") reasons.push("instrument_withdrawn");

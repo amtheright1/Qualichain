@@ -13,6 +13,7 @@ import {
 } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { listApqpProjects } from "@/server/apqp-services";
 import { listInstruments } from "@/server/msa-services";
 import { requireRequestContext } from "@/server/session";
 import { MsaForm } from "./msa-form";
@@ -29,6 +30,27 @@ export default async function MsaPage() {
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
+  const projects = await listApqpProjects(db, actor, "msa:read");
+  const projectLinks = projects.length ? (
+    <Card title={locale === "fr" ? "Études par projet" : "Studies by project"}>
+      <ul className="catalog-list">
+        {projects.map((project) => (
+          <li key={project.id}>
+            <Link href={`/msa/projects/${project.id}`}>
+              {project.code} · {project.name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  ) : null;
+  if (!hasPermission(actor.role, "msa:read") && projects.length)
+    return (
+      <>
+        <PageHeader title={t("msa.title")} />
+        {projectLinks}
+      </>
+    );
   if (!hasPermission(actor.role, "msa:read"))
     return (
       <AccessDenied
@@ -68,6 +90,7 @@ export default async function MsaPage() {
           </Link>
         }
       />
+      {projectLinks}
       <Alert tone="warning" title={t("msa.demoTitle")}>
         {t("msa.demoNotice")}
       </Alert>

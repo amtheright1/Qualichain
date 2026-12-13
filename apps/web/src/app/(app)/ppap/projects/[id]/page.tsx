@@ -1,12 +1,11 @@
 import { ppapLevelRules, productRevisions, products } from "@qualichain/db/schema";
-import { hasPermission } from "@qualichain/domain";
 import { and, asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
-import { listApqpProjects } from "@/server/apqp-services";
+import { canUseProjectModule, listApqpProjects } from "@/server/apqp-services";
 import { listPpapProfiles, listPpapSubmissions } from "@/server/ppap-services";
 import { requireRequestContext } from "@/server/session";
 import { type PpapField, PpapForm } from "../../ppap-form";
@@ -16,7 +15,7 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
-  if (!hasPermission(actor.role, "ppap:read"))
+  if (!(await canUseProjectModule(db, actor, id, "ppap:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -25,7 +24,7 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
       />
     );
 
-  const projects = await listApqpProjects(db, actor);
+  const projects = await listApqpProjects(db, actor, "ppap:read");
   const project = projects.find((row) => row.id === id);
   if (!project) notFound();
 
@@ -52,7 +51,7 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
         ),
       )
       .orderBy(asc(products.code), asc(productRevisions.revision)),
-    listPpapProfiles(db, actor),
+    listPpapProfiles(db, actor, id),
     db
       .select()
       .from(ppapLevelRules)
@@ -62,7 +61,7 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
 
   const revisionById = new Map(revisions.map((revision) => [revision.id, revision]));
   const approvedRevisions = revisions.filter((revision) => revision.status === "approved");
-  const canManage = hasPermission(actor.role, "ppap:manage");
+  const canManage = await canUseProjectModule(db, actor, id, "ppap:manage");
   const levelOptions = profiles.flatMap((profile) =>
     levelRules
       .filter((level) => level.profileId === profile.id)

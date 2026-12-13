@@ -1,84 +1,68 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { LocaleSwitcher } from "@/components/locale-switcher";
 import { Logo } from "@/components/ui";
 import { type Locale, translate } from "@/lib/i18n";
+import styles from "./public-shell.module.css";
 
-const FEATURES = [
-  "auth.login.feature.tenant",
-  "auth.login.feature.roles",
-  "auth.login.feature.audit",
-] as const;
+export function PublicHeader({
+  locale,
+  next,
+  preserveFragment,
+}: {
+  locale: Locale;
+  next?: string;
+  preserveFragment?: boolean;
+}) {
+  return (
+    <header className={styles.header}>
+      <Link href="/" aria-label="QualiChain">
+        <Logo tagline={locale === "fr" ? "Qualité industrielle" : "Industrial quality"} />
+      </Link>
+      <LocaleSwitcher
+        locale={locale}
+        next={next}
+        preserveFragment={preserveFragment}
+        labels={{ fr: "Français", en: "English" }}
+      />
+    </header>
+  );
+}
 
 export function AuthShell({
   locale,
   title,
   subtitle,
   children,
+  next,
+  wide = false,
+  preserveFragment,
 }: {
   locale: Locale;
   title: string;
-  subtitle: string;
+  subtitle?: string;
   children: ReactNode;
+  next?: string;
+  wide?: boolean;
+  preserveFragment?: boolean;
 }) {
   return (
-    <div className="auth-shell">
-      <aside className="auth-brand">
-        <div className="auth-brand-top">
-          <Logo tagline={translate(locale, "app.tagline")} alt={translate(locale, "app.name")} />
-          <span className="demo-pill">{translate(locale, "common.demoBanner")}</span>
-        </div>
-
-        <div className="auth-hero">
-          <p className="eyebrow eyebrow-light">APQP · AMDEC · PDS · MSA · SPC · PPAP</p>
-          <h1>{translate(locale, "auth.login.brandTitle")}</h1>
-          <p>{translate(locale, "auth.login.brandBody")}</p>
-          <ul className="auth-features">
-            {FEATURES.map((key) => (
-              <li key={key}>
-                <span className="check" aria-hidden="true">
-                  <svg viewBox="0 0 20 20" fill="none" role="presentation" aria-hidden="true">
-                    <path
-                      d="m5 10.2 3.2 3.2L15 6.5"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </span>
-                {translate(locale, key)}
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="auth-brand-foot">
-          <span>56</span>
-          <p>{translate(locale, "dashboard.coverage.subtitle")}</p>
-        </div>
-      </aside>
-
-      <main className="auth-main">
-        <div className="auth-card">
-          <div className="auth-card-head">
-            <div>
-              <p className="eyebrow">QualiChain</p>
-              <h2>{title}</h2>
-              <p>{subtitle}</p>
-            </div>
-            <LocaleSwitcher
-              locale={locale}
-              labels={{
-                fr: translate(locale, "locale.fr"),
-                en: translate(locale, "locale.en"),
-              }}
-            />
-          </div>
-
+    <div className={styles.shell}>
+      <PublicHeader locale={locale} next={next} preserveFragment={preserveFragment} />
+      <main className={styles.authMain}>
+        <div className={wide ? styles.widePanel : styles.panel}>
+          <Link className={styles.back} href="/">
+            <span aria-hidden="true">←</span>{" "}
+            {locale === "fr" ? "Retour à l’accueil" : "Back to home"}
+          </Link>
+          <h1>{title}</h1>
+          {subtitle ? <p className={styles.subtitle}>{subtitle}</p> : null}
           {children}
         </div>
-        <p className="auth-legal">{translate(locale, "app.footer")}</p>
       </main>
+      <footer className={styles.footer}>
+        QualiChain <span>·</span> {translate(locale, "app.tagline")}
+      </footer>
     </div>
   );
 }

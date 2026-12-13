@@ -8,11 +8,15 @@ export const emailSchema = z
   .email("invalid_email")
   .max(254, "email_too_long");
 
-export const passwordSchema = z.string().min(8, "password_too_short").max(128, "password_too_long");
+export const passwordSchema = z
+  .string()
+  .min(8, "password_too_short")
+  .max(72, "password_too_long")
+  .refine((value) => new TextEncoder().encode(value).length <= 72, "password_too_long");
 
 export const loginSchema = z.object({
   email: emailSchema,
-  password: z.string().min(1, "password_required"),
+  password: z.string().min(1, "password_required").max(128, "password_too_long"),
 });
 
 export const registerSchema = z

@@ -26,7 +26,7 @@ import {
 } from "@qualichain/db/schema";
 import type { Permission } from "@qualichain/domain";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { assertProjectModulePermission } from "./apqp-services";
 import {
   type Actor,
   assertPermission,
@@ -245,8 +245,9 @@ export async function createPpapProfile(
   return { profileId, elementIds, levelRuleIds };
 }
 
-export async function listPpapProfiles(db: DbExecutor, actor: Actor) {
-  assertPermission(actor, "ppap:read");
+export async function listPpapProfiles(db: DbExecutor, actor: Actor, projectId?: string) {
+  if (projectId) await assertProjectModulePermission(db, actor, projectId, "ppap:read");
+  else assertPermission(actor, "ppap:read");
   return db
     .select()
     .from(ppapClientProfiles)
@@ -325,7 +326,6 @@ async function submissionAccess(
   submissionId: string,
   permission: Permission,
 ) {
-  assertPermission(actor, permission);
   const [row] = await db
     .select({
       submission: ppapSubmissions,
@@ -357,7 +357,7 @@ async function submissionAccess(
     )
     .limit(1);
   if (!row) throw new ServiceError("invalid_ppap_submission", 404);
-  await assertProjectRead(db, actor, row.submission.projectId);
+  await assertProjectModulePermission(db, actor, row.submission.projectId, permission);
   return row;
 }
 
@@ -785,8 +785,7 @@ export async function createPpapSubmission(
     code: string;
   },
 ): Promise<{ id: string }> {
-  assertPermission(actor, "ppap:manage");
-  await assertProjectRead(db, actor, input.projectId);
+  await assertProjectModulePermission(db, actor, input.projectId, "ppap:manage");
   const { elements } = await loadProfileElements(db, actor, input.profileId);
   const levelRule = await loadLevelRule(db, actor, input.profileId, input.level);
   const revision = await loadApprovedRevision(db, actor, input.projectId, input.productRevisionId);
@@ -847,7 +846,6 @@ export async function createPpapSubmission(
 }
 
 export async function assemblePpapSubmission(db: DbExecutor, actor: Actor, submissionId: string) {
-  assertPermission(actor, "ppap:manage");
   await db.transaction(async (tx) => {
     const access = await submissionAccess(tx, actor, submissionId, "ppap:manage");
     if (access.submission.status === "psw_signed")
@@ -963,8 +961,7 @@ export async function getPpapSubmission(db: DbExecutor, actor: Actor, submission
 }
 
 export async function listPpapSubmissions(db: DbExecutor, actor: Actor, projectId: string) {
-  assertPermission(actor, "ppap:read");
-  await assertProjectRead(db, actor, projectId);
+  await assertProjectModulePermission(db, actor, projectId, "ppap:read");
   return db
     .select()
     .from(ppapSubmissions)

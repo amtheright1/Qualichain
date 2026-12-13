@@ -11,6 +11,7 @@ export const PERMISSIONS = [
   "audit:read",
   "project:read",
   "project:create",
+  "project:team_manage",
   "apqp:read",
   "apqp:manage",
   "fmea:read",
@@ -158,6 +159,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "audit:read",
     "report:read",
   ],
+  collaborator: ["tenant:read", "site:read"],
   consultant: [
     "tenant:read",
     "project:read",

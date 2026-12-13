@@ -13,7 +13,13 @@ pnpm db:seed
 pnpm dev            # http://localhost:3000
 ```
 
-Mot de passe des comptes de démonstration : `Demo1234!`. Comptes principaux : `admin@demo.qualichain.local` (administrateur), `qualite@demo.qualichain.local` (ingénieur qualité), `operateur@demo.qualichain.local` (opérateur), `auditeur@demo.qualichain.local` (auditeur) et `consultant@demo.qualichain.local` (deux organisations). La liste complète et les commandes de vérification sont dans [`AGENTS.md`](AGENTS.md).
+Lors de la première création des comptes de démonstration, renseignez `DEMO_PASSWORD` dans votre fichier `.env` local ignoré par Git. Le seed conserve les mots de passe des comptes déjà créés. Voir le [guide du chantier Gouvernance](docs/CHANTIER-01-GOUVERNANCE.md).
+
+Sous Windows, le script de démarrage accepte explicitement la base, le port, l’URL publique et le fournisseur de messagerie.
+
+```powershell
+.scriptsdev-local.ps1 -DataDir '.data/pglite-plateforme-test' -Port 3001 -PublicUrl 'http://localhost:3001' -MailProvider local -LocalMailDir '.data/mail-plateforme-test'
+```
 
 ```bash
 pnpm lint

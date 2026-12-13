@@ -18,8 +18,13 @@ import type {
   CreateRiskRatingProfileInput,
   UpdateProjectRiskInput,
 } from "@qualichain/validation";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { assertProjectManage, assertProjectRead, withAudit } from "./apqp-services";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import {
+  assertProjectManage,
+  assertProjectRead,
+  listApqpProjects,
+  withAudit,
+} from "./apqp-services";
 import {
   type Actor,
   assertPermission,
@@ -310,6 +315,7 @@ export async function listProjectRisks(
   actor: Actor,
   projectId: string,
 ): Promise<ProjectRiskRow[]> {
+  assertPermission(actor, "apqp:read");
   await assertProjectRead(db, actor, projectId);
   const rows = await db
     .select({
@@ -350,6 +356,7 @@ export async function createProjectRisk(
   actor: Actor,
   input: CreateProjectRiskInput,
 ): Promise<{ id: string }> {
+  assertPermission(actor, "apqp:manage");
   const project = await assertProjectManage(db, actor, input.projectId);
   const profile = await getRiskProfile(db, actor, input.profileId);
   if (
@@ -418,6 +425,7 @@ export async function updateProjectRisk(
   actor: Actor,
   input: UpdateProjectRiskInput,
 ): Promise<void> {
+  assertPermission(actor, "apqp:manage");
   const project = await assertProjectManage(db, actor, input.projectId);
   const [existing] = await db
     .select({
@@ -493,49 +501,18 @@ export async function updateProjectRisk(
   );
 }
 
-async function accessibleProjectIds(db: DbExecutor, actor: Actor): Promise<string[]> {
-  const isTenantAdmin = actor.role === "admin_client" && actor.siteId === null;
-  const rows = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(
-      and(
-        eq(projects.tenantId, actor.tenantId),
-        ...(actor.siteId ? [eq(projects.siteId, actor.siteId)] : []),
-        ...(isTenantAdmin
-          ? []
-          : [
-              or(
-                sql`EXISTS (
-                  SELECT 1 FROM project_team_members ptm
-                  INNER JOIN memberships m ON m.id = ptm.membership_id
-                  WHERE ptm.project_id = projects.id
-                    AND ptm.tenant_id = ${actor.tenantId}
-                    AND m.user_id = ${actor.userId}
-                    AND m.tenant_id = ${actor.tenantId}
-                    AND (m.site_id IS NULL OR m.site_id = projects.site_id)
-                )`,
-                ...(hasPermission(actor.role, "apqp:manage")
-                  ? [isNull(projects.apqpTemplateId)]
-                  : []),
-              ) ?? sql`false`,
-            ]),
-      ),
-    );
-  return rows.map((row) => row.id);
-}
-
 export async function getProgramMetrics(
   db: DbExecutor,
   actor: Actor,
   options: { asOf?: string } = {},
 ): Promise<ProgramMetrics> {
-  assertPermission(actor, "apqp:read");
   const asOf = options.asOf ?? todayIsoDate();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
     throw new ServiceError("apqp_invalid_date", 400);
   }
-  const projectIds = await accessibleProjectIds(db, actor);
+  const projectIds = (await listApqpProjects(db, actor)).map(({ id }) => id);
+  if (!projectIds.length && !hasPermission(actor.role, "apqp:read"))
+    throw new ServiceError("forbidden", 403);
   const emptyMetrics: ProgramMetrics = {
     asOf,
     projectsTotal: 0,

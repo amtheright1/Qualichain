@@ -17,6 +17,7 @@ import {
 import { parseBomCsv } from "./bom-csv";
 import {
   type Actor,
+  assertPermission,
   type DbExecutor,
   isUniqueViolation,
   recordAudit,
@@ -100,6 +101,7 @@ export async function listProjectRevisionOptions(
   actor: Actor,
   projectId: string,
 ): Promise<RevisionOption[]> {
+  assertPermission(actor, "apqp:read");
   await assertProjectRead(db, actor, projectId);
   return db
     .select({
@@ -125,6 +127,7 @@ export async function listProjectAttachments(
   actor: Actor,
   projectId: string,
 ): Promise<AttachmentRow[]> {
+  assertPermission(actor, "apqp:read");
   await assertProjectRead(db, actor, projectId);
   const rows = await db
     .select({
@@ -165,6 +168,7 @@ export async function uploadProjectAttachment(
   input: { projectId: string; productRevisionId: string; kind: AttachmentKind },
   file: { name: string; mimeType: string; sizeBytes: number; bytes: Buffer },
 ): Promise<{ id: string }> {
+  assertPermission(actor, "apqp:manage");
   await assertProjectManage(db, actor, input.projectId);
   const revision = await getProjectRevision(db, actor, input.projectId, input.productRevisionId);
   if (file.sizeBytes !== file.bytes.length || file.bytes.length > MAX_ATTACHMENT_BYTES) {
@@ -290,6 +294,7 @@ export async function authorizeAttachmentDownload(
   bytes: Buffer;
 }> {
   const row = await getAttachmentRow(db, actor, attachmentId);
+  assertPermission(actor, "apqp:read");
   await assertProjectRead(db, actor, row.projectId);
   const bytes = await readAttachmentBytes(actor.tenantId, row.storageKey);
   await recordAudit(db, {
@@ -330,6 +335,7 @@ export async function getAttachmentPreview(
   sizeBytes: number;
 }> {
   const row = await getAttachmentRow(db, actor, attachmentId);
+  assertPermission(actor, "apqp:read");
   await assertProjectRead(db, actor, row.projectId);
   const metadata = {
     kind: row.kind,
@@ -352,6 +358,7 @@ export async function importBomFromAttachment(
   actor: Actor,
   input: { projectId: string; attachmentId: string },
 ): Promise<{ created: number }> {
+  assertPermission(actor, "apqp:manage");
   await assertProjectManage(db, actor, input.projectId);
   const row = await getAttachmentRow(db, actor, input.attachmentId);
   if (row.projectId !== input.projectId) {
@@ -423,6 +430,7 @@ export async function listBomItems(
   projectId: string,
   productRevisionId: string,
 ): Promise<BomItemRow[]> {
+  assertPermission(actor, "apqp:read");
   await assertProjectRead(db, actor, projectId);
   const revision = await getProjectRevision(db, actor, projectId, productRevisionId);
   return db

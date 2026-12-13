@@ -4,13 +4,13 @@ import {
   fmeaWorkflowEvents,
   processSteps,
 } from "@qualichain/db/schema";
-import { hasPermission } from "@qualichain/domain";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { canUseProjectModule } from "@/server/apqp-services";
 import {
   analyzeControlPlanImpact,
   getControlPlanRevision,
@@ -30,7 +30,7 @@ export default async function ControlPlanRevisionPage({
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "control_plan:read"))
+  if (!(await canUseProjectModule(db, actor, id, "control_plan:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -118,7 +118,8 @@ export default async function ControlPlanRevisionPage({
     })),
   );
   const editable =
-    detail.revision.status === "draft" && hasPermission(actor.role, "control_plan:manage");
+    detail.revision.status === "draft" &&
+    (await canUseProjectModule(db, actor, id, "control_plan:manage"));
   const latestChecks = new Map(checks.map((check) => [check.criterionId, check]));
   const base = { projectId: id, revisionId };
   const nextPhase = detail.phase?.sequence !== 4;

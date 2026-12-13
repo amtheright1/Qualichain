@@ -20,14 +20,13 @@ import {
   processes,
   processSteps,
   productRevisions,
-  projects,
   projectTeamMembers,
   users,
   workElements,
 } from "@qualichain/db/schema";
 import type { CreateFmeaInput, CreateFmeaRatingProfileInput } from "@qualichain/validation";
 import { and, asc, eq, isNull, or } from "drizzle-orm";
-import { withAudit } from "./apqp-services";
+import { assertProjectModulePermission, withAudit } from "./apqp-services";
 import {
   type Actor,
   assertPermission,
@@ -51,44 +50,16 @@ type Rule = {
 };
 
 async function projectAccess(db: DbExecutor, actor: Actor, projectId: string, write = false) {
-  assertPermission(actor, write ? "fmea:manage" : "fmea:read");
-  const [project] = await db
-    .select()
-    .from(projects)
-    .where(
-      and(
-        eq(projects.id, projectId),
-        eq(projects.tenantId, actor.tenantId),
-        ...(actor.siteId ? [eq(projects.siteId, actor.siteId)] : []),
-      ),
-    )
-    .limit(1);
-  if (!project) throw new ServiceError("invalid_project", 404);
-  if (actor.role !== "admin_client" || actor.siteId !== null) {
-    const [member] = await db
-      .select({ id: projectTeamMembers.id })
-      .from(projectTeamMembers)
-      .innerJoin(memberships, eq(memberships.id, projectTeamMembers.membershipId))
-      .where(
-        and(
-          eq(projectTeamMembers.tenantId, actor.tenantId),
-          eq(projectTeamMembers.projectId, projectId),
-          eq(memberships.tenantId, actor.tenantId),
-          eq(memberships.userId, actor.userId),
-          or(
-            isNull(memberships.siteId),
-            project.siteId ? eq(memberships.siteId, project.siteId) : isNull(memberships.siteId),
-          ),
-        ),
-      )
-      .limit(1);
-    if (!member) throw new ServiceError("project_access_denied", 403);
-  }
-  return project;
+  return assertProjectModulePermission(
+    db,
+    actor,
+    projectId,
+    write ? "fmea:manage" : "fmea:read",
+    true,
+  );
 }
 
 async function fmeaAccess(db: DbExecutor, actor: Actor, fmeaId: string, write = false) {
-  assertPermission(actor, write ? "fmea:manage" : "fmea:read");
   const [fmea] = await db
     .select()
     .from(fmeas)
@@ -236,8 +207,9 @@ export async function createFmeaRatingProfile(
   return { id };
 }
 
-export async function listFmeaRatingProfiles(db: DbExecutor, actor: Actor) {
-  assertPermission(actor, "fmea:read");
+export async function listFmeaRatingProfiles(db: DbExecutor, actor: Actor, projectId?: string) {
+  if (projectId) await projectAccess(db, actor, projectId);
+  else assertPermission(actor, "fmea:read");
   const profiles = await db
     .select()
     .from(fmeaRatingProfiles)
@@ -897,6 +869,32 @@ export async function listFmeaActions(db: DbExecutor, actor: Actor, fmeaId: stri
   }));
 }
 
+export async function listFmeaActionOwners(db: DbExecutor, actor: Actor, fmeaId: string) {
+  const fmea = await fmeaAccess(db, actor, fmeaId);
+  const project = await projectAccess(db, actor, fmea.projectId);
+  return db
+    .selectDistinct({ id: users.id, label: users.displayName })
+    .from(users)
+    .innerJoin(memberships, eq(memberships.userId, users.id))
+    .innerJoin(projectTeamMembers, eq(projectTeamMembers.membershipId, memberships.id))
+    .where(
+      and(
+        eq(users.isActive, true),
+        eq(memberships.tenantId, actor.tenantId),
+        eq(memberships.status, "active"),
+        eq(memberships.scopeEnabled, true),
+        eq(memberships.industrialAccess, true),
+        or(
+          isNull(memberships.siteId),
+          project.siteId ? eq(memberships.siteId, project.siteId) : undefined,
+        ),
+        eq(projectTeamMembers.tenantId, actor.tenantId),
+        eq(projectTeamMembers.projectId, project.id),
+      ),
+    )
+    .orderBy(asc(users.displayName));
+}
+
 export async function addFmeaAction(
   db: DbExecutor,
   actor: Actor,
@@ -911,21 +909,9 @@ export async function addFmeaAction(
 ) {
   const fmea = await fmeaAccess(db, actor, input.fmeaId, true);
   await owned(db, actor, input.fmeaId, fmeaCauses, input.causeId);
-  const [owner] = await db
-    .select({ id: users.id })
-    .from(users)
-    .innerJoin(memberships, eq(memberships.userId, users.id))
-    .innerJoin(projectTeamMembers, eq(projectTeamMembers.membershipId, memberships.id))
-    .where(
-      and(
-        eq(users.id, input.ownerUserId),
-        eq(users.isActive, true),
-        eq(memberships.tenantId, actor.tenantId),
-        eq(projectTeamMembers.tenantId, actor.tenantId),
-        eq(projectTeamMembers.projectId, fmea.projectId),
-      ),
-    )
-    .limit(1);
+  const owner = (await listFmeaActionOwners(db, actor, fmea.id)).some(
+    ({ id }) => id === input.ownerUserId,
+  );
   if (!owner) throw new ServiceError("invalid_fmea_owner", 400);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) || !Number.isFinite(Date.parse(input.dueDate))) {
     throw new ServiceError("invalid_fmea_date", 400);

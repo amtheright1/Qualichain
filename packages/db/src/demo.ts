@@ -1,4 +1,3 @@
-export const DEMO_PASSWORD = "Demo1234!";
 export const DEMO_TENANT_SLUG = "ramaqs-demo";
 export const DEMO_SECOND_TENANT_SLUG = "nova-aero-demo";
 

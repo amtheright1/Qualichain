@@ -11,6 +11,7 @@ import {
 } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { listApqpProjects } from "@/server/apqp-services";
 import { requireRequestContext } from "@/server/session";
 import { listAlerts, listSpcRuleSets } from "@/server/spc-services";
 import { listAccessibleCharacteristics } from "@/server/spc-ui";
@@ -25,7 +26,10 @@ export default async function SpcPage() {
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "quality:read"))
+  if (
+    !hasPermission(actor.role, "quality:read") &&
+    !(await listApqpProjects(db, actor, "quality:read")).length
+  )
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -35,7 +39,7 @@ export default async function SpcPage() {
     );
   const [characteristics, ruleSets, openAlerts] = await Promise.all([
     listAccessibleCharacteristics(db, actor),
-    listSpcRuleSets(db, actor),
+    hasPermission(actor.role, "quality:read") ? listSpcRuleSets(db, actor) : Promise.resolve([]),
     listAlerts(db, actor, { status: "open" }),
   ]);
   const accessibleIds = new Set(characteristics.map((characteristic) => characteristic.id));

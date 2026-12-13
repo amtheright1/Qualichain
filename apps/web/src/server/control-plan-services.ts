@@ -16,7 +16,7 @@ import {
   fmeaWorkflowEvents,
 } from "@qualichain/db/schema";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { assertProjectModulePermission } from "./apqp-services";
 import { accessibleFmea } from "./fmea-workflow";
 import {
   type Actor,
@@ -140,8 +140,9 @@ export async function createPlanPhaseProfile(
   return { id };
 }
 
-export async function listPlanPhaseProfiles(db: DbExecutor, actor: Actor) {
-  assertPermission(actor, "control_plan:read");
+export async function listPlanPhaseProfiles(db: DbExecutor, actor: Actor, projectId?: string) {
+  if (projectId) await assertProjectModulePermission(db, actor, projectId, "control_plan:read");
+  else assertPermission(actor, "control_plan:read");
   const profiles = await db
     .select()
     .from(controlPlanPhaseProfiles)
@@ -236,7 +237,6 @@ export async function listPfmeaControls(
 }
 
 async function planRevisionAccess(db: DbExecutor, actor: Actor, revisionId: string, write = false) {
-  assertPermission(actor, write ? "control_plan:manage" : "control_plan:read");
   const [found] = await db
     .select({ revision: controlPlanRevisions, plan: controlPlans })
     .from(controlPlanRevisions)
@@ -250,7 +250,12 @@ async function planRevisionAccess(db: DbExecutor, actor: Actor, revisionId: stri
     )
     .limit(1);
   if (!found) throw new ServiceError("invalid_control_plan_revision", 404);
-  await assertProjectRead(db, actor, found.plan.projectId);
+  await assertProjectModulePermission(
+    db,
+    actor,
+    found.plan.projectId,
+    write ? "control_plan:manage" : "control_plan:read",
+  );
   await accessibleFmea(db, actor, found.revision.sourceFmeaId);
   if (write && found.revision.status !== "draft")
     throw new ServiceError("control_plan_revision_immutable", 409);
@@ -283,9 +288,8 @@ export async function createControlPlanFromPfmea(
     name: string;
   },
 ) {
-  assertPermission(actor, "control_plan:manage");
   const source = await approvedPfmea(db, actor, input.fmeaId);
-  await assertProjectRead(db, actor, source.projectId);
+  await assertProjectModulePermission(db, actor, source.projectId, "control_plan:manage");
   const [first] = await db
     .select()
     .from(controlPlanPhaseRules)
@@ -698,8 +702,8 @@ export async function advanceControlPlanPhase(
 }
 
 export async function analyzeControlPlanImpact(db: DbExecutor, actor: Actor, newFmeaId: string) {
-  assertPermission(actor, "control_plan:read");
   const source = await approvedPfmea(db, actor, newFmeaId);
+  await assertProjectModulePermission(db, actor, source.projectId, "control_plan:read");
   const familyId = source.parentFmeaId ?? source.id;
   const versions = await db
     .select({ id: fmeas.id })

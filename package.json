@@ -16,7 +16,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:migrate": "pnpm --filter @qualichain/db migrate",
-    "db:seed": "pnpm --filter @qualichain/db seed"
+    "db:seed": "pnpm --filter @qualichain/db seed",
+    "db:platform-admin": "pnpm --filter @qualichain/db platform-admin",
+    "db:platform-recover": "pnpm --filter @qualichain/db platform-recover"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

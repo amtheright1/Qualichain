@@ -3,128 +3,76 @@
 import Link from "next/link";
 import { useActionState, useState } from "react";
 import { loginAction } from "@/actions/auth";
+import styles from "@/components/public-shell.module.css";
 import { SubmitButton } from "@/components/submit-button";
 import { EMPTY_FORM_STATE } from "@/lib/form-state";
-import { type Locale, translate, translateDynamic } from "@/lib/i18n/dictionaries";
+import { createTranslator, type Locale, translateDynamic } from "@/lib/i18n/dictionaries";
 
-export type DemoAccount = {
-  email: string;
-  displayName: string;
-  roleLabel: string;
-  tenantName: string;
-};
-
-export function LoginForm({
-  locale,
-  demoAccounts,
-  demoPassword,
-  registered,
-}: {
-  locale: Locale;
-  demoAccounts: DemoAccount[];
-  demoPassword: string;
-  registered?: boolean;
-}) {
-  const [state, formAction] = useActionState(loginAction, EMPTY_FORM_STATE);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-
+export function LoginForm({ locale }: { locale: Locale }) {
+  const [state, action] = useActionState(loginAction, EMPTY_FORM_STATE);
+  const [visible, setVisible] = useState(false);
+  const t = createTranslator(locale);
   return (
-    <div className="auth-form-wrap">
-      {registered ? (
-        <div className="alert alert-success" role="status">
-          {translate(locale, "auth.register.created")}
+    <form action={action} className={styles.loginForm}>
+      <label className="field">
+        <span>{t("auth.email")}</span>
+        <input name="email" type="email" autoComplete="username" required maxLength={254} />
+      </label>
+      <div className="field">
+        <div className={styles.inline}>
+          <label htmlFor="login-password">{t("auth.password")}</label>
+          <Link href="/forgot-password" className={styles.formLink}>
+            {locale === "fr" ? "Mot de passe oublié ?" : "Forgot password?"}
+          </Link>
         </div>
-      ) : null}
-
-      <form action={formAction} className="auth-form" noValidate>
-        <label className="field">
-          <span>{translate(locale, "auth.email")}</span>
+        <div className="password-wrap">
           <input
-            name="email"
-            type="email"
-            autoComplete="username"
+            id="login-password"
+            name="password"
+            type={visible ? "text" : "password"}
+            autoComplete="current-password"
             required
-            placeholder={translate(locale, "auth.emailPlaceholder")}
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            maxLength={128}
           />
-        </label>
-
-        <label className="field">
-          <span>{translate(locale, "auth.password")}</span>
-          <span className="password-wrap">
-            <input
-              name="password"
-              type={showPassword ? "text" : "password"}
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-            <button
-              type="button"
-              className="password-toggle"
-              onClick={() => setShowPassword((value) => !value)}
-              aria-label={translate(
-                locale,
-                showPassword ? "auth.hidePassword" : "auth.showPassword",
-              )}
+          <button
+            type="button"
+            className="password-toggle"
+            aria-pressed={visible}
+            aria-label={t(visible ? "auth.hidePassword" : "auth.showPassword")}
+            onClick={() => setVisible((value) => !value)}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              aria-hidden="true"
             >
-              {showPassword ? "◌" : "◉"}
-            </button>
-          </span>
-        </label>
-
-        {state.error ? (
-          <div className="alert alert-error" role="alert">
-            {translateDynamic(locale, `errors.${state.error}`)}
-          </div>
-        ) : null}
-
-        <SubmitButton
-          label={translate(locale, "auth.login.submit")}
-          pendingLabel={translate(locale, "common.loading")}
-          className="btn btn-primary btn-block"
-        />
-
-        <p className="auth-switch">
-          {translate(locale, "auth.login.noAccount")}{" "}
-          <Link href="/register">{translate(locale, "auth.login.register")}</Link>
-        </p>
-      </form>
-
-      {demoAccounts.length > 0 ? (
-        <div className="demo-accounts">
-          <div className="demo-accounts-head">
-            <h2>{translate(locale, "auth.login.demoTitle")}</h2>
-            <span>{translate(locale, "auth.login.demoHint", { password: demoPassword })}</span>
-          </div>
-          <div className="demo-account-list">
-            {demoAccounts.map((account) => (
-              <button
-                key={account.email}
-                type="button"
-                className="demo-account"
-                onClick={() => {
-                  setEmail(account.email);
-                  setPassword(demoPassword);
-                }}
-              >
-                <span className="demo-account-main">
-                  <strong>{account.displayName}</strong>
-                  <span>{account.email}</span>
-                </span>
-                <span className="demo-account-meta">
-                  <em>{account.roleLabel}</em>
-                  <small>{account.tenantName}</small>
-                </span>
-              </button>
-            ))}
-          </div>
+              <title>{t(visible ? "auth.hidePassword" : "auth.showPassword")}</title>
+              <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+              <circle cx="12" cy="12" r="2.5" />
+              {visible ? <path d="m4 4 16 16" /> : null}
+            </svg>
+          </button>
+        </div>
+      </div>
+      {state.error ? (
+        <div className="alert alert-error" role="alert">
+          {translateDynamic(locale, `errors.${state.error}`)}
         </div>
       ) : null}
-    </div>
+      <SubmitButton
+        label={t("auth.login.submit")}
+        pendingLabel={t("common.loading")}
+        className="btn btn-primary btn-block"
+      />
+      <p className={styles.formEnd}>
+        <Link className={styles.formLink} href="/register">
+          {locale === "fr" ? "Créer un espace" : "Create a workspace"}
+        </Link>
+      </p>
+    </form>
   );
 }

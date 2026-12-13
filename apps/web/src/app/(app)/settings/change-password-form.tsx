@@ -53,6 +53,14 @@ export function ChangePasswordForm({ locale }: { locale: Locale }) {
         </div>
       ) : null}
 
+      {state.warning ? (
+        <div className="alert alert-info" role="status">
+          {locale === "fr"
+            ? "La confirmation par e-mail n’a pas pu être transmise."
+            : "The email confirmation could not be delivered."}
+        </div>
+      ) : null}
+
       <SubmitButton
         label={translate(locale, "settings.updatePassword")}
         pendingLabel={translate(locale, "common.loading")}
