@@ -60,6 +60,7 @@ pnpm exec vitest run apps/web/src/server/v2-training-services.test.ts  # test in
 pnpm exec vitest run apps/web/src/server/mobile-sync-services.test.ts apps/mobile/src/offline/offline.test.ts apps/mobile/src/offline/document-cache.test.ts apps/mobile/src/domain/measurement.test.ts apps/mobile/src/domain/instrument.test.ts apps/mobile/src/domain/work-package.test.ts apps/mobile/src/domain/outbox.test.ts apps/mobile/src/domain/documents.test.ts apps/mobile/src/i18n/messages.test.ts  # tests mobiles/sync ciblés
 pnpm exec vitest run apps/web/src/server/mobile-sync-services.test.ts apps/web/src/server/mobile-sync-http.test.ts apps/mobile/src/sync/http-transport.test.ts apps/mobile/src/offline/offline.test.ts apps/mobile/src/offline/document-cache.test.ts apps/mobile/src/domain/measurement.test.ts apps/mobile/src/domain/instrument.test.ts apps/mobile/src/domain/work-package.test.ts apps/mobile/src/domain/outbox.test.ts apps/mobile/src/domain/documents.test.ts apps/mobile/src/i18n/messages.test.ts  # transport HTTP + tests mobiles/sync ciblés
 pnpm exec vitest run apps/web/src/server/apqp-services.test.ts packages/domain/src/permissions.test.ts
+pnpm exec vitest run apps/web/src/server/industrial-reference.test.ts packages/db/src/industrial-reference-migration.test.ts --pool=threads --maxWorkers=2
 pnpm --filter @qualichain/mobile exec expo install expo-sqlite   # dépendance SQLite native (une fois)
 pnpm --filter @qualichain/mobile exec expo export --platform android --output-dir dist   # bundle mobile
 ```

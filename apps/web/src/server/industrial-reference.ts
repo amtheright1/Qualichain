@@ -1,0 +1,547 @@
+import { randomUUID } from "node:crypto";
+import {
+  characteristics,
+  productRevisionApplicabilities,
+  productRevisionContexts,
+  productRevisions,
+  products,
+  projects,
+  sites,
+} from "@qualichain/db/schema";
+import type { Permission } from "@qualichain/domain";
+import {
+  type ArchiveArticleInput,
+  type AttachRevisionInput,
+  archiveArticleSchema,
+  attachRevisionSchema,
+  type CloseApplicabilityInput,
+  closeApplicabilitySchema,
+  type ResolveApplicabilityInput,
+  type RevisionScopeInput,
+  resolveApplicabilitySchema,
+  revisionScopeSchema,
+  type ScheduleApplicabilityInput,
+  scheduleApplicabilitySchema,
+} from "@qualichain/validation";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
+import { scopedProjectIds } from "./project-role-access";
+import {
+  type Actor,
+  actorHasPermission,
+  type DbExecutor,
+  recordAudit,
+  ServiceError,
+} from "./services";
+
+type Scope = RevisionScopeInput;
+type ContextPermission = "reference:context_read" | "reference:reuse" | "reference:apply";
+
+export function assertOrganizationReferencePermission(actor: Actor, permission: Permission) {
+  if (actor.siteId || actor.industrialAccess === false || !actorHasPermission(actor, permission)) {
+    throw new ServiceError("forbidden", 403);
+  }
+}
+
+async function authorizeScope(
+  db: DbExecutor,
+  actor: Actor,
+  scope: Scope,
+  permission: ContextPermission,
+) {
+  if (actor.industrialAccess === false || (actor.siteId && actor.siteId !== scope.siteId)) {
+    throw new ServiceError("forbidden", 403);
+  }
+  const organizationAccess = !actor.siteId && actorHasPermission(actor, permission);
+  if (
+    !organizationAccess &&
+    (!scope.projectId || !(await scopedProjectIds(db, actor, permission, scope.projectId)).length)
+  ) {
+    throw new ServiceError("forbidden", 403);
+  }
+  const [site] = await db
+    .select({ id: sites.id })
+    .from(sites)
+    .where(
+      and(
+        eq(sites.tenantId, actor.tenantId),
+        eq(sites.id, scope.siteId),
+        eq(sites.status, "active"),
+      ),
+    );
+  if (!site) throw new ServiceError("invalid_site", 404);
+  if (scope.projectId) {
+    const [project] = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(
+        and(
+          eq(projects.tenantId, actor.tenantId),
+          eq(projects.siteId, scope.siteId),
+          eq(projects.id, scope.projectId),
+          eq(projects.status, "active"),
+        ),
+      );
+    if (!project) throw new ServiceError("invalid_project", 404);
+  }
+  return organizationAccess;
+}
+
+export async function attachIndustrialRevision(
+  db: DbExecutor,
+  actor: Actor,
+  raw: AttachRevisionInput,
+) {
+  const input = attachRevisionSchema.parse(raw);
+  return db.transaction(async (tx) => {
+    const organizationAccess = await authorizeScope(tx, actor, input, "reference:reuse");
+    const [revision] = await tx
+      .select({
+        id: productRevisions.id,
+        productId: products.id,
+        legacyProjectId: productRevisions.projectId,
+        legacySiteId: productRevisions.siteId,
+        status: productRevisions.status,
+        productStatus: products.status,
+      })
+      .from(productRevisions)
+      .innerJoin(
+        products,
+        and(
+          eq(products.tenantId, productRevisions.tenantId),
+          eq(products.id, productRevisions.productId),
+        ),
+      )
+      .where(
+        and(
+          eq(productRevisions.tenantId, actor.tenantId),
+          eq(productRevisions.id, input.revisionId),
+        ),
+      )
+      .for("share", { of: products });
+    if (!revision) throw new ServiceError("invalid_product_revision", 404);
+    const projectId = input.projectId ?? null;
+    const contextFilter = and(
+      eq(productRevisionContexts.tenantId, actor.tenantId),
+      eq(productRevisionContexts.productRevisionId, revision.id),
+      eq(productRevisionContexts.siteId, input.siteId),
+      projectId
+        ? eq(productRevisionContexts.projectId, projectId)
+        : isNull(productRevisionContexts.projectId),
+    );
+    const [existing] = await tx.select().from(productRevisionContexts).where(contextFilter);
+    if (existing) return existing;
+    if (revision.productStatus !== "active")
+      throw new ServiceError("industrial_article_archived", 409);
+    if (!organizationAccess) {
+      const [release] = await tx
+        .select({ id: productRevisionContexts.id })
+        .from(productRevisionContexts)
+        .where(
+          and(
+            eq(productRevisionContexts.tenantId, actor.tenantId),
+            eq(productRevisionContexts.productRevisionId, revision.id),
+            eq(productRevisionContexts.siteId, input.siteId),
+            isNull(productRevisionContexts.projectId),
+            eq(productRevisionContexts.origin, "explicit"),
+          ),
+        );
+      const matchesLegacyProject =
+        revision.legacyProjectId === projectId &&
+        (!revision.legacySiteId || revision.legacySiteId === input.siteId);
+      if (!matchesLegacyProject && (!release || revision.status !== "approved")) {
+        throw new ServiceError("invalid_product_revision", 404);
+      }
+    }
+    const [created] = await tx
+      .insert(productRevisionContexts)
+      .values({
+        id: randomUUID(),
+        tenantId: actor.tenantId,
+        productId: revision.productId,
+        productRevisionId: revision.id,
+        siteId: input.siteId,
+        projectId,
+        createdBy: actor.userId,
+      })
+      .onConflictDoNothing({
+        target: [
+          productRevisionContexts.tenantId,
+          productRevisionContexts.productRevisionId,
+          productRevisionContexts.siteId,
+          productRevisionContexts.projectId,
+        ],
+      })
+      .returning();
+    if (!created) {
+      const [concurrent] = await tx.select().from(productRevisionContexts).where(contextFilter);
+      if (!concurrent) throw new ServiceError("industrial_context_conflict", 409);
+      return concurrent;
+    }
+    await auditReference(
+      tx,
+      actor,
+      "reference.revision_attached",
+      "product_revision_context",
+      created.id,
+      {
+        revisionId: revision.id,
+        productId: revision.productId,
+        siteId: input.siteId,
+        projectId,
+      },
+    );
+    return created;
+  });
+}
+
+export async function listIndustrialRevisionsInScope(db: DbExecutor, actor: Actor, raw: Scope) {
+  const scope = revisionScopeSchema.parse(raw);
+  await authorizeScope(db, actor, scope, "reference:context_read");
+  return db
+    .select({
+      contextId: productRevisionContexts.id,
+      productId: products.id,
+      code: products.code,
+      designation: products.name,
+      revisionId: productRevisions.id,
+      revision: productRevisions.revision,
+      status: productRevisions.status,
+    })
+    .from(productRevisionContexts)
+    .innerJoin(
+      products,
+      and(
+        eq(products.tenantId, productRevisionContexts.tenantId),
+        eq(products.id, productRevisionContexts.productId),
+      ),
+    )
+    .innerJoin(
+      productRevisions,
+      and(
+        eq(productRevisions.tenantId, productRevisionContexts.tenantId),
+        eq(productRevisions.id, productRevisionContexts.productRevisionId),
+      ),
+    )
+    .where(
+      and(
+        eq(productRevisionContexts.tenantId, actor.tenantId),
+        eq(productRevisionContexts.siteId, scope.siteId),
+        scope.projectId
+          ? eq(productRevisionContexts.projectId, scope.projectId)
+          : isNull(productRevisionContexts.projectId),
+      ),
+    )
+    .orderBy(asc(products.code), asc(productRevisions.revision));
+}
+
+async function authorizedContext(
+  db: DbExecutor,
+  actor: Actor,
+  contextId: string,
+  permission: ContextPermission,
+) {
+  const [context] = await db
+    .select()
+    .from(productRevisionContexts)
+    .where(
+      and(
+        eq(productRevisionContexts.id, contextId),
+        eq(productRevisionContexts.tenantId, actor.tenantId),
+      ),
+    );
+  if (!context) throw new ServiceError("invalid_revision_context", 404);
+  await authorizeScope(db, actor, context, permission);
+  return context;
+}
+
+export async function getIndustrialRevisionContext(
+  db: DbExecutor,
+  actor: Actor,
+  contextId: string,
+) {
+  const context = await authorizedContext(db, actor, contextId, "reference:context_read");
+  const [revision] = await db
+    .select()
+    .from(productRevisions)
+    .where(
+      and(
+        eq(productRevisions.tenantId, actor.tenantId),
+        eq(productRevisions.id, context.productRevisionId),
+      ),
+    );
+  if (!revision) throw new ServiceError("invalid_product_revision", 404);
+  const specifications = await db
+    .select({
+      id: characteristics.id,
+      identityId: characteristics.identityId,
+      version: characteristics.specificationVersion,
+      code: characteristics.code,
+      name: characteristics.name,
+      description: characteristics.description,
+      unit: characteristics.unit,
+      nominalValue: characteristics.nominalValue,
+      lowerLimit: characteristics.lowerLimit,
+      upperLimit: characteristics.upperLimit,
+      kind: characteristics.specificationKind,
+      acceptanceCriterion: characteristics.acceptanceCriterion,
+      sourceReference: characteristics.sourceReference,
+      classId: characteristics.classId,
+      customerSymbolId: characteristics.customerSymbolId,
+    })
+    .from(characteristics)
+    .where(
+      and(
+        eq(characteristics.tenantId, actor.tenantId),
+        eq(characteristics.productRevisionId, context.productRevisionId),
+      ),
+    )
+    .orderBy(asc(characteristics.code));
+  const applicability = await db
+    .select()
+    .from(productRevisionApplicabilities)
+    .where(
+      and(
+        eq(productRevisionApplicabilities.tenantId, actor.tenantId),
+        eq(productRevisionApplicabilities.contextId, context.id),
+      ),
+    )
+    .orderBy(asc(productRevisionApplicabilities.startsOn));
+  // Legacy owner project/site and authorship are not part of the scoped technical definition.
+  return {
+    context,
+    revision: {
+      id: revision.id,
+      revision: revision.revision,
+      label: revision.label,
+      status: revision.status,
+    },
+    specifications,
+    applicability,
+  };
+}
+
+export async function resolveIndustrialApplicability(
+  db: DbExecutor,
+  actor: Actor,
+  raw: ResolveApplicabilityInput,
+) {
+  const input = resolveApplicabilitySchema.parse(raw);
+  await authorizeScope(db, actor, input, "reference:context_read");
+  const [entry] = await db
+    .select({
+      id: productRevisionApplicabilities.id,
+      contextId: productRevisionContexts.id,
+      revisionId: productRevisionContexts.productRevisionId,
+      projectId: productRevisionContexts.projectId,
+    })
+    .from(productRevisionApplicabilities)
+    .innerJoin(
+      productRevisionContexts,
+      and(
+        eq(productRevisionContexts.tenantId, productRevisionApplicabilities.tenantId),
+        eq(productRevisionContexts.id, productRevisionApplicabilities.contextId),
+      ),
+    )
+    .where(
+      and(
+        eq(productRevisionContexts.tenantId, actor.tenantId),
+        eq(productRevisionContexts.siteId, input.siteId),
+        eq(productRevisionContexts.productId, input.productId),
+        input.projectId
+          ? or(
+              isNull(productRevisionContexts.projectId),
+              eq(productRevisionContexts.projectId, input.projectId),
+            )
+          : isNull(productRevisionContexts.projectId),
+        sql`daterange(${productRevisionApplicabilities.startsOn},
+      coalesce(${productRevisionApplicabilities.closedOn}, ${productRevisionApplicabilities.endsOn}), '[)') @> ${input.on}::date`,
+      ),
+    );
+  return entry ?? null;
+}
+
+function applicabilityError(error: unknown): never {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  if (
+    cause instanceof Error &&
+    /^industrial_(applicability_|revision_not_approved|article_archived)/.test(cause.message)
+  ) {
+    throw new ServiceError(cause.message, 409);
+  }
+  throw error;
+}
+
+export async function scheduleIndustrialApplicability(
+  db: DbExecutor,
+  actor: Actor,
+  raw: ScheduleApplicabilityInput,
+) {
+  const input = scheduleApplicabilitySchema.parse(raw);
+  try {
+    return await db.transaction(async (tx) => {
+      const context = await authorizedContext(tx, actor, input.contextId, "reference:apply");
+      const id = randomUUID();
+      const [entry] = await tx
+        .insert(productRevisionApplicabilities)
+        .values({
+          id,
+          tenantId: actor.tenantId,
+          contextId: context.id,
+          createdBy: actor.userId,
+          startsOn: input.startsOn,
+          endsOn: input.endsOn ?? null,
+          reason: input.reason,
+        })
+        .returning();
+      await auditReference(
+        tx,
+        actor,
+        "reference.applicability_scheduled",
+        "product_revision_applicability",
+        id,
+        {
+          ...input,
+          revisionId: context.productRevisionId,
+          siteId: context.siteId,
+          projectId: context.projectId,
+        },
+      );
+      if (!entry) throw new ServiceError("industrial_applicability_conflict", 409);
+      return entry;
+    });
+  } catch (error) {
+    return applicabilityError(error);
+  }
+}
+
+export async function closeIndustrialApplicability(
+  db: DbExecutor,
+  actor: Actor,
+  raw: CloseApplicabilityInput,
+) {
+  const input = closeApplicabilitySchema.parse(raw);
+  try {
+    return await db.transaction(async (tx) => {
+      const [entry] = await tx
+        .select()
+        .from(productRevisionApplicabilities)
+        .where(
+          and(
+            eq(productRevisionApplicabilities.tenantId, actor.tenantId),
+            eq(productRevisionApplicabilities.id, input.applicabilityId),
+          ),
+        );
+      if (!entry) throw new ServiceError("invalid_revision_applicability", 404);
+      const context = await authorizedContext(tx, actor, entry.contextId, "reference:apply");
+      if (entry.closedOn || entry.endsOn !== input.expectedEndsOn) {
+        throw new ServiceError("industrial_applicability_conflict", 409);
+      }
+      if (input.closesOn < entry.startsOn || (entry.endsOn && input.closesOn >= entry.endsOn)) {
+        throw new ServiceError("industrial_applicability_dates_invalid", 409);
+      }
+      const [updated] = await tx
+        .update(productRevisionApplicabilities)
+        .set({
+          closedOn: input.closesOn,
+          closedBy: actor.userId,
+          closedAt: new Date(),
+          closureReason: input.reason,
+        })
+        .where(
+          and(
+            eq(productRevisionApplicabilities.id, entry.id),
+            eq(productRevisionApplicabilities.tenantId, actor.tenantId),
+            isNull(productRevisionApplicabilities.closedOn),
+            entry.endsOn
+              ? eq(productRevisionApplicabilities.endsOn, entry.endsOn)
+              : isNull(productRevisionApplicabilities.endsOn),
+          ),
+        )
+        .returning();
+      if (!updated) throw new ServiceError("industrial_applicability_conflict", 409);
+      await auditReference(
+        tx,
+        actor,
+        "reference.applicability_closed",
+        "product_revision_applicability",
+        entry.id,
+        {
+          ...input,
+          revisionId: context.productRevisionId,
+          contextId: context.id,
+        },
+      );
+      return updated;
+    });
+  } catch (error) {
+    return applicabilityError(error);
+  }
+}
+
+export async function archiveIndustrialArticle(
+  db: DbExecutor,
+  actor: Actor,
+  raw: ArchiveArticleInput,
+) {
+  assertOrganizationReferencePermission(actor, "reference:archive");
+  const input = archiveArticleSchema.parse(raw);
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(products)
+      .set({ status: "archived", updatedAt: sql`now()` })
+      .where(
+        and(
+          eq(products.tenantId, actor.tenantId),
+          eq(products.id, input.productId),
+          eq(products.status, "active"),
+          sql`date_trunc('milliseconds', ${products.updatedAt}) = ${input.expectedUpdatedAt.toISOString()}::timestamptz`,
+        ),
+      )
+      .returning();
+    if (!updated) throw new ServiceError("industrial_article_conflict", 409);
+    await auditReference(tx, actor, "reference.article_archived", "product", updated.id, {
+      reason: input.reason,
+    });
+    return updated;
+  });
+}
+
+export async function listIndustrialSpecificationHistory(
+  db: DbExecutor,
+  actor: Actor,
+  identityId: string,
+) {
+  assertOrganizationReferencePermission(actor, "reference:history");
+  return db
+    .select({ specification: characteristics, revisionStatus: productRevisions.status })
+    .from(characteristics)
+    .innerJoin(
+      productRevisions,
+      and(
+        eq(productRevisions.tenantId, characteristics.tenantId),
+        eq(productRevisions.id, characteristics.productRevisionId),
+      ),
+    )
+    .where(
+      and(eq(characteristics.tenantId, actor.tenantId), eq(characteristics.identityId, identityId)),
+    )
+    .orderBy(asc(characteristics.specificationVersion));
+}
+
+async function auditReference(
+  db: DbExecutor,
+  actor: Actor,
+  action: string,
+  entityType: string,
+  entityId: string,
+  metadata: Record<string, unknown>,
+) {
+  await recordAudit(db, {
+    tenantId: actor.tenantId,
+    actorUserId: actor.userId,
+    action,
+    entityType,
+    entityId,
+    metadata,
+  });
+}

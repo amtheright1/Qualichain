@@ -1,0 +1,403 @@
+import { randomUUID } from "node:crypto";
+import {
+  auditEvents,
+  characteristicClasses,
+  characteristics,
+  memberships,
+  productRevisionApplicabilities,
+  productRevisionContexts,
+  productRevisions,
+  products,
+  projects,
+  sites,
+  tenantRoles,
+  tenants,
+  users,
+} from "@qualichain/db/schema";
+import { createTestDatabase } from "@qualichain/db/test-utils";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  archiveIndustrialArticle,
+  attachIndustrialRevision,
+  closeIndustrialApplicability,
+  getIndustrialRevisionContext,
+  listIndustrialRevisionsInScope,
+  listIndustrialSpecificationHistory,
+  resolveIndustrialApplicability,
+  scheduleIndustrialApplicability,
+} from "./industrial-reference";
+import { assignScopedProjectRole, saveTenantRole } from "./organization-governance";
+import {
+  approveProductRevision,
+  submitProductRevisionForReview,
+} from "./product-revision-workflow";
+import { createCharacteristic, createProduct, createProductRevision } from "./reference-services";
+import type { Actor } from "./services";
+
+const referencePermissions = [
+  "reference:define",
+  "reference:context_read",
+  "reference:reuse",
+  "reference:apply",
+  "reference:history",
+  "reference:archive",
+] as const;
+
+let database: Awaited<ReturnType<typeof createTestDatabase>>;
+
+async function organization(slug: string) {
+  const { db } = database;
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const qualityId = randomUUID();
+  const projectUserId = randomUUID();
+  const projectMemberId = randomUUID();
+  const site1 = randomUUID();
+  const site2 = randomUUID();
+  const p1 = randomUUID();
+  const p2 = randomUUID();
+  const p3 = randomUUID();
+  const classId = randomUUID();
+  await db.insert(tenants).values({
+    id: tenantId,
+    slug,
+    name: slug === "mega" ? "MEGA INDUSTRIES" : "ALT INDUSTRIES",
+  });
+  await db.insert(sites).values([
+    { id: site1, tenantId, code: "KN-1", name: "Kénitra 1" },
+    { id: site2, tenantId, code: "KN-2", name: "Kénitra 2" },
+  ]);
+  await db.insert(projects).values([
+    { id: p1, tenantId, siteId: site1, code: "PRJ-1", name: "Faisceau ligne 1" },
+    { id: p2, tenantId, siteId: site2, code: "PRJ-2", name: "Faisceau ligne 2" },
+    { id: p3, tenantId, siteId: site1, code: "PRJ-3", name: "Faisceau pilote" },
+  ]);
+  await db.insert(users).values(
+    [userId, qualityId, projectUserId].map((id, index) => ({
+      id,
+      email: `${slug}-${index}@example.test`,
+      displayName: `${slug}-${index}`,
+      passwordHash: "fixture-only",
+    })),
+  );
+  await db.insert(memberships).values([
+    { id: randomUUID(), userId, tenantId, role: "admin_client" },
+    { id: randomUUID(), userId: qualityId, tenantId, role: "quality_engineer" },
+    { id: projectMemberId, userId: projectUserId, tenantId, role: "operator", siteId: site1 },
+  ]);
+  await db
+    .insert(characteristicClasses)
+    .values({ id: classId, tenantId, code: "CC", label: "Critique" });
+  const admin: Actor = {
+    userId,
+    tenantId,
+    siteId: null,
+    role: "admin_client",
+    organizationPermissions: referencePermissions,
+  };
+  const quality: Actor = { userId: qualityId, tenantId, siteId: null, role: "quality_engineer" };
+  const member: Actor = { userId: projectUserId, tenantId, siteId: site1, role: "operator" };
+  await expect(
+    saveTenantRole(db, admin, {
+      name: "Invalid",
+      description: "",
+      status: "active",
+      permissions: ["reference:apply"],
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input" });
+  await expect(
+    saveTenantRole(db, admin, {
+      name: "Invalid global delegation",
+      description: "",
+      status: "active",
+      permissions: ["reference:define"],
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input" });
+  await saveTenantRole(db, admin, {
+    name: "Référentiel projet",
+    description: "",
+    status: "active",
+    permissions: ["apqp:read", "reference:context_read", "reference:reuse", "reference:apply"],
+  });
+  const [role] = await db.select().from(tenantRoles).where(eq(tenantRoles.tenantId, tenantId));
+  if (!role) throw new Error("Missing project role");
+  await assignScopedProjectRole(db, admin, p1, projectMemberId, role.id, false);
+  const product = await createProduct(db, admin, {
+    code: "CAB-001",
+    name: "Faisceau électrique",
+    itemType: "finished",
+  });
+  return { admin, quality, member, product, tenantId, classId, site1, site2, p1, p2, p3 };
+}
+
+async function approve(org: Awaited<ReturnType<typeof organization>>, revisionId: string) {
+  const input = { productRevisionId: revisionId, comment: "Validation de recette" };
+  await submitProductRevisionForReview(database.db, org.admin, input);
+  await approveProductRevision(database.db, org.quality, { ...input, confirmed: true });
+}
+
+describe("industrial reference foundations on a fresh database", () => {
+  beforeAll(async () => {
+    database = await createTestDatabase();
+  });
+  afterAll(async () => {
+    await database?.client.close();
+  });
+
+  it("reuses stable article/specification identities with exact, locked snapshots across sites and projects", async () => {
+    const { db } = database;
+    const mega = await organization("mega");
+    const other = await organization("alt");
+    const { admin, member, product, classId, site1, site2, p1, p2, p3, tenantId } = mega;
+    expect(other.product.id).not.toEqual(product.id);
+    const a = await createProductRevision(db, admin, {
+      productId: product.id,
+      revision: "A",
+      siteId: site1,
+      projectId: p1,
+    });
+    const base = {
+      classId,
+      code: "CAR-001",
+      name: "Hauteur de sertissage",
+      unit: "mm",
+      nominalValue: 1.8,
+    };
+    const first = await createCharacteristic(db, admin, {
+      ...base,
+      productRevisionId: a.id,
+      kind: "product",
+      lowerLimit: 1.75,
+      upperLimit: 1.85,
+    });
+    await approve(mega, a.id);
+    const b = await createProductRevision(db, admin, {
+      productId: product.id,
+      revision: "B",
+      previousRevisionId: a.id,
+      changeReason: "Tolérance resserrée",
+    });
+    const nextSpec = {
+      ...base,
+      productRevisionId: b.id,
+      previousSpecificationId: first.id,
+      changeReason: "Tolérance resserrée",
+      lowerLimit: 1.78,
+      upperLimit: 1.82,
+    };
+    await expect(createCharacteristic(db, member, nextSpec)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    await expect(
+      createCharacteristic(db, { ...admin, organizationPermissions: [] }, nextSpec),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    const second = await createCharacteristic(db, admin, nextSpec);
+    await approve(mega, b.id);
+    const c = await createProductRevision(db, admin, {
+      productId: product.id,
+      revision: "C",
+      previousRevisionId: b.id,
+      changeReason: "Variante en étude",
+    });
+    const visualSpec = await createCharacteristic(db, admin, {
+      productRevisionId: c.id,
+      classId,
+      code: "CAR-002",
+      name: "Aspect de la gaine",
+      kind: "process",
+      acceptanceCriterion: "Absence de déchirure visible",
+      sourceReference: "Plan CAB-001 C",
+    });
+    const otherRevision = await createProductRevision(db, other.admin, {
+      productId: other.product.id,
+      revision: "A",
+    });
+    const otherSpec = await createCharacteristic(db, other.admin, {
+      ...base,
+      classId: other.classId,
+      productRevisionId: otherRevision.id,
+    });
+    expect(otherSpec.id).not.toEqual(first.id);
+    const history = await listIndustrialSpecificationHistory(db, admin, first.id);
+    expect(
+      history.map(({ specification, revisionStatus }) => [
+        specification.id,
+        specification.identityId,
+        specification.specificationVersion,
+        specification.lowerLimit,
+        specification.upperLimit,
+        revisionStatus,
+      ]),
+    ).toEqual([
+      [first.id, first.id, 1, 1.75, 1.85, "approved"],
+      [second.id, first.id, 2, 1.78, 1.82, "approved"],
+    ]);
+    expect(await listIndustrialSpecificationHistory(db, other.admin, first.id)).toEqual([]);
+    await expect(listIndustrialSpecificationHistory(db, member, first.id)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+
+    const mainScope = { siteId: site1, projectId: p1 };
+    const secondScope = { siteId: site2, projectId: p2 };
+    const pilotScope = { siteId: site1, projectId: p3 };
+    const a1 = await attachIndustrialRevision(db, member, { revisionId: a.id, ...mainScope });
+    const a2 = await attachIndustrialRevision(db, admin, { revisionId: a.id, ...secondScope });
+    await expect(
+      attachIndustrialRevision(db, member, { revisionId: b.id, ...mainScope }),
+    ).rejects.toMatchObject({ code: "invalid_product_revision" });
+    const bSite = await attachIndustrialRevision(db, admin, { revisionId: b.id, siteId: site1 });
+    const b1 = await attachIndustrialRevision(db, member, { revisionId: b.id, ...mainScope });
+    const b3 = await attachIndustrialRevision(db, admin, { revisionId: b.id, ...pilotScope });
+    const c2 = await attachIndustrialRevision(db, admin, { revisionId: c.id, ...secondScope });
+    expect(await attachIndustrialRevision(db, member, { revisionId: b.id, ...mainScope })).toEqual(
+      b1,
+    );
+    expect(
+      (await listIndustrialRevisionsInScope(db, member, mainScope)).map((row) => row.productId),
+    ).toEqual([product.id, product.id]);
+    await expect(getIndustrialRevisionContext(db, member, a2.id)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    await expect(getIndustrialRevisionContext(db, member, b3.id)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    await expect(getIndustrialRevisionContext(db, other.admin, a1.id)).rejects.toMatchObject({
+      code: "invalid_revision_context",
+    });
+    await expect(
+      attachIndustrialRevision(db, admin, { revisionId: otherRevision.id, ...mainScope }),
+    ).rejects.toMatchObject({ code: "invalid_product_revision" });
+    await expect(
+      attachIndustrialRevision(db, admin, { revisionId: b.id, siteId: site2, projectId: p1 }),
+    ).rejects.toMatchObject({ code: "invalid_project" });
+    expect((await getIndustrialRevisionContext(db, member, b1.id)).specifications[0]).toMatchObject(
+      { id: second.id, identityId: first.id },
+    );
+    expect((await getIndustrialRevisionContext(db, admin, c2.id)).specifications[0]).toMatchObject({
+      id: visualSpec.id,
+      kind: "qualitative",
+      acceptanceCriterion: "Absence de déchirure visible",
+    });
+
+    const on = "2099-01-01";
+    const resolver = { ...mainScope, productId: product.id, on };
+    expect(await resolveIndustrialApplicability(db, member, resolver)).toBeNull();
+    const plan = { startsOn: on, reason: "Ordre de fabrication de recette" };
+    await expect(
+      scheduleIndustrialApplicability(db, admin, { ...plan, contextId: c2.id }),
+    ).rejects.toMatchObject({ code: "industrial_revision_not_approved" });
+    await expect(
+      scheduleIndustrialApplicability(db, member, { ...plan, contextId: a2.id }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    const batch = await Promise.allSettled([
+      scheduleIndustrialApplicability(db, member, { ...plan, contextId: a1.id }),
+      scheduleIndustrialApplicability(db, admin, { ...plan, contextId: b1.id }),
+    ]);
+    expect(batch.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = batch.find((result) => result.status === "rejected");
+    expect(rejected).toMatchObject({
+      status: "rejected",
+      reason: { code: "industrial_applicability_overlap" },
+    });
+    const applied = await resolveIndustrialApplicability(db, member, resolver);
+    if (!applied) throw new Error("Missing applicability record");
+    expect([a.id, b.id]).toContain(applied.revisionId);
+    await scheduleIndustrialApplicability(db, admin, { ...plan, contextId: a2.id });
+    await scheduleIndustrialApplicability(db, admin, {
+      ...plan,
+      contextId: b3.id,
+      endsOn: "2099-02-01",
+    });
+    await expect(
+      scheduleIndustrialApplicability(db, admin, { ...plan, contextId: bSite.id }),
+    ).rejects.toMatchObject({ code: "industrial_applicability_overlap" });
+
+    const close = {
+      applicabilityId: applied.id,
+      expectedEndsOn: null,
+      closesOn: "2099-02-01",
+      reason: "Bascule de série",
+    };
+    await closeIndustrialApplicability(db, member, close);
+    await expect(closeIndustrialApplicability(db, member, close)).rejects.toMatchObject({
+      code: "industrial_applicability_conflict",
+    });
+    await scheduleIndustrialApplicability(db, admin, {
+      ...plan,
+      startsOn: close.closesOn,
+      contextId: bSite.id,
+    });
+    expect(
+      (await resolveIndustrialApplicability(db, member, { ...resolver, on: close.closesOn }))
+        ?.revisionId,
+    ).toBe(b.id);
+
+    await expect(
+      db
+        .delete(productRevisionApplicabilities)
+        .where(eq(productRevisionApplicabilities.id, applied.id)),
+    ).rejects.toThrow();
+    await expect(
+      db.delete(productRevisionContexts).where(eq(productRevisionContexts.id, a1.id)),
+    ).rejects.toThrow();
+    await expect(
+      db.delete(characteristics).where(eq(characteristics.id, first.id)),
+    ).rejects.toThrow();
+    await expect(
+      db.delete(characteristics).where(eq(characteristics.id, visualSpec.id)),
+    ).rejects.toThrow();
+    await expect(
+      db
+        .update(productRevisions)
+        .set({ label: "Mutation interdite" })
+        .where(eq(productRevisions.id, a.id)),
+    ).rejects.toThrow();
+    await expect(
+      db.insert(productRevisionContexts).values({
+        id: randomUUID(),
+        tenantId,
+        productId: other.product.id,
+        productRevisionId: otherRevision.id,
+        siteId: site1,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      db.insert(productRevisionContexts).values({
+        id: randomUUID(),
+        tenantId,
+        productId: product.id,
+        productRevisionId: a.id,
+        siteId: site2,
+        projectId: p1,
+      }),
+    ).rejects.toThrow();
+
+    const [article] = await db.select().from(products).where(eq(products.id, product.id));
+    if (!article) throw new Error("Missing article");
+    const archive = {
+      productId: product.id,
+      expectedUpdatedAt: article.updatedAt,
+      reason: "Fin de vie",
+    };
+    await expect(archiveIndustrialArticle(db, member, archive)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    await expect(
+      archiveIndustrialArticle(db, admin, { ...archive, expectedUpdatedAt: new Date(0) }),
+    ).rejects.toMatchObject({ code: "industrial_article_conflict" });
+    expect(await archiveIndustrialArticle(db, admin, archive)).toMatchObject({
+      status: "archived",
+    });
+    await expect(db.delete(products).where(eq(products.id, product.id))).rejects.toThrow();
+    const events = await db.select().from(auditEvents).where(eq(auditEvents.tenantId, tenantId));
+    expect(events.map((event) => event.action)).toEqual(
+      expect.arrayContaining([
+        "reference.revision_attached",
+        "reference.applicability_scheduled",
+        "reference.applicability_closed",
+        "reference.article_archived",
+      ]),
+    );
+  });
+});

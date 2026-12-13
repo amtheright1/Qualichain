@@ -37,6 +37,23 @@ export function updatePermissionSelection(
   return [...next];
 }
 
+const referenceContextCapabilities: readonly Capability[] = [
+  {
+    permission: "reference:context_read",
+    label: ["Consulter le référentiel dans ce périmètre", "View reference data in this scope"],
+  },
+  {
+    permission: "reference:reuse",
+    label: ["Rattacher une révision au périmètre", "Link a revision to the scope"],
+    requires: ["reference:context_read"],
+  },
+  {
+    permission: "reference:apply",
+    label: ["Planifier l’application d’une révision", "Schedule revision applicability"],
+    requires: ["reference:context_read"],
+  },
+];
+
 export const PROJECT_PERMISSION_GROUPS: readonly Group[] = [
   {
     module: "APQP",
@@ -151,6 +168,14 @@ export const PROJECT_PERMISSION_GROUPS: readonly Group[] = [
     ],
   },
   {
+    module: "Référentiel / Reference data",
+    capabilities: referenceContextCapabilities.map((capability) =>
+      capability.permission === "reference:context_read"
+        ? { ...capability, requires: ["apqp:read"] }
+        : capability,
+    ),
+  },
+  {
     module: "Mobile",
     capabilities: [
       {
@@ -171,6 +196,19 @@ export const ORGANIZATION_PERMISSION_GROUP: Group = {
     {
       permission: "audit:read",
       label: ["Consulter le journal de l’organisation", "View the organization audit log"],
+    },
+    ...referenceContextCapabilities,
+    {
+      permission: "reference:define",
+      label: ["Créer des versions du référentiel partagé", "Create shared reference versions"],
+    },
+    {
+      permission: "reference:archive",
+      label: ["Archiver les articles du référentiel", "Archive reference articles"],
+    },
+    {
+      permission: "reference:history",
+      label: ["Consulter l’historique des spécifications", "View specification history"],
     },
   ] satisfies readonly Capability[],
 };

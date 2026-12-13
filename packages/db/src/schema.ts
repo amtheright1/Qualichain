@@ -5,12 +5,14 @@ import {
   boolean,
   date,
   doublePrecision,
+  foreignKey,
   index,
   integer,
   jsonb,
   pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -94,6 +96,7 @@ export const sites = pgTable(
   },
   (table) => [
     uniqueIndex("sites_tenant_code_unique").on(table.tenantId, table.code),
+    unique("sites_tenant_id_id_unique").on(table.tenantId, table.id),
     index("sites_tenant_idx").on(table.tenantId),
   ],
 );
@@ -294,6 +297,7 @@ export const projects = pgTable(
   },
   (table) => [
     uniqueIndex("projects_tenant_code_unique").on(table.tenantId, table.code),
+    unique("projects_tenant_site_id_unique").on(table.tenantId, table.siteId, table.id),
     index("projects_tenant_idx").on(table.tenantId),
   ],
 );
@@ -420,6 +424,14 @@ export const projectGateReviews = pgTable(
   ],
 );
 
+export type ItemType =
+  | "unclassified"
+  | "finished"
+  | "assembly"
+  | "component"
+  | "raw_material"
+  | "intermediate";
+
 export const products = pgTable(
   "products",
   {
@@ -430,11 +442,15 @@ export const products = pgTable(
     code: text("code").notNull(),
     name: text("name").notNull(),
     description: text("description"),
+    itemType: text("item_type").$type<ItemType>().notNull().default("unclassified"),
+    status: text("status").$type<"active" | "archived">().notNull().default("active"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("products_tenant_code_unique").on(table.tenantId, table.code),
+    unique("products_tenant_id_id_unique").on(table.tenantId, table.id),
     index("products_tenant_idx").on(table.tenantId),
   ],
 );
@@ -460,6 +476,9 @@ export const productRevisions = pgTable(
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
     siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
     revision: text("revision").notNull(),
+    previousRevisionId: uuid("previous_revision_id"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    changeReason: text("change_reason"),
     label: text("label"),
     status: text("status").$type<ProductRevisionStatus>().notNull().default("draft"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -467,6 +486,21 @@ export const productRevisions = pgTable(
   },
   (table) => [
     uniqueIndex("product_revisions_product_revision_unique").on(table.productId, table.revision),
+    unique("product_revisions_tenant_product_id_unique").on(
+      table.tenantId,
+      table.productId,
+      table.id,
+    ),
+    foreignKey({
+      name: "product_revisions_product_owner_fk",
+      columns: [table.tenantId, table.productId],
+      foreignColumns: [products.tenantId, products.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "product_revisions_predecessor_fk",
+      columns: [table.tenantId, table.productId, table.previousRevisionId],
+      foreignColumns: [table.tenantId, table.productId, table.id],
+    }).onDelete("restrict"),
     index("product_revisions_tenant_idx").on(table.tenantId),
     index("product_revisions_project_idx").on(table.projectId),
   ],
@@ -613,6 +647,7 @@ export const characteristicClasses = pgTable(
   },
   (table) => [
     uniqueIndex("characteristic_classes_tenant_code_unique").on(table.tenantId, table.code),
+    unique("characteristic_classes_tenant_id_unique").on(table.tenantId, table.id),
     index("characteristic_classes_tenant_idx").on(table.tenantId),
   ],
 );
@@ -633,7 +668,37 @@ export const customerSymbols = pgTable(
   },
   (table) => [
     uniqueIndex("customer_symbols_tenant_code_unique").on(table.tenantId, table.code),
+    unique("customer_symbols_tenant_id_unique").on(table.tenantId, table.id),
     index("customer_symbols_tenant_idx").on(table.tenantId),
+  ],
+);
+
+export const characteristicIdentities = pgTable(
+  "characteristic_identities",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    code: text("code").notNull(),
+    kind: text("kind")
+      .$type<"unspecified" | "product" | "process">()
+      .notNull()
+      .default("unspecified"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("characteristic_identities_code_unique").on(table.tenantId, table.code),
+    unique("characteristic_identities_key").on(
+      table.tenantId,
+      table.productId,
+      table.id,
+      table.code,
+    ),
+    foreignKey({
+      name: "characteristic_identities_product_fk",
+      columns: [table.tenantId, table.productId],
+      foreignColumns: [products.tenantId, products.id],
+    }).onDelete("restrict"),
   ],
 );
 
@@ -647,6 +712,19 @@ export const characteristics = pgTable(
     productRevisionId: uuid("product_revision_id")
       .notNull()
       .references(() => productRevisions.id, { onDelete: "restrict" }),
+    // The SQL BEFORE INSERT trigger fills both keys for the legacy creation path.
+    productId: uuid("product_id").notNull().default(sql`null`),
+    identityId: uuid("identity_id").notNull().default(sql`null`),
+    specificationVersion: integer("specification_version").notNull().default(1),
+    previousSpecificationId: uuid("previous_specification_id"),
+    specificationKind: text("specification_kind")
+      .$type<"unspecified" | "quantitative" | "qualitative">()
+      .notNull()
+      .default("unspecified"),
+    acceptanceCriterion: text("acceptance_criterion"),
+    sourceReference: text("source_reference"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    changeReason: text("change_reason"),
     classId: uuid("class_id")
       .notNull()
       .references(() => characteristicClasses.id, { onDelete: "restrict" }),
@@ -664,9 +742,121 @@ export const characteristics = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("characteristics_tenant_code_unique").on(table.tenantId, table.code),
+    index("characteristics_tenant_code_idx").on(table.tenantId, table.code),
+    unique("characteristics_identity_version_unique").on(
+      table.tenantId,
+      table.identityId,
+      table.specificationVersion,
+    ),
+    unique("characteristics_identity_revision_unique").on(
+      table.tenantId,
+      table.identityId,
+      table.productRevisionId,
+    ),
+    unique("characteristics_specification_key").on(table.tenantId, table.identityId, table.id),
+    foreignKey({
+      name: "characteristics_identity_fk",
+      columns: [table.tenantId, table.productId, table.identityId, table.code],
+      foreignColumns: [
+        characteristicIdentities.tenantId,
+        characteristicIdentities.productId,
+        characteristicIdentities.id,
+        characteristicIdentities.code,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "characteristics_revision_owner_fk",
+      columns: [table.tenantId, table.productId, table.productRevisionId],
+      foreignColumns: [productRevisions.tenantId, productRevisions.productId, productRevisions.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "characteristics_class_owner_fk",
+      columns: [table.tenantId, table.classId],
+      foreignColumns: [characteristicClasses.tenantId, characteristicClasses.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "characteristics_symbol_owner_fk",
+      columns: [table.tenantId, table.customerSymbolId],
+      foreignColumns: [customerSymbols.tenantId, customerSymbols.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "characteristics_previous_fk",
+      columns: [table.tenantId, table.identityId, table.previousSpecificationId],
+      foreignColumns: [table.tenantId, table.identityId, table.id],
+    }).onDelete("restrict"),
+    index("characteristics_previous_idx").on(
+      table.tenantId,
+      table.identityId,
+      table.previousSpecificationId,
+    ),
     index("characteristics_tenant_idx").on(table.tenantId),
     index("characteristics_revision_idx").on(table.productRevisionId),
+  ],
+);
+
+export const productRevisionContexts = pgTable(
+  "product_revision_contexts",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    productRevisionId: uuid("product_revision_id").notNull(),
+    siteId: uuid("site_id").notNull(),
+    projectId: uuid("project_id"),
+    origin: text("origin").$type<"legacy" | "explicit">().notNull().default("explicit"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("revision_contexts_tenant_id_unique").on(table.tenantId, table.id),
+    unique("revision_contexts_scope_unique")
+      .on(table.tenantId, table.productRevisionId, table.siteId, table.projectId)
+      .nullsNotDistinct(),
+    foreignKey({
+      name: "revision_contexts_revision_fk",
+      columns: [table.tenantId, table.productId, table.productRevisionId],
+      foreignColumns: [productRevisions.tenantId, productRevisions.productId, productRevisions.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "revision_contexts_site_fk",
+      columns: [table.tenantId, table.siteId],
+      foreignColumns: [sites.tenantId, sites.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "revision_contexts_project_fk",
+      columns: [table.tenantId, table.siteId, table.projectId],
+      foreignColumns: [projects.tenantId, projects.siteId, projects.id],
+    }).onDelete("restrict"),
+    index("revision_contexts_site_product_idx").on(table.tenantId, table.siteId, table.productId),
+    index("revision_contexts_site_project_idx").on(table.tenantId, table.siteId, table.projectId),
+  ],
+);
+
+export const productRevisionApplicabilities = pgTable(
+  "product_revision_applicabilities",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    contextId: uuid("context_id").notNull(),
+    startsOn: date("starts_on").notNull(),
+    endsOn: date("ends_on"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    closedOn: date("closed_on"),
+    closedBy: uuid("closed_by").references(() => users.id, { onDelete: "restrict" }),
+    closureReason: text("closure_reason"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: "revision_applicabilities_context_fk",
+      columns: [table.tenantId, table.contextId],
+      foreignColumns: [productRevisionContexts.tenantId, productRevisionContexts.id],
+    }).onDelete("restrict"),
+    index("revision_applicabilities_context_idx").on(table.tenantId, table.contextId),
   ],
 );
 

@@ -31,7 +31,7 @@ async function findMigrationsDir(): Promise<string> {
   throw new Error(`Migrations directory not found. Tried: ${candidates.join(", ")}`);
 }
 
-export async function migrate(client: PGlite): Promise<void> {
+export async function migrate(client: PGlite, options: { through?: string } = {}): Promise<void> {
   await client.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       name text PRIMARY KEY,
@@ -43,11 +43,17 @@ export async function migrate(client: PGlite): Promise<void> {
   const files = (await readdir(/* turbopackIgnore: true */ dir))
     .filter((file) => file.endsWith(".sql"))
     .sort();
+  if (options.through && !files.includes(options.through)) {
+    throw new Error(`Unknown migration boundary: ${options.through}`);
+  }
 
   const appliedResult = await client.query<{ name: string }>("SELECT name FROM schema_migrations");
   const applied = new Set(appliedResult.rows.map((row) => row.name));
 
   for (const file of files) {
+    if (options.through && file > options.through) {
+      break;
+    }
     if (applied.has(file)) {
       continue;
     }

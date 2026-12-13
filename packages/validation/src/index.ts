@@ -76,6 +76,11 @@ export {
 export { COUNTRY_CODES } from "./countries";
 export * from "./governance";
 export {
+  type ArchiveArticleInput,
+  type AttachRevisionInput,
+  archiveArticleSchema,
+  attachRevisionSchema,
+  type CloseApplicabilityInput,
   type CreateCharacteristicClassInput,
   type CreateCharacteristicInput,
   type CreateCustomerSymbolInput,
@@ -85,6 +90,7 @@ export {
   type CreateProductRevisionInput,
   type CreateWorkElementCategoryInput,
   type CreateWorkElementInput,
+  closeApplicabilitySchema,
   createCharacteristicClassSchema,
   createCharacteristicSchema,
   createCustomerSymbolSchema,
@@ -97,7 +103,13 @@ export {
   type LinkCharacteristicInput,
   linkCharacteristicSchema,
   productRevisionSchema,
+  type ResolveApplicabilityInput,
+  type RevisionScopeInput,
   referenceCodeSchema,
+  resolveApplicabilitySchema,
+  revisionScopeSchema,
+  type ScheduleApplicabilityInput,
+  scheduleApplicabilitySchema,
   unlinkCharacteristicSchema,
 } from "./reference";
 export {
