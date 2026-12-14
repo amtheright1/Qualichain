@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
 import {
+  characteristicClasses,
+  characteristicIdentities,
+  characteristicProcessLinks,
   characteristics,
+  processes,
+  processSteps,
   productRevisionApplicabilities,
   productRevisionContexts,
   productRevisions,
   products,
   projects,
   sites,
+  users,
 } from "@qualichain/db/schema";
 import type { Permission } from "@qualichain/domain";
 import {
@@ -15,7 +21,9 @@ import {
   archiveArticleSchema,
   attachRevisionSchema,
   type CloseApplicabilityInput,
+  type CreateProductInput,
   closeApplicabilitySchema,
+  createProductSchema,
   type ResolveApplicabilityInput,
   type RevisionScopeInput,
   resolveApplicabilitySchema,
@@ -23,7 +31,8 @@ import {
   type ScheduleApplicabilityInput,
   scheduleApplicabilitySchema,
 } from "@qualichain/validation";
-import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { scopedProjectIds } from "./project-role-access";
 import {
   type Actor,
@@ -36,10 +45,54 @@ import {
 type Scope = RevisionScopeInput;
 type ContextPermission = "reference:context_read" | "reference:reuse" | "reference:apply";
 
+export function hasOrganizationReferencePermission(actor: Actor, permission: Permission) {
+  return !actor.siteId && actor.industrialAccess !== false && actorHasPermission(actor, permission);
+}
+
 export function assertOrganizationReferencePermission(actor: Actor, permission: Permission) {
-  if (actor.siteId || actor.industrialAccess === false || !actorHasPermission(actor, permission)) {
+  if (!hasOrganizationReferencePermission(actor, permission)) {
     throw new ServiceError("forbidden", 403);
   }
+}
+
+export async function listIndustrialScopes(
+  db: DbExecutor,
+  actor: Actor,
+  permission: ContextPermission = "reference:context_read",
+) {
+  if (actor.industrialAccess === false) return [];
+  const global = hasOrganizationReferencePermission(actor, permission);
+  const projectIds = global ? [] : await scopedProjectIds(db, actor, permission);
+  if (!global && !projectIds.length) return [];
+  const siteRows = global
+    ? await db
+        .select({ siteId: sites.id, siteName: sites.name })
+        .from(sites)
+        .where(and(eq(sites.tenantId, actor.tenantId), eq(sites.status, "active")))
+        .orderBy(asc(sites.name))
+    : [];
+  const projectRows = await db
+    .select({
+      projectId: projects.id,
+      projectName: projects.name,
+      siteId: sites.id,
+      siteName: sites.name,
+    })
+    .from(projects)
+    .innerJoin(sites, and(eq(sites.tenantId, projects.tenantId), eq(sites.id, projects.siteId)))
+    .where(
+      and(
+        eq(projects.tenantId, actor.tenantId),
+        eq(projects.status, "active"),
+        eq(sites.status, "active"),
+        global ? undefined : inArray(projects.id, projectIds),
+      ),
+    )
+    .orderBy(asc(sites.name), asc(projects.name));
+  return [
+    ...siteRows.map((site) => ({ ...site, projectId: null, projectName: null })),
+    ...projectRows,
+  ];
 }
 
 async function authorizeScope(
@@ -203,6 +256,10 @@ export async function listIndustrialRevisionsInScope(db: DbExecutor, actor: Acto
       productId: products.id,
       code: products.code,
       designation: products.name,
+      description: products.description,
+      itemType: products.itemType,
+      articleStatus: products.status,
+      updatedAt: products.updatedAt,
       revisionId: productRevisions.id,
       revision: productRevisions.revision,
       status: productRevisions.status,
@@ -234,6 +291,106 @@ export async function listIndustrialRevisionsInScope(db: DbExecutor, actor: Acto
     .orderBy(asc(products.code), asc(productRevisions.revision));
 }
 
+export async function listReusableIndustrialRevisions(db: DbExecutor, actor: Actor, raw: Scope) {
+  const scope = revisionScopeSchema.parse(raw);
+  await authorizeScope(db, actor, scope, "reference:reuse");
+  if (!scope.projectId) return [];
+  return db
+    .select({
+      id: productRevisions.id,
+      revision: productRevisions.revision,
+      code: products.code,
+      designation: products.name,
+    })
+    .from(productRevisionContexts)
+    .innerJoin(
+      productRevisions,
+      and(
+        eq(productRevisions.tenantId, productRevisionContexts.tenantId),
+        eq(productRevisions.id, productRevisionContexts.productRevisionId),
+      ),
+    )
+    .innerJoin(
+      products,
+      and(
+        eq(products.tenantId, productRevisions.tenantId),
+        eq(products.id, productRevisions.productId),
+      ),
+    )
+    .where(
+      and(
+        eq(productRevisionContexts.tenantId, actor.tenantId),
+        eq(productRevisionContexts.siteId, scope.siteId),
+        isNull(productRevisionContexts.projectId),
+        eq(productRevisionContexts.origin, "explicit"),
+        eq(productRevisions.status, "approved"),
+        eq(products.status, "active"),
+      ),
+    )
+    .orderBy(asc(products.code), asc(productRevisions.revision));
+}
+
+export async function listVisibleRevisionContexts(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+) {
+  const scopes = await listIndustrialScopes(db, actor);
+  if (!scopes.length) return [];
+  const rows = await db
+    .select({ context: productRevisionContexts, author: users.displayName })
+    .from(productRevisionContexts)
+    .leftJoin(users, eq(users.id, productRevisionContexts.createdBy))
+    .where(
+      and(
+        eq(productRevisionContexts.tenantId, actor.tenantId),
+        eq(productRevisionContexts.productRevisionId, revisionId),
+      ),
+    );
+  return rows.flatMap(({ context, author }) => {
+    const scope = scopes.find(
+      (scope) => scope.siteId === context.siteId && scope.projectId === context.projectId,
+    );
+    return scope
+      ? [{ ...context, author, siteName: scope.siteName, projectName: scope.projectName }]
+      : [];
+  });
+}
+
+export async function listIndustrialProcessesInScope(db: DbExecutor, actor: Actor, raw: Scope) {
+  const revisions = await listIndustrialRevisionsInScope(db, actor, raw);
+  if (!revisions.length) return [];
+  const rows = await db
+    .select({
+      id: processes.id,
+      code: processes.code,
+      name: processes.name,
+      revisionId: processes.productRevisionId,
+      stepId: processSteps.id,
+      stepCode: processSteps.code,
+      stepName: processSteps.name,
+      sequence: processSteps.sequence,
+    })
+    .from(processes)
+    .leftJoin(
+      processSteps,
+      and(eq(processSteps.tenantId, processes.tenantId), eq(processSteps.processId, processes.id)),
+    )
+    .where(
+      and(
+        eq(processes.tenantId, actor.tenantId),
+        inArray(
+          processes.productRevisionId,
+          revisions.map((revision) => revision.revisionId),
+        ),
+        or(isNull(processes.siteId), eq(processes.siteId, raw.siteId)),
+      ),
+    )
+    .orderBy(asc(processes.code), asc(processSteps.sequence));
+  const byId = new Map(revisions.map((revision) => [revision.revisionId, revision]));
+  return rows.map((row) => ({ ...row, revision: byId.get(row.revisionId) }));
+}
+
 async function authorizedContext(
   db: DbExecutor,
   actor: Actor,
@@ -261,8 +418,23 @@ export async function getIndustrialRevisionContext(
 ) {
   const context = await authorizedContext(db, actor, contextId, "reference:context_read");
   const [revision] = await db
-    .select()
+    .select({
+      id: productRevisions.id,
+      revision: productRevisions.revision,
+      label: productRevisions.label,
+      status: productRevisions.status,
+      code: products.code,
+      designation: products.name,
+      articleStatus: products.status,
+    })
     .from(productRevisions)
+    .innerJoin(
+      products,
+      and(
+        eq(products.tenantId, productRevisions.tenantId),
+        eq(products.id, productRevisions.productId),
+      ),
+    )
     .where(
       and(
         eq(productRevisions.tenantId, actor.tenantId),
@@ -284,11 +456,27 @@ export async function getIndustrialRevisionContext(
       upperLimit: characteristics.upperLimit,
       kind: characteristics.specificationKind,
       acceptanceCriterion: characteristics.acceptanceCriterion,
+      nature: characteristicIdentities.kind,
       sourceReference: characteristics.sourceReference,
       classId: characteristics.classId,
+      classCode: characteristicClasses.code,
       customerSymbolId: characteristics.customerSymbolId,
     })
     .from(characteristics)
+    .innerJoin(
+      characteristicIdentities,
+      and(
+        eq(characteristicIdentities.tenantId, characteristics.tenantId),
+        eq(characteristicIdentities.id, characteristics.identityId),
+      ),
+    )
+    .innerJoin(
+      characteristicClasses,
+      and(
+        eq(characteristicClasses.tenantId, characteristics.tenantId),
+        eq(characteristicClasses.id, characteristics.classId),
+      ),
+    )
     .where(
       and(
         eq(characteristics.tenantId, actor.tenantId),
@@ -296,9 +484,51 @@ export async function getIndustrialRevisionContext(
       ),
     )
     .orderBy(asc(characteristics.code));
+  const operations = await db
+    .select({
+      specificationId: characteristicProcessLinks.characteristicId,
+      id: processSteps.id,
+      code: processSteps.code,
+      name: processSteps.name,
+    })
+    .from(characteristicProcessLinks)
+    .innerJoin(
+      characteristics,
+      and(
+        eq(characteristics.tenantId, characteristicProcessLinks.tenantId),
+        eq(characteristics.id, characteristicProcessLinks.characteristicId),
+      ),
+    )
+    .innerJoin(
+      processSteps,
+      and(
+        eq(processSteps.tenantId, characteristicProcessLinks.tenantId),
+        eq(processSteps.id, characteristicProcessLinks.processStepId),
+      ),
+    )
+    .innerJoin(
+      processes,
+      and(eq(processes.tenantId, processSteps.tenantId), eq(processes.id, processSteps.processId)),
+    )
+    .where(
+      and(
+        eq(characteristicProcessLinks.tenantId, actor.tenantId),
+        eq(characteristics.productRevisionId, revision.id),
+        eq(processes.productRevisionId, revision.id),
+        or(isNull(processes.siteId), eq(processes.siteId, context.siteId)),
+      ),
+    )
+    .orderBy(asc(processSteps.sequence));
+  const closingUser = alias(users, "closing_user");
   const applicability = await db
-    .select()
+    .select({
+      entry: productRevisionApplicabilities,
+      author: users.displayName,
+      closedByName: closingUser.displayName,
+    })
     .from(productRevisionApplicabilities)
+    .innerJoin(users, eq(users.id, productRevisionApplicabilities.createdBy))
+    .leftJoin(closingUser, eq(closingUser.id, productRevisionApplicabilities.closedBy))
     .where(
       and(
         eq(productRevisionApplicabilities.tenantId, actor.tenantId),
@@ -309,15 +539,51 @@ export async function getIndustrialRevisionContext(
   // Legacy owner project/site and authorship are not part of the scoped technical definition.
   return {
     context,
-    revision: {
-      id: revision.id,
-      revision: revision.revision,
-      label: revision.label,
-      status: revision.status,
-    },
-    specifications,
-    applicability,
+    revision,
+    specifications: specifications.map((specification) => ({
+      ...specification,
+      operations: operations.filter((operation) => operation.specificationId === specification.id),
+    })),
+    applicability: applicability.map(({ entry, author, closedByName }) => ({
+      ...entry,
+      author,
+      closedByName,
+    })),
   };
+}
+
+export async function updateIndustrialArticle(
+  db: DbExecutor,
+  actor: Actor,
+  input: Pick<CreateProductInput, "name" | "description" | "itemType"> & {
+    productId: string;
+    expectedUpdatedAt: Date;
+  },
+) {
+  assertOrganizationReferencePermission(actor, "reference:define");
+  const values = createProductSchema.omit({ code: true }).parse(input);
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(products)
+      .set({
+        name: values.name,
+        description: values.description || null,
+        itemType: values.itemType ?? "unclassified",
+        updatedAt: sql`greatest(clock_timestamp(), date_trunc('milliseconds', ${products.updatedAt}) + interval '1 millisecond')`,
+      })
+      .where(
+        and(
+          eq(products.tenantId, actor.tenantId),
+          eq(products.id, input.productId),
+          eq(products.status, "active"),
+          sql`date_trunc('milliseconds', ${products.updatedAt}) = ${input.expectedUpdatedAt.toISOString()}::timestamptz`,
+        ),
+      )
+      .returning();
+    if (!updated) throw new ServiceError("industrial_article_conflict", 409);
+    await auditReference(tx, actor, "reference.article_updated", "product", updated.id, values);
+    return updated;
+  });
 }
 
 export async function resolveIndustrialApplicability(

@@ -30,7 +30,10 @@ import {
   type LinkCharacteristicInput,
 } from "@qualichain/validation";
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
-import { assertOrganizationReferencePermission } from "./industrial-reference";
+import {
+  assertOrganizationReferencePermission,
+  hasOrganizationReferencePermission,
+} from "./industrial-reference";
 import {
   type Actor,
   assertPermission,
@@ -74,6 +77,9 @@ export type ProductRow = {
   code: string;
   name: string;
   description: string | null;
+  itemType: (typeof products.$inferSelect)["itemType"];
+  status: (typeof products.$inferSelect)["status"];
+  updatedAt: Date;
   createdAt: Date;
   revisions: ProductRevisionRow[];
 };
@@ -127,6 +133,12 @@ export type CharacteristicRow = {
   code: string;
   name: string;
   description: string | null;
+  identityId: string;
+  specificationVersion: number;
+  revisionStatus: (typeof productRevisions.$inferSelect)["status"];
+  specificationKind: (typeof characteristics.$inferSelect)["specificationKind"];
+  nature: (typeof characteristicIdentities.$inferSelect)["kind"];
+  acceptanceCriterion: string | null;
   unit: string | null;
   nominalValue: number | null;
   lowerLimit: number | null;
@@ -311,6 +323,9 @@ export async function listProducts(db: DbExecutor, actor: Actor): Promise<Produc
       code: products.code,
       name: products.name,
       description: products.description,
+      itemType: products.itemType,
+      status: products.status,
+      updatedAt: products.updatedAt,
       createdAt: products.createdAt,
     })
     .from(products)
@@ -328,7 +343,7 @@ export async function createProduct(
   actor: Actor,
   input: CreateProductInput,
 ): Promise<{ id: string; code: string; name: string }> {
-  if (input.itemType) {
+  if (input.itemType || hasOrganizationReferencePermission(actor, "reference:define")) {
     assertOrganizationReferencePermission(actor, "reference:define");
     input = createProductSchema.parse(input);
   } else {
@@ -506,6 +521,8 @@ export async function createProductRevision(
     ) {
       throw new ServiceError("industrial_revision_predecessor_invalid", 409);
     }
+  } else if (hasOrganizationReferencePermission(actor, "reference:define")) {
+    input = createProductRevisionSchema.parse(input);
   } else {
     assertPermission(actor, "reference:write");
   }
@@ -1291,6 +1308,12 @@ async function characteristicBaseQuery(db: DbExecutor, actor: Actor, characteris
       code: characteristics.code,
       name: characteristics.name,
       description: characteristics.description,
+      identityId: characteristics.identityId,
+      specificationVersion: characteristics.specificationVersion,
+      revisionStatus: productRevisions.status,
+      specificationKind: characteristics.specificationKind,
+      nature: characteristicIdentities.kind,
+      acceptanceCriterion: characteristics.acceptanceCriterion,
       unit: characteristics.unit,
       nominalValue: characteristics.nominalValue,
       lowerLimit: characteristics.lowerLimit,
@@ -1315,6 +1338,13 @@ async function characteristicBaseQuery(db: DbExecutor, actor: Actor, characteris
     .innerJoin(productRevisions, eq(productRevisions.id, characteristics.productRevisionId))
     .innerJoin(products, eq(products.id, productRevisions.productId))
     .innerJoin(characteristicClasses, eq(characteristicClasses.id, characteristics.classId))
+    .innerJoin(
+      characteristicIdentities,
+      and(
+        eq(characteristicIdentities.id, characteristics.identityId),
+        eq(characteristicIdentities.tenantId, characteristics.tenantId),
+      ),
+    )
     .leftJoin(
       customerSymbols,
       and(
@@ -1539,7 +1569,8 @@ export async function createCharacteristic(
     input.kind ||
     input.previousSpecificationId ||
     input.sourceReference ||
-    input.acceptanceCriterion
+    input.acceptanceCriterion ||
+    hasOrganizationReferencePermission(actor, "reference:define")
   ) {
     assertOrganizationReferencePermission(actor, "reference:define");
     input = createCharacteristicSchema.parse(input);

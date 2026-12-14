@@ -10,6 +10,7 @@ export type NavIconName =
   | "users"
   | "reference"
   | "apqp"
+  | "trend"
   | "audit"
   | "settings";
 
@@ -54,6 +55,7 @@ const ICONS: Record<NavIconName, ReactNode> = {
       <path d="M7 8h10M7 12h6M7 16h3M16 14l2 2 3-4" />
     </>
   ),
+  trend: <path d="M4 4v16h16M7 15l4-5 4 3 5-7" />,
   audit: (
     <>
       <path d="M12 3.3 5 6.2v5.1c0 4.2 2.9 7.7 7 9.2 4.1-1.5 7-5 7-9.2V6.2l-7-2.9Z" />

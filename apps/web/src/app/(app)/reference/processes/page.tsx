@@ -1,6 +1,11 @@
 import { hasPermission } from "@qualichain/domain";
+import Link from "next/link";
+import { IndustrialPanel } from "@/components/industrial-form";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale, type MessageKey, translateDynamic } from "@/lib/i18n";
+import { industrialLabels } from "@/lib/industrial-reference-labels";
+import { type ReferenceQuery, referenceWorkspace, scopeKey } from "@/lib/reference-workspace";
+import { listIndustrialProcessesInScope } from "@/server/industrial-reference";
 import {
   listProcesses,
   listProcessSteps,
@@ -9,7 +14,7 @@ import {
   listWorkElements,
 } from "@/server/reference-services";
 import { listSites } from "@/server/services";
-import { requireRequestContext } from "@/server/session";
+import { IndustrialTable, ReferenceBreadcrumb, ReferenceScope } from "../industrial-ui";
 import { ProcessForm, ProcessStepForm, WorkElementForm } from "../reference-forms";
 import { ReferenceTabs } from "../reference-tabs";
 
@@ -29,14 +34,55 @@ const CATEGORY_TONES: Record<string, string> = {
 export default async function ReferenceProcessesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ created?: string; error?: string }>;
+  searchParams: Promise<ReferenceQuery>;
 }) {
-  const context = await requireRequestContext();
+  const params = await searchParams;
+  const context = await referenceWorkspace(params);
   const locale = await getLocale();
   const t = createTranslator(locale);
-  const params = await searchParams;
+  const tr = industrialLabels(locale);
+  if (context.scope) {
+    const rows = await listIndustrialProcessesInScope(context.db, context.actor, context.scope);
+    return (
+      <>
+        <ReferenceBreadcrumb locale={locale} items={[{ label: tr("processes") }]} />
+        <PageHeader title={tr("processes")} />
+        <div className="stack">
+          <ReferenceScope locale={locale} path="/reference/processes" work={context} />
+          <IndustrialTable
+            locale={locale}
+            query={params}
+            path="/reference/processes"
+            scope={scopeKey(context.scope)}
+            columns={[
+              { key: "name", label: tr("processes") },
+              { key: "revision", label: t("common.revision") },
+              { key: "operation", label: tr("operations") },
+            ]}
+            rows={rows.map((row) => ({
+              id: row.stepId ?? row.id,
+              sort: row.code,
+              search: `${row.code} ${row.name} ${row.stepCode ?? ""} ${row.stepName ?? ""}`,
+              cells: {
+                name: `${row.code} · ${row.name}`,
+                revision: row.revision && (
+                  <Link
+                    className="link"
+                    href={`/reference/revisions/${row.revisionId}?context=${row.revision.contextId}`}
+                  >
+                    {row.revision.code} · {row.revision.revision}
+                  </Link>
+                ),
+                operation: row.stepId ? `${row.sequence} · ${row.stepCode} · ${row.stepName}` : "—",
+              },
+            }))}
+          />
+        </div>
+      </>
+    );
+  }
 
-  if (!hasPermission(context.actor.role, "reference:read")) {
+  if (!context.legacy) {
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -59,7 +105,7 @@ export default async function ReferenceProcessesPage({
   ]);
   const sites = canWrite && canReadSites ? await listSites(context.db, context.actor) : [];
 
-  const createdKey = params.created ? CREATED_KEYS[params.created] : undefined;
+  const createdKey = typeof params.created === "string" ? CREATED_KEYS[params.created] : undefined;
   const revisionOptions = revisions.map((revision) => ({
     id: revision.id,
     label: `${revision.productCode} · ${revision.revision}${revision.label ? ` — ${revision.label}` : ""}`,
@@ -87,16 +133,32 @@ export default async function ReferenceProcessesPage({
         eyebrow={t("nav.group.workspace")}
         title={t("reference.processes.title")}
         subtitle={t("reference.processes.subtitle")}
+        actions={
+          canWrite && (
+            <div className="industrial-toolbar">
+              <IndustrialPanel title={t("reference.form.process.title")} locale={locale}>
+                <ProcessForm locale={locale} revisions={revisionOptions} sites={siteOptions} />
+              </IndustrialPanel>
+              <IndustrialPanel title={t("reference.form.step.title")} locale={locale}>
+                <ProcessStepForm locale={locale} processes={processOptions} />
+              </IndustrialPanel>
+              <IndustrialPanel title={t("reference.form.element.title")} locale={locale}>
+                <WorkElementForm locale={locale} steps={stepOptions} categories={categoryOptions} />
+              </IndustrialPanel>
+            </div>
+          )
+        }
       />
 
       <ReferenceTabs active="processes" locale={locale} showSettings={canAdmin} />
+      <ReferenceScope locale={locale} path="/reference/processes" work={context} />
 
       {createdKey ? <Alert tone="success">{t(createdKey)}</Alert> : null}
       {params.error ? (
         <Alert tone="error">{translateDynamic(locale, `errors.${params.error}`)}</Alert>
       ) : null}
 
-      <div className={canWrite ? "split" : ""}>
+      <div>
         <div className="stack">
           <Card
             title={t("reference.processes.title")}
@@ -187,29 +249,6 @@ export default async function ReferenceProcessesPage({
             )}
           </Card>
         </div>
-
-        {canWrite ? (
-          <aside className="stack">
-            <Card
-              title={t("reference.form.process.title")}
-              description={t("reference.form.process.subtitle")}
-            >
-              <ProcessForm locale={locale} revisions={revisionOptions} sites={siteOptions} />
-            </Card>
-            <Card
-              title={t("reference.form.step.title")}
-              description={t("reference.form.step.subtitle")}
-            >
-              <ProcessStepForm locale={locale} processes={processOptions} />
-            </Card>
-            <Card
-              title={t("reference.form.element.title")}
-              description={t("reference.form.element.subtitle")}
-            >
-              <WorkElementForm locale={locale} steps={stepOptions} categories={categoryOptions} />
-            </Card>
-          </aside>
-        ) : null}
       </div>
     </>
   );

@@ -41,15 +41,27 @@ const referenceContextCapabilities: readonly Capability[] = [
   {
     permission: "reference:context_read",
     label: ["Consulter le référentiel dans ce périmètre", "View reference data in this scope"],
+    description: [
+      "Consulter les révisions et spécifications rattachées à ce périmètre.",
+      "View the revisions and specifications linked to this scope.",
+    ],
   },
   {
     permission: "reference:reuse",
     label: ["Rattacher une révision au périmètre", "Link a revision to the scope"],
+    description: [
+      "Dans un projet, réutiliser une révision approuvée mise à disposition du site.",
+      "In a project, reuse an approved revision made available to the site.",
+    ],
     requires: ["reference:context_read"],
   },
   {
     permission: "reference:apply",
     label: ["Planifier l’application d’une révision", "Schedule revision applicability"],
+    description: [
+      "Planifier ou clôturer une période dans le périmètre autorisé.",
+      "Schedule or close an applicability period within the authorized scope.",
+    ],
     requires: ["reference:context_read"],
   },
 ];
@@ -201,6 +213,10 @@ export const ORGANIZATION_PERMISSION_GROUP: Group = {
     {
       permission: "reference:define",
       label: ["Créer des versions du référentiel partagé", "Create shared reference versions"],
+      description: [
+        "Définir les articles et leurs versions partagées au niveau de l’organisation.",
+        "Define shared items and their versions at organization level.",
+      ],
     },
     {
       permission: "reference:archive",

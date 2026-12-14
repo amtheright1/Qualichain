@@ -6,8 +6,14 @@ import { SubmitButton } from "@/components/submit-button";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { formatDate, formatNumber } from "@/lib/format";
 import { createTranslator, getLocale, type MessageKey, translateDynamic } from "@/lib/i18n";
+import { industrialLabels } from "@/lib/industrial-reference-labels";
+import {
+  hasOrganizationReferencePermission,
+  listIndustrialSpecificationHistory,
+} from "@/server/industrial-reference";
 import { getCharacteristic, listLinkableProcessSteps } from "@/server/reference-services";
 import { requireRequestContext } from "@/server/session";
+import { ReferenceBreadcrumb } from "../../industrial-ui";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -34,15 +40,19 @@ export default async function CharacteristicDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ linked?: string; unlinked?: string; error?: string }>;
+  searchParams: Promise<{ linked?: string; unlinked?: string; error?: string; saved?: string }>;
 }) {
   const context = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
+  const tr = industrialLabels(locale);
   const { id } = await params;
   const query = await searchParams;
 
-  if (!hasPermission(context.actor.role, "reference:read")) {
+  if (
+    context.actor.industrialAccess === false ||
+    !hasPermission(context.actor.role, "reference:read")
+  ) {
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -66,19 +76,81 @@ export default async function CharacteristicDetailPage({
     : [];
   const returnTo = `/reference/characteristics/${characteristic.id}`;
   const unitSuffix = characteristic.unit ? ` ${characteristic.unit}` : "";
+  const history = hasOrganizationReferencePermission(context.actor, "reference:history")
+    ? await listIndustrialSpecificationHistory(context.db, context.actor, characteristic.identityId)
+    : null;
+  const canDefine = hasOrganizationReferencePermission(context.actor, "reference:define");
 
   return (
     <>
+      <ReferenceBreadcrumb
+        locale={locale}
+        items={[
+          { label: tr("specifications"), href: "/reference/characteristics" },
+          { label: characteristic.code },
+        ]}
+      />
       <PageHeader
         eyebrow={`${characteristic.productCode} · ${characteristic.revision}`}
         title={`${characteristic.code} — ${characteristic.name}`}
         subtitle={characteristic.description ?? undefined}
         actions={
-          <Link className="btn btn-secondary" href="/reference">
+          <Link className="btn btn-secondary" href="/reference/characteristics">
             {t("reference.characteristics.back")}
           </Link>
         }
       />
+      {query.saved && <Alert tone="success">{tr("saved")}</Alert>}
+      <Card title={tr("version")}>
+        <dl className="detail-list">
+          <div>
+            <dt>{tr("identity")}</dt>
+            <dd>
+              <code>{characteristic.identityId}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{tr("exactId")}</dt>
+            <dd>
+              <code>{characteristic.id}</code> · V{characteristic.specificationVersion}
+            </dd>
+          </div>
+          <div>
+            <dt>{tr("nature")}</dt>
+            <dd>
+              {tr(characteristic.nature)} · {tr(characteristic.specificationKind)}
+            </dd>
+          </div>
+          {characteristic.acceptanceCriterion && (
+            <div>
+              <dt>{tr("criteria")}</dt>
+              <dd>{characteristic.acceptanceCriterion}</dd>
+            </div>
+          )}
+        </dl>
+      </Card>
+      {history && (
+        <Card title={tr("history")}>
+          <ul className="reference-list">
+            {history.map(({ specification, revisionStatus }) => (
+              <li key={specification.id}>
+                <Link className="link" href={`/reference/characteristics/${specification.id}`}>
+                  V{specification.specificationVersion} · {specification.name}
+                </Link>{" "}
+                · {t(`reference.status.${revisionStatus}` as MessageKey)}
+                {" · "}
+                {specification.acceptanceCriterion ??
+                  `${specification.nominalValue ?? "—"} [${specification.lowerLimit ?? "—"} – ${specification.upperLimit ?? "—"}] ${specification.unit ?? ""}`}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {canDefine && ["approved", "superseded"].includes(characteristic.revisionStatus) && (
+        <Link className="btn btn-secondary" href={`/reference/characteristics/new?previous=${id}`}>
+          {tr("successor")}
+        </Link>
+      )}
 
       {query.linked ? <Alert tone="success">{t("reference.characteristics.linked")}</Alert> : null}
       {query.unlinked ? (

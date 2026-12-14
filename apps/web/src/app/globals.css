@@ -3049,3 +3049,111 @@ button {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.industrial-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  font-size: 0.85rem;
+}
+
+.industrial-crumbs li + li::before {
+  content: "/";
+  margin-right: 0.65rem;
+  opacity: 0.55;
+}
+
+.industrial-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 1rem;
+}
+
+.industrial-tile {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-height: 7rem;
+}
+
+.industrial-toolbar,
+.industrial-pager,
+.industrial-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.industrial-toolbar .field {
+  min-width: min(100%, 8rem);
+}
+
+.industrial-search {
+  flex: 1 1 12rem;
+}
+
+.industrial-columns {
+  padding: 0.5rem;
+}
+
+.industrial-columns label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.industrial-columns input {
+  width: auto;
+}
+
+.industrial-table,
+.industrial-table .table-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.industrial-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: min(100%, 32rem);
+  max-width: 100%;
+  overflow-y: auto;
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid #dbe5ef;
+  background: #fff;
+  color: #172b43;
+  box-shadow: -10px 0 32px #10283c24;
+}
+
+.industrial-panel::backdrop {
+  background: #0b223b65;
+}
+
+.industrial-panel-head,
+.industrial-pager {
+  justify-content: space-between;
+}
+
+.industrial-panel-head {
+  align-items: center;
+  margin-bottom: 1.35rem;
+}
+
+.industrial-fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 0.9rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.industrial-field-error {
+  color: #a32929;
+}

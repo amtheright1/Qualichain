@@ -10,6 +10,7 @@ import {
   listApqpTemplates,
   listAssignableProjectMemberships,
 } from "@/server/apqp-services";
+import { listIndustrialScopes } from "@/server/industrial-reference";
 import { ServiceError } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import {
@@ -120,6 +121,14 @@ export default async function ApqpProjectDetailPage({
     project.phases.map((phase) => [phase.sequence + 1, phase]),
   );
 
+  const referenceScope = (await listIndustrialScopes(context.db, context.actor)).find(
+    (scope) => scope.projectId === project.id,
+  );
+  const referenceHref = referenceScope
+    ? `/reference/articles?scope=project-${project.id}`
+    : hasPermission(context.actor.role, "reference:read")
+      ? "/reference"
+      : null;
   return (
     <>
       <PageHeader
@@ -131,9 +140,16 @@ export default async function ApqpProjectDetailPage({
             : (project.templateName ?? t("apqp.project.notInitialized"))
         }
         actions={
-          <Link className="btn btn-secondary" href="/apqp">
-            {t("apqp.project.backToList")}
-          </Link>
+          <div className="industrial-toolbar">
+            {referenceHref && (
+              <Link className="btn btn-secondary" href={referenceHref}>
+                {t("apqp.project.openReference")}
+              </Link>
+            )}
+            <Link className="btn btn-secondary" href="/apqp">
+              {t("apqp.project.backToList")}
+            </Link>
+          </div>
         }
       />
 
@@ -158,9 +174,11 @@ export default async function ApqpProjectDetailPage({
           </Card>
           <Card title={t("apqp.project.characteristics")}>
             <p className="prose">{t("apqp.project.characteristicsLinkHelp")}</p>
-            <Link className="btn btn-secondary" href="/reference">
-              {t("apqp.project.openReference")}
-            </Link>
+            {referenceHref && (
+              <Link className="btn btn-secondary" href={referenceHref}>
+                {t("apqp.project.openReference")}
+              </Link>
+            )}
           </Card>
         </div>
       ) : (

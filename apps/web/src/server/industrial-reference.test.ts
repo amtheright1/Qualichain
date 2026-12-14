@@ -16,14 +16,18 @@ import {
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { industrialAction } from "../actions/industrial-reference";
 import {
   archiveIndustrialArticle,
   attachIndustrialRevision,
   closeIndustrialApplicability,
   getIndustrialRevisionContext,
   listIndustrialRevisionsInScope,
+  listIndustrialScopes,
   listIndustrialSpecificationHistory,
+  listReusableIndustrialRevisions,
+  listVisibleRevisionContexts,
   resolveIndustrialApplicability,
   scheduleIndustrialApplicability,
 } from "./industrial-reference";
@@ -34,6 +38,10 @@ import {
 } from "./product-revision-workflow";
 import { createCharacteristic, createProduct, createProductRevision } from "./reference-services";
 import type { Actor } from "./services";
+import { requireRequestContext } from "./session";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("./session", () => ({ requireRequestContext: vi.fn() }));
 
 const referencePermissions = [
   "reference:define",
@@ -145,6 +153,56 @@ describe("industrial reference foundations on a fresh database", () => {
     await database?.client.close();
   });
 
+  it("checks direct form actions and leaves shared definitions under organization control", async () => {
+    const { db } = database;
+    const org = await organization("form-actions");
+    const definitionOnly = {
+      ...org.admin,
+      role: "auditor" as const,
+      organizationPermissions: ["reference:define"] as const,
+    };
+    const newArticle = await createProduct(db, definitionOnly, {
+      code: "IND-002",
+      name: "Article indépendant",
+    });
+    await expect(
+      createProductRevision(db, definitionOnly, { productId: newArticle.id, revision: "A" }),
+    ).resolves.toMatchObject({ revision: "A" });
+    const [initial] = await db.select().from(products).where(eq(products.id, org.product.id));
+    if (!initial) throw new Error("Missing test article");
+    const form = new FormData();
+    form.set("productId", initial.id);
+    form.set("expectedUpdatedAt", initial.updatedAt.toISOString());
+    form.set("name", "  ");
+    vi.mocked(requireRequestContext).mockResolvedValue({ db, actor: org.admin } as Awaited<
+      ReturnType<typeof requireRequestContext>
+    >);
+    expect(await industrialAction("edit", {}, form)).toMatchObject({
+      fieldErrors: { name: expect.any(String) },
+    });
+    form.set("name", "Faisceau modifié");
+    vi.mocked(requireRequestContext).mockResolvedValue({ db, actor: org.member } as Awaited<
+      ReturnType<typeof requireRequestContext>
+    >);
+    expect(await industrialAction("edit", {}, form)).toEqual({ error: "forbidden" });
+    expect(await industrialAction("archive", {}, form)).toMatchObject({ error: "invalid_input" });
+    form.set("reason", "Essai");
+    expect(await industrialAction("archive", {}, form)).toEqual({ error: "forbidden" });
+    vi.mocked(requireRequestContext).mockResolvedValue({ db, actor: org.admin } as Awaited<
+      ReturnType<typeof requireRequestContext>
+    >);
+    expect(await industrialAction("edit", {}, form)).toEqual({ success: "saved" });
+    expect(await industrialAction("edit", {}, form)).toEqual({
+      error: "industrial_article_conflict",
+    });
+    const [edited] = await db.select().from(products).where(eq(products.id, initial.id));
+    expect(edited).toMatchObject({
+      name: "Faisceau modifié",
+      code: initial.code,
+      status: "active",
+    });
+  });
+
   it("reuses stable article/specification identities with exact, locked snapshots across sites and projects", async () => {
     const { db } = database;
     const mega = await organization("mega");
@@ -247,8 +305,18 @@ describe("industrial reference foundations on a fresh database", () => {
       attachIndustrialRevision(db, member, { revisionId: b.id, ...mainScope }),
     ).rejects.toMatchObject({ code: "invalid_product_revision" });
     const bSite = await attachIndustrialRevision(db, admin, { revisionId: b.id, siteId: site1 });
+    expect(await listIndustrialScopes(db, member)).toMatchObject([
+      { siteId: site1, projectId: p1 },
+    ]);
+    expect(await listReusableIndustrialRevisions(db, member, mainScope)).toMatchObject([
+      { id: b.id },
+    ]);
+    await expect(listReusableIndustrialRevisions(db, member, secondScope)).rejects.toMatchObject({
+      code: "forbidden",
+    });
     const b1 = await attachIndustrialRevision(db, member, { revisionId: b.id, ...mainScope });
     const b3 = await attachIndustrialRevision(db, admin, { revisionId: b.id, ...pilotScope });
+    expect(await listVisibleRevisionContexts(db, member, b.id)).toMatchObject([{ id: b1.id }]);
     const c2 = await attachIndustrialRevision(db, admin, { revisionId: c.id, ...secondScope });
     expect(await attachIndustrialRevision(db, member, { revisionId: b.id, ...mainScope })).toEqual(
       b1,

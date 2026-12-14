@@ -37,6 +37,7 @@ Toutes les données et tous les comptes sont fictifs. Aucun calcul, seuil ou for
 - [`cahier_des_charges_core_tools.md`](cahier_des_charges_core_tools.md) : transcription de travail du cahier des charges.
 - [`docs/PLAN-IMPLEMENTATION.md`](docs/PLAN-IMPLEMENTATION.md) : plan directeur, incréments et couverture des 56 exigences.
 - [Architecture du chantier 02-B](docs/CHANTIER-02-B-ARCHITECTURE.md) et commande de recette sur une base isolée.
+- [Interfaces du chantier 02-C](docs/CHANTIER-02-C-INTERFACES.md) et parcours de recette du référentiel.
 - [`docs/PRD.md`](docs/PRD.md) : besoin produit, utilisateurs, périmètre et priorités.
 - [`docs/TRD.md`](docs/TRD.md) : proposition technique, architecture, sécurité, offline et déploiement.
 - [`docs/MODELE-DONNEES.md`](docs/MODELE-DONNEES.md) : concepts métier et diagramme de données.

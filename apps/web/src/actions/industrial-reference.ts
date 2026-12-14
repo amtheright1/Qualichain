@@ -1,0 +1,143 @@
+"use server";
+
+import {
+  archiveArticleSchema,
+  attachRevisionSchema,
+  closeApplicabilitySchema,
+  createCharacteristicSchema,
+  createProductRevisionSchema,
+  createProductSchema,
+  scheduleApplicabilitySchema,
+} from "@qualichain/validation";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import type { FormState } from "../lib/form-state";
+import {
+  archiveIndustrialArticle,
+  attachIndustrialRevision,
+  closeIndustrialApplicability,
+  scheduleIndustrialApplicability,
+  updateIndustrialArticle,
+} from "../server/industrial-reference";
+import {
+  createCharacteristic,
+  createProduct,
+  createProductRevision,
+} from "../server/reference-services";
+import { ServiceError } from "../server/services";
+import { requireRequestContext } from "../server/session";
+
+export type IndustrialOperation =
+  | "product"
+  | "edit"
+  | "archive"
+  | "revision"
+  | "specification"
+  | "attach"
+  | "schedule"
+  | "close";
+
+export async function industrialAction(
+  operation: IndustrialOperation,
+  _previous: FormState,
+  data: FormData,
+): Promise<FormState> {
+  const { db, actor } = await requireRequestContext();
+  if (actor.industrialAccess === false) return { error: "forbidden" };
+  const values = Object.fromEntries(
+    [...data.entries()].filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "",
+    ),
+  );
+  let destination: string | undefined;
+  try {
+    switch (operation) {
+      case "product": {
+        if (actor.siteId) return { error: "forbidden" };
+        const article = await createProduct(db, actor, createProductSchema.parse(values));
+        destination = `/reference/articles/${article.id}?saved=1`;
+        break;
+      }
+      case "edit": {
+        const parsed = createProductSchema.omit({ code: true }).parse(values);
+        const ids = archiveArticleSchema
+          .omit({ reason: true })
+          .parse({ ...values, expectedUpdatedAt: new Date(values.expectedUpdatedAt ?? "") });
+        await updateIndustrialArticle(db, actor, { ...ids, ...parsed });
+        break;
+      }
+      case "archive":
+        await archiveIndustrialArticle(
+          db,
+          actor,
+          archiveArticleSchema.parse({
+            ...values,
+            expectedUpdatedAt: new Date(values.expectedUpdatedAt ?? ""),
+          }),
+        );
+        break;
+      case "revision": {
+        const revision = await createProductRevision(
+          db,
+          actor,
+          createProductRevisionSchema.parse(values),
+        );
+        destination = `/reference/revisions/${revision.id}?saved=1`;
+        break;
+      }
+      case "specification": {
+        const spec = await createCharacteristic(
+          db,
+          actor,
+          createCharacteristicSchema.parse(values),
+        );
+        destination = `/reference/characteristics/${spec.id}?saved=1`;
+        break;
+      }
+      case "attach": {
+        const [siteId, projectId] = values.target?.split(":") ?? [];
+        await attachIndustrialRevision(
+          db,
+          actor,
+          attachRevisionSchema.parse(
+            values.target ? { ...values, siteId, projectId: projectId || null } : values,
+          ),
+        );
+        break;
+      }
+      case "schedule":
+        await scheduleIndustrialApplicability(db, actor, scheduleApplicabilitySchema.parse(values));
+        break;
+      case "close":
+        await closeIndustrialApplicability(
+          db,
+          actor,
+          closeApplicabilitySchema.parse({
+            ...values,
+            expectedEndsOn: values.expectedEndsOn ?? null,
+          }),
+        );
+        break;
+      default:
+        return { error: "invalid_input" };
+    }
+  } catch (error) {
+    if (error instanceof ServiceError) return { error: error.code };
+    if (error instanceof Error && "issues" in error && Array.isArray(error.issues)) {
+      return {
+        error: "invalid_input",
+        fieldErrors: Object.fromEntries(
+          error.issues.map((issue) => [String(issue.path[0]), issue.message]),
+        ),
+      };
+    }
+    return { error: "unknown" };
+  }
+  revalidatePath("/reference");
+  revalidatePath("/reference/articles");
+  revalidatePath("/reference/articles/[id]", "page");
+  revalidatePath("/reference/revisions/[id]", "page");
+  revalidatePath("/reference/characteristics");
+  if (destination) redirect(destination);
+  return { success: "saved" };
+}

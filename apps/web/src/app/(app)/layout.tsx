@@ -11,6 +11,7 @@ import { TenantSwitcher } from "@/components/tenant-switcher";
 import { Avatar, DemoRibbon, Logo } from "@/components/ui";
 import { initials } from "@/lib/format";
 import { createTranslator, getLocale, type MessageKey } from "@/lib/i18n";
+import { industrialLabels } from "@/lib/industrial-reference-labels";
 import { readOrganization } from "@/server/organization-governance";
 import { projectRoleGrants } from "@/server/project-role-access";
 import { actorHasPermission } from "@/server/services";
@@ -24,6 +25,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   const locale = await getLocale();
   const t = createTranslator(locale);
+  const tr = industrialLabels(locale);
   const roleLabel = t(ROLE_LABEL_KEYS[context.membership.role] as MessageKey);
   const scopeLabel = context.membership.siteName ?? t("common.globalScope");
 
@@ -39,36 +41,46 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const workspaceItems: NavGroup["items"] = [
     { href: "/dashboard", label: t("nav.dashboard"), icon: "dashboard" },
   ];
-  if (has("reference:read")) {
-    workspaceItems.push({
-      href: "/reference",
-      label: t("nav.reference"),
-      icon: "reference",
+  groups.push({ label: t("nav.group.workspace"), items: workspaceItems });
+  if (
+    context.actor.industrialAccess !== false &&
+    (has("reference:read") || has("reference:context_read"))
+  ) {
+    groups.push({
+      label: tr("industrial"),
+      items: [
+        {
+          href: "/reference",
+          label: tr("reference"),
+          icon: "reference",
+        },
+      ],
     });
   }
+  const coreItems: NavGroup["items"] = [];
   if (has("apqp:read")) {
-    workspaceItems.push({ href: "/apqp", label: t("nav.apqp"), icon: "apqp" });
+    coreItems.push({ href: "/apqp", label: t("nav.apqp"), icon: "apqp" });
   }
   if (has("fmea:read")) {
-    workspaceItems.push({ href: "/fmea", label: t("nav.fmea"), icon: "apqp" });
+    coreItems.push({ href: "/fmea", label: t("nav.fmea"), icon: "apqp" });
   }
   if (has("control_plan:read")) {
-    workspaceItems.push({
+    coreItems.push({
       href: "/control-plans",
       label: t("nav.controlPlans"),
       icon: "apqp",
     });
   }
   if (has("msa:read")) {
-    workspaceItems.push({ href: "/msa", label: t("nav.msa"), icon: "apqp" });
+    coreItems.push({ href: "/msa", label: t("nav.msa"), icon: "apqp" });
   }
   if (has("quality:read")) {
-    workspaceItems.push({ href: "/spc", label: t("nav.spc"), icon: "apqp" });
+    coreItems.push({ href: "/spc", label: t("nav.spc"), icon: "trend" });
   }
   if (has("ppap:read")) {
-    workspaceItems.push({ href: "/ppap", label: t("nav.ppap"), icon: "apqp" });
+    coreItems.push({ href: "/ppap", label: t("nav.ppap"), icon: "apqp" });
   }
-  groups.push({ label: t("nav.group.workspace"), items: workspaceItems });
+  if (coreItems.length) groups.push({ label: tr("core"), items: coreItems });
 
   const organizationHas = (permission: Permission) => actorHasPermission(context.actor, permission);
   const governanceItems: NavGroup["items"] = organizationHas("tenant:read")
@@ -94,7 +106,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     governanceItems.push({ href: "/audit", label: t("nav.audit"), icon: "audit" });
   }
   governanceItems.push({ href: "/settings", label: t("nav.settings"), icon: "settings" });
-  groups.push({ label: t("nav.group.governance"), items: governanceItems });
+  groups.push({ label: tr("administration"), items: governanceItems });
 
   const tenantOptions = [
     ...new Map(context.memberships.map((item) => [item.tenantId, item])).values(),
