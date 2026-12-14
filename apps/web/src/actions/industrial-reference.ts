@@ -12,6 +12,7 @@ import {
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { FormState } from "../lib/form-state";
+import { MAX_ATTACHMENT_BYTES } from "../server/attachment-storage";
 import {
   createIndustrialBom,
   removeIndustrialBomLine,
@@ -26,6 +27,13 @@ import {
   saveIndustrialParty,
   versionIndustrialCustomerRequirement,
 } from "../server/industrial-catalogue";
+import {
+  decideIndustrialDocument,
+  linkIndustrialDocument,
+  removeIndustrialDocumentMarker,
+  saveIndustrialDocumentMarker,
+  storeIndustrialDocument,
+} from "../server/industrial-documents";
 import {
   archiveIndustrialArticle,
   attachIndustrialRevision,
@@ -59,7 +67,12 @@ export type IndustrialOperation =
   | "bomCreate"
   | "bomLine"
   | "bomRemove"
-  | "bomSeal";
+  | "bomSeal"
+  | "documentUpload"
+  | "documentDecision"
+  | "documentLink"
+  | "documentMarker"
+  | "documentMarkerRemove";
 
 export async function industrialAction(
   operation: IndustrialOperation,
@@ -76,6 +89,32 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "documentUpload": {
+        const file = data.get("file");
+        if (!(file instanceof File) || !file.size || file.size > MAX_ATTACHMENT_BYTES)
+          return { error: "attachment_size_invalid" };
+        const id = await storeIndustrialDocument(db, actor, values, {
+          name: file.name,
+          mimeType: file.type,
+          bytes: Buffer.from(await file.arrayBuffer()),
+        });
+        destination = `/reference/library/${id}`;
+        break;
+      }
+      case "documentDecision":
+        await decideIndustrialDocument(db, actor, values);
+        break;
+      case "documentLink": {
+        const [type, targetId] = values.target?.split(":") ?? [];
+        await linkIndustrialDocument(db, actor, { ...values, type, targetId });
+        break;
+      }
+      case "documentMarker":
+        await saveIndustrialDocumentMarker(db, actor, values);
+        break;
+      case "documentMarkerRemove":
+        await removeIndustrialDocumentMarker(db, actor, values);
+        break;
       case "bomCreate": {
         const id = await createIndustrialBom(db, actor, values);
         destination = `/reference/bom/${id}`;
@@ -198,6 +237,8 @@ export async function industrialAction(
   revalidatePath("/reference/parties/[id]", "page");
   revalidatePath("/reference/bom");
   revalidatePath("/reference/bom/[id]", "page");
+  revalidatePath("/reference/library");
+  revalidatePath("/reference/library/[id]", "page");
   if (destination) redirect(destination);
   return { success: "saved" };
 }

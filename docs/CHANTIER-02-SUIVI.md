@@ -8,9 +8,9 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 | 02-B | Livré | `927fd60`. Migration 0026, identités et applicabilité. |
 | 02-C | Livré techniquement | `c628893`. Reprise des rattachements cohérents et création des contextes hérités atomiques dans 0027. Les contextes ne créent aucune période. |
 | 02-D | Partiel | `ad965d2`. Clients et fournisseurs, références tiers, familles, provenance d’achat/fabrication, exigences client versionnées. Les conventions sont consultables comme exigences, avec intégration aux modèles Core Tools à poursuivre. |
-| 02-E | Livré pour la nomenclature canonique | Versions figées, lignes éditables en brouillon, sous-ensembles figés, arborescence et remontée des usages. Le rapprochement des imports CSV historiques reste à traiter dans 02-I. |
-| 02-F | En cours | Réutiliser le stockage privé pour la bibliothèque documentaire. |
-| 02-G | À faire | Rattacher gammes, opérations et ressources industrielles. |
+| 02-E | Livré pour la nomenclature canonique | `73ba442`. Versions figées, lignes éditables en brouillon, sous-ensembles figés, arborescence et remontée des usages. Le rapprochement des imports CSV historiques reste à traiter dans 02-I. |
+| 02-F | Partiel | Bibliothèque privée, versions, revue, liens, aperçu PDF avec repères normalisés. Recette visuelle, analyse documentaire et accès contextuel depuis les fiches projet à compléter. |
+| 02-G | En cours | Rattacher gammes, opérations et ressources industrielles. |
 | 02-H | À faire | Enrichir les spécifications avec conservation des preuves. |
 | 02-I | À faire | Importer avec aperçu et validation, exporter selon les permissions. |
 | 02-J | À faire | Étendre les tâches et workflows. |
@@ -27,3 +27,9 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 
 - Relations et versions de nomenclatures explicites. Une ligne conserve le composant, sa révision si renseignée, la version figée du sous-ensemble si sélectionnée, la quantité décimale et l’unité. Le verrouillage du brouillon protège les modifications simultanées. Le gel d’une nomenclature est distinct de l’approbation produit.
 - Migration et relance réussies sur la restauration. Les empreintes des tables anciennes contrôlées concordent. Deux tests d’intégration catalogue/nomenclature, TypeScript web et Biome ciblé réussis. Les tests incluent une arborescence multiniveau, un cycle indirect, l’isolation, la mutation concurrente et l’immutabilité.
+
+## Migration 0029
+
+- Bibliothèque indépendante des preuves APQP existantes. Les fichiers privés réutilisent le stockage existant. Taille, extension, signature et SHA-256 sont contrôlés. Les formats bureautiques et CAO sont servis en téléchargement. La validation des signatures ne constitue pas une analyse antivirus.
+- Le PDF d’aperçu est une copie calculée avec les repères par version. Le fichier original est conservé. L’approbateur qualité est distinct de l’auteur et du soumetteur. Les liens, décisions et opérations sur les repères sont audités.
+- Migration et relance réussies sur la restauration. Quatre tests ciblés et TypeScript web réussis. Biome ciblé signale deux suggestions de chaînage optionnel dans le service documentaire. La recette visuelle reste à vérifier.

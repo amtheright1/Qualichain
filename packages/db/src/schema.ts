@@ -562,6 +562,94 @@ export const industrialArticleReferences = pgTable(
 
 export type ProductRevisionStatus = "draft" | "in_review" | "approved" | "superseded" | "withdrawn";
 
+export const industrialDocuments = pgTable(
+  "industrial_documents",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    code: text("code").notNull(),
+    title: text("title").notNull(),
+    category: text("category")
+      .$type<"drawing" | "instruction" | "certificate" | "requirement" | "other">()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [unique().on(row.tenantId, row.id), unique().on(row.tenantId, row.code)],
+);
+
+export const industrialDocumentVersions = pgTable(
+  "industrial_document_versions",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+    version: integer("version").notNull(),
+    originalName: text("original_name").notNull(),
+    extension: text("extension").notNull(),
+    storageKey: text("storage_key").notNull().unique(),
+    sha256: text("sha256").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    reason: text("reason").notNull(),
+    status: text("status")
+      .$type<"draft" | "in_review" | "approved" | "withdrawn">()
+      .notNull()
+      .default("draft"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    submittedBy: uuid("submitted_by"),
+    approvedBy: uuid("approved_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.id),
+    unique().on(row.tenantId, row.documentId, row.version),
+  ],
+);
+
+export const industrialDocumentLinks = pgTable(
+  "industrial_document_links",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    versionId: uuid("version_id").notNull(),
+    productId: uuid("product_id"),
+    revisionId: uuid("revision_id"),
+    projectId: uuid("project_id"),
+    stepId: uuid("step_id"),
+    specificationId: uuid("specification_id"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [
+    unique()
+      .on(
+        row.tenantId,
+        row.versionId,
+        row.productId,
+        row.revisionId,
+        row.projectId,
+        row.stepId,
+        row.specificationId,
+      )
+      .nullsNotDistinct(),
+  ],
+);
+
+export const industrialDocumentMarkers = pgTable(
+  "industrial_document_markers",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    versionId: uuid("version_id").notNull(),
+    specificationId: uuid("specification_id").notNull(),
+    number: integer("number").notNull(),
+    page: integer("page").notNull(),
+    x: doublePrecision("x").notNull(),
+    y: doublePrecision("y").notNull(),
+  },
+  (row) => [unique().on(row.tenantId, row.versionId, row.number)],
+);
+
 export const industrialBomVersions = pgTable(
   "industrial_bom_versions",
   {

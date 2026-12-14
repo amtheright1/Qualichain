@@ -54,9 +54,12 @@ export default async function ReferenceHome({
     },
     {
       label: tr("documents"),
-      href: actorHasPermission(work.actor, "apqp:read")
-        ? `/reference/documents${work.scopeParam}`
-        : undefined,
+      href:
+        !work.scope && work.legacy && !work.actor.siteId
+          ? "/reference/library"
+          : actorHasPermission(work.actor, "apqp:read")
+            ? `/reference/documents${work.scopeParam}`
+            : undefined,
       text: undefined,
     },
     {

@@ -9,6 +9,7 @@ import {
 } from "@/lib/reference-workspace";
 import { listApqpProjects } from "@/server/apqp-services";
 import { listProjectAttachments } from "@/server/attachment-services";
+import { hasOrganizationReferencePermission } from "@/server/industrial-reference";
 import { actorHasPermission } from "@/server/services";
 import { ReferenceBreadcrumb, ReferenceScope } from "../industrial-ui";
 
@@ -56,7 +57,17 @@ export default async function ReferenceDocuments({
   return (
     <>
       <ReferenceBreadcrumb locale={locale} items={[{ label: tr("documents") }]} />
-      <PageHeader title={tr("documents")} />
+      <PageHeader
+        title={tr("documents")}
+        actions={
+          !work.scope &&
+          hasOrganizationReferencePermission(work.actor, "reference:read") && (
+            <Link className="btn btn-primary" href="/reference/library">
+              {tr("library")}
+            </Link>
+          )
+        }
+      />
       <div className="stack">
         <ReferenceScope locale={locale} path="/reference/documents" work={work} />
         {!files.length ? (

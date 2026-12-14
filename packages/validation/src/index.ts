@@ -77,6 +77,7 @@ export { COUNTRY_CODES } from "./countries";
 export * from "./governance";
 export * from "./industrial-bom";
 export * from "./industrial-catalogue";
+export * from "./industrial-documents";
 export {
   type ArchiveArticleInput,
   type AttachRevisionInput,

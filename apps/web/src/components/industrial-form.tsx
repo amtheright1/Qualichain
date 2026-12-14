@@ -9,7 +9,8 @@ import { industrialLabels } from "@/lib/industrial-reference-labels";
 export type IndustrialField = {
   name: string;
   label: string;
-  type?: "text" | "select" | "textarea" | "number" | "date";
+  type?: "text" | "select" | "textarea" | "number" | "date" | "file";
+  accept?: string;
   initial?: string;
   options?: { value: string; label: string }[];
   required?: boolean;
@@ -54,6 +55,9 @@ export function IndustrialForm({
     industrial_bom_child_invalid: tr("bomChildInvalid"),
     industrial_bom_empty: tr("bomEmpty"),
     industrial_bom_position: tr("bomPositionDuplicate"),
+    industrial_document_pdf: tr("documentPdfError"),
+    industrial_document_decision: tr("documentDecisionError"),
+    industrial_document_immutable: tr("documentImmutable"),
     industrial_applicability_dates_invalid: tr("invalidDate"),
     industrial_applicability_date_invalid: tr("invalidDate"),
     industrial_revision_not_approved: tr("approvedOnly"),
@@ -110,6 +114,14 @@ export function IndustrialForm({
                 </select>
               ) : field.type === "textarea" ? (
                 <textarea {...props} rows={3} maxLength={2000} />
+              ) : field.type === "file" ? (
+                <input
+                  id={id}
+                  name={field.name}
+                  type="file"
+                  accept={field.accept}
+                  required={field.required}
+                />
               ) : (
                 <input
                   {...props}
