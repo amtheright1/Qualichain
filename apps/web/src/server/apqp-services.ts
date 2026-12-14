@@ -188,6 +188,7 @@ async function getProjectRow(
   code: string;
   name: string;
   ownerUserId: string | null;
+  status: string;
 } | null> {
   const [project] = await db
     .select({
@@ -198,6 +199,7 @@ async function getProjectRow(
       code: projects.code,
       name: projects.name,
       ownerUserId: projects.ownerUserId,
+      status: projects.status,
     })
     .from(projects)
     .innerJoin(tenants, and(eq(tenants.id, projects.tenantId), eq(tenants.status, "active")))

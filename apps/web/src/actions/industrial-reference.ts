@@ -56,6 +56,7 @@ import {
   convertIndustrialUnit,
   createIndustrialUnit,
 } from "../server/industrial-specification";
+import { decideIndustrialTask, saveIndustrialTask } from "../server/industrial-work";
 import {
   createCharacteristic,
   createProduct,
@@ -98,6 +99,8 @@ export type IndustrialOperation =
   | "routingSeal"
   | "unitCreate"
   | "unitConvert"
+  | "workTask"
+  | "workDecision"
   | "influence";
 
 export async function industrialAction(
@@ -115,6 +118,18 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "workTask": {
+        const task = await saveIndustrialTask(db, actor, values);
+        revalidatePath("/my-work");
+        revalidatePath(`/my-work/${task.projectId}`);
+        return { success: "saved" };
+      }
+      case "workDecision": {
+        const task = await decideIndustrialTask(db, actor, values);
+        revalidatePath("/my-work");
+        revalidatePath(`/my-work/${task.projectId}`);
+        return { success: "saved" };
+      }
       case "unitCreate":
         await createIndustrialUnit(db, actor, values);
         break;

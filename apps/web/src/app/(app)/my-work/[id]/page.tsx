@@ -1,0 +1,173 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { type IndustrialField, IndustrialForm } from "@/components/industrial-form";
+import { AccessDenied, Badge, Card, PageHeader } from "@/components/ui";
+import { formatDateTime } from "@/lib/format";
+import { createTranslator, getLocale } from "@/lib/i18n";
+import { workLabels } from "@/lib/industrial-work-labels";
+import { UUID_PATTERN } from "@/lib/reference-workspace";
+import { getIndustrialProjectWork, industrialTaskChoices } from "@/server/industrial-work";
+import { ServiceError } from "@/server/services";
+import { requireRequestContext } from "@/server/session";
+
+export default async function ProjectWorkPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!UUID_PATTERN.test(id)) notFound();
+  const { actor, db } = await requireRequestContext();
+  const locale = await getLocale(),
+    t = createTranslator(locale),
+    tr = workLabels(locale);
+  const result = await getIndustrialProjectWork(db, actor, id).catch((error: unknown) => {
+    if (error instanceof ServiceError && [403, 404].includes(error.status)) return null;
+    throw error;
+  });
+  if (!result)
+    return (
+      <AccessDenied
+        title={t("common.forbiddenTitle")}
+        body={t("common.forbiddenBody")}
+        backLabel={t("common.backToDashboard")}
+      />
+    );
+  const { project, tasks, team, events, canManage } = result;
+  const people = team.map((person) => ({ value: person.id, label: person.name }));
+  const mapper = (task?: (typeof tasks)[number]): IndustrialField[] => [
+    { name: "title", label: tr.name, required: true, initial: task?.title },
+    { name: "description", label: tr.description, type: "textarea", initial: task?.description },
+    { name: "dueOn", label: tr.due, type: "date", initial: task?.dueOn ?? undefined },
+    {
+      name: "priority",
+      label: tr.priority,
+      type: "select",
+      required: true,
+      initial: task?.priority ?? "normal",
+      options: (["normal", "high", "urgent"] as const).map((value) => ({
+        value,
+        label: tr[value],
+      })),
+    },
+    {
+      name: "assigneeId",
+      label: tr.assignee,
+      type: "select",
+      required: true,
+      options: people,
+      initial: task?.assigneeId,
+    },
+    {
+      name: "verifierId",
+      label: tr.verifier,
+      type: "select",
+      options: people,
+      initial: task?.verifierId ?? undefined,
+    },
+    {
+      name: "approverId",
+      label: tr.approver,
+      type: "select",
+      required: true,
+      options: people,
+      initial: task?.approverId,
+    },
+  ];
+  return (
+    <>
+      <PageHeader
+        title={`${project.code} · ${project.name}`}
+        subtitle={tr.note}
+        actions={
+          <Link className="btn btn-secondary" href="/my-work">
+            {tr.title}
+          </Link>
+        }
+      />
+      <div className="stack">
+        {canManage && (
+          <Card title={tr.add}>
+            {people.length >= 2 ? (
+              <IndustrialForm
+                operation="workTask"
+                locale={locale}
+                hidden={{ projectId: id }}
+                fields={mapper()}
+              />
+            ) : (
+              <p>{tr.empty}</p>
+            )}
+          </Card>
+        )}
+        {!tasks.length && (
+          <Card title={tr.tasks}>
+            <p>{tr.empty}</p>
+          </Card>
+        )}
+        {tasks.map((task) => {
+          const choices = industrialTaskChoices(task, actor.userId, canManage);
+          return (
+            <section key={task.id} id={`task-${task.id}`}>
+              <Card title={task.title} actions={<Badge>{tr[task.status]}</Badge>}>
+                <p>{task.description}</p>
+                <p>
+                  {tr[task.priority]} · {task.dueOn ?? "—"}
+                </p>
+                {task.preparation && <p>{task.preparation}</p>}
+                {canManage && task.status === "draft" && people.length >= 2 && (
+                  <details>
+                    <summary>{tr.edit}</summary>
+                    <IndustrialForm
+                      key={task.revision}
+                      locale={locale}
+                      operation="workTask"
+                      hidden={{
+                        projectId: id,
+                        id: task.id,
+                        expectedRevision: String(task.revision),
+                      }}
+                      fields={mapper(task)}
+                    />
+                  </details>
+                )}
+                {choices.length > 0 && project.status === "active" && (
+                  <IndustrialForm
+                    key={task.revision}
+                    operation="workDecision"
+                    locale={locale}
+                    hidden={{ id: task.id, expectedRevision: String(task.revision) }}
+                    fields={[
+                      {
+                        name: "decision",
+                        label: tr.tasks,
+                        type: "select",
+                        required: true,
+                        options: choices.map((value) => ({
+                          value,
+                          label: tr[value === "obsolete" ? "archive" : value],
+                        })),
+                      },
+                      { name: "reason", label: tr.reason, type: "textarea", required: true },
+                    ]}
+                  />
+                )}
+                <details>
+                  <summary>{tr.history}</summary>
+                  <ul className="reference-list">
+                    {events
+                      .filter(({ event }) => event.taskId === task.id)
+                      .map(({ event, author }) => (
+                        <li key={event.id}>
+                          V{event.revision} ·{" "}
+                          {tr[event.decision as keyof typeof tr] ?? event.decision} · {author} ·{" "}
+                          {formatDateTime(locale, event.createdAt)}
+                          {event.reason ? ` · ${event.reason}` : ""}
+                        </li>
+                      ))}
+                  </ul>
+                </details>
+              </Card>
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}

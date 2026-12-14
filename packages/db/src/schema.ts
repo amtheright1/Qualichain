@@ -2971,6 +2971,38 @@ export const v2TrainingAttempts = pgTable(
   ],
 );
 
+export const industrialTasks = pgTable("industrial_tasks", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  preparation: text("preparation").notNull().default(""),
+  dueOn: date("due_on", { mode: "string" }),
+  priority: text("priority").$type<"normal" | "high" | "urgent">().notNull(),
+  status: text("status")
+    .$type<"draft" | "verification" | "approval" | "closed" | "obsolete">()
+    .notNull()
+    .default("draft"),
+  revision: integer("revision").notNull().default(1),
+  creatorId: uuid("creator_id").notNull(),
+  assigneeId: uuid("assignee_id").notNull(),
+  verifierId: uuid("verifier_id"),
+  approverId: uuid("approver_id").notNull(),
+});
+
+export const industrialTaskEvents = pgTable("industrial_task_events", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  taskId: uuid("task_id").notNull(),
+  actorUserId: uuid("actor_user_id").notNull(),
+  revision: integer("revision").notNull(),
+  decision: text("decision").notNull(),
+  reason: text("reason").notNull().default(""),
+  contentHash: text("content_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const industrialImports = pgTable("industrial_imports", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),

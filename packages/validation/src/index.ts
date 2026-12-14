@@ -81,6 +81,7 @@ export * from "./industrial-documents";
 export * from "./industrial-import";
 export * from "./industrial-routing";
 export * from "./industrial-specification";
+export * from "./industrial-work";
 export {
   type ArchiveArticleInput,
   type AttachRevisionInput,

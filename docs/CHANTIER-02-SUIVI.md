@@ -13,7 +13,7 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 | 02-G | Partiel | Hiérarchie industrielle, catalogues de moyens, opérations, transitions relationnelles et duplication des versions figées. Éditeur graphique, QR Code et qualification assistée à poursuivre. |
 | 02-H | Partiel | Modes de spécification, unités, sources versionnées et influences produit/processus. La version indépendante liée à une gamme et le classement par client restent à compléter. |
 | 02-I | Partiel | Échange XLSX/CSV clients, fournisseurs et articles. Les imports des autres catégories et les exports PDF sont à compléter. |
-| 02-J | À faire | Étendre les tâches et workflows. |
+| 02-J | Partiel | Mon travail, affectation projet, vérification facultative, approbation et historique. Notifications par e-mail et workflows multiniveaux à poursuivre. |
 | 02-K | À faire | Relier les usages et calculer les impacts. |
 | 02-L | À faire | Recette générale, documentation et vérification de la copie migrée. |
 
@@ -50,3 +50,8 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 
 - Import XLSX et CSV avec choix de la feuille, proposition de mapping, mapping manuel, aperçu, erreurs et sélection par ligne. Catégories clients, fournisseurs et articles. La mise à jour d’articles actifs vérifie la version lue au moment de l’aperçu. Les colonnes XLSX exportées restent du texte.
 - Historique personnel avec confirmation transactionnelle, empreinte par importateur et résultat idempotent. Fichiers bruts écartés après le parsing. Test ciblé réussi sur un fichier Excel réel, un CSV, la plupart des rejets, l’isolation et le rollback d’une modification concurrente. TypeScript web et migration sur la copie réussis.
+
+## Migration 0033
+
+- « Mon travail » rassemble les tâches personnelles et les livrables APQP et actions AMDEC visibles. Un gestionnaire de projet affecte ses membres actifs disposant d’un accès APQP et sélectionne l’approbateur ainsi que le vérificateur facultatif. Chaque transition garde le motif, l’auteur et l’empreinte. Les décisions concernent la tâche.
+- Le scénario ciblé couvre une décision distincte par rôle, l’accès direct, deux sites et tenants et les modifications concurrentes. Cinq tests ciblés avec APQP réussis.

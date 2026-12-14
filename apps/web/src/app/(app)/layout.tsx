@@ -41,6 +41,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const workspaceItems: NavGroup["items"] = [
     { href: "/dashboard", label: t("nav.dashboard"), icon: "dashboard" },
   ];
+  if (context.actor.industrialAccess !== false && (has("apqp:read") || has("fmea:read"))) {
+    workspaceItems.push({
+      href: "/my-work",
+      label: locale === "fr" ? "Mon travail" : "My work",
+      icon: "apqp",
+    });
+  }
   groups.push({ label: t("nav.group.workspace"), items: workspaceItems });
   if (
     context.actor.industrialAccess !== false &&
