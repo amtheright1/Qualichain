@@ -88,4 +88,10 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - 0043 ajoute la provenance d’une gamme figée du site et de la révision exacte. La PFMEA créée depuis cette gamme reçoit ses opérations dans la structure, le logigramme partagé et les éléments 4M des étapes de référence. Les contrôles reprennent l’opération portée par le nœud de structure ou son ancêtre. Le plan de surveillance conserve cette référence et vérifie le poste assigné par la gamme.
 - Neuf tests AMDEC, révision et PDS réussis. Ils couvrent un contrôle défini sur un nœud enfant, la reprise de l’opération et la préservation du parcours d’approbation.
 
-**Prochaine action** · Vérifier la navigation et le placement des repères de plans techniques dans le navigateur, puis traiter les cartes SPC attributaires et les autres écarts de la matrice.
+## Clôture web · Cartes SPC attributaires
+
+- 0044 enregistre les comptages par sous-groupe dans un historique distinct des mesures variables. La saisie conserve le filtre métrologique et le périmètre du projet. Les règles versionnées proposent p, np, c et u. Les cartes np et c vérifient la taille constante. Les limites des cartes p et u sont calculées pour chaque taille.
+- Le graphique web et son tableau rendent les points et limites des sept familles. Pour les cartes attributaires, les règles évaluent les écarts standardisés et les alertes pointent sur les sous-groupes exacts.
+- Douze tests réussis pour SPC, valeurs indépendantes, documents et restauration historique. Les résultats de référence comprennent des limites binomiales et de Poisson calculées séparément. [NIST, cartes par attributs](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc33.htm)
+
+**Prochaine action** · Vérifier le placement des repères PDF en conditions réelles et compléter les dépendances du planning APQP.

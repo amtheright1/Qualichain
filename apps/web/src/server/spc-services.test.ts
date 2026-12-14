@@ -9,6 +9,7 @@ import {
   projects,
   projectTeamMembers,
   sites,
+  spcAttributeSubgroups,
   tenants,
   users,
 } from "@qualichain/db/schema";
@@ -21,6 +22,7 @@ import {
   calculateXbarS,
   evaluateSpcRules,
 } from "@qualichain/quality";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addCalibration,
@@ -35,8 +37,10 @@ import {
   addReactionStep,
   createSpcRuleSet,
   evaluateChart,
+  ingestAttributeSubgroup,
   ingestMeasurement,
   listAlerts,
+  listAttributeSubgroups,
   listMeasurements,
   recordCapabilityStudy,
 } from "./spc-services";
@@ -444,6 +448,64 @@ describe("SPC incrément 11", () => {
     expect(study.result.conclusion).toBe("unvalidated");
     expect(study.normality.method).toBe("jarque_bera");
     expect(study.normality.conclusion).toBe("unvalidated");
+  }, 30_000);
+
+  it("records validated-scope attribute samples and deduplicates alerts without changing variable measurements", async () => {
+    const { db } = testDb;
+    const variableBefore = await listMeasurements(db, engineer, { characteristicId });
+    const base = Date.now() + 60_000;
+    const sample = {
+      characteristicId,
+      instrumentId,
+      countKind: "nonconforming" as const,
+      count: 3,
+      sampleSize: 100,
+      lot: "ATTRIBUTES",
+      clientMutationId: "attr-1",
+      measuredAt: new Date(base),
+    };
+    const first = await ingestAttributeSubgroup(db, engineer, sample);
+    expect((await ingestAttributeSubgroup(db, engineer, sample)).id).toBe(first.id);
+    await expect(
+      ingestAttributeSubgroup(db, engineer, { ...sample, count: 5 }),
+    ).rejects.toMatchObject({ code: "spc_idempotency_conflict" });
+    await expect(
+      ingestAttributeSubgroup(db, engineer, {
+        ...sample,
+        count: 101,
+        clientMutationId: "attr-invalid",
+      }),
+    ).rejects.toMatchObject({ code: "spc_invalid_attribute_subgroup" });
+    await expect(ingestAttributeSubgroup(db, otherTenant, sample)).rejects.toMatchObject({
+      status: 404,
+    });
+    await ingestAttributeSubgroup(db, engineer, {
+      ...sample,
+      count: 45,
+      clientMutationId: "attr-2",
+      measuredAt: new Date(base + 1000),
+    });
+    await expect(
+      db
+        .update(spcAttributeSubgroups)
+        .set({ count: 0 })
+        .where(eq(spcAttributeSubgroups.id, first.id)),
+    ).rejects.toThrow();
+    expect(await listAttributeSubgroups(db, engineer, { characteristicId })).toHaveLength(2);
+    const rule = await createSpcRuleSet(db, engineer, {
+      code: "TEST-ATTR-P",
+      version: 1,
+      chartKind: "p",
+      validated: false,
+      constants: { sigmaMultiplier: 3 },
+      rules: [{ id: "limits", kind: "beyond_limits", params: {} }],
+    });
+    const input = { characteristicId, instrumentId, ruleSetId: rule.id };
+    const evaluation = await evaluateChart(db, engineer, input);
+    expect(evaluation.chart).toMatchObject({ method: "p", pooledRate: 0.24 });
+    expect(evaluation.alerts).toHaveLength(2);
+    expect((await evaluateChart(db, engineer, input)).alerts).toEqual([]);
+    expect(await listMeasurements(db, engineer, { characteristicId })).toEqual(variableBefore);
   }, 30_000);
 
   it("annote la carte (SPC-06) sans modifier la valeur brute", async () => {

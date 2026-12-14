@@ -277,6 +277,23 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "spc.chartKind": "Chart type",
   "spc.chartKind.xbar_r": "X-bar / R",
   "spc.chartKind.xbar_s": "X̄ / S",
+  "spc.chartKind.p": "p · proportion of nonconforming units",
+  "spc.chartKind.np": "np · count of nonconforming units",
+  "spc.chartKind.c": "c · count of nonconformities",
+  "spc.chartKind.u": "u · nonconformities per unit",
+  "spc.attributeGroups": "Subgroup counts",
+  "spc.attributeKind": "Count type",
+  "spc.nonconforming": "Nonconforming units",
+  "spc.nonconformities": "Nonconformities",
+  "spc.attributeCount": "Observed count",
+  "spc.inspectedUnits": "Inspected units",
+  "spc.attributeSave": "Record subgroup",
+  "spc.attributeSaved": "Subgroup recorded.",
+  "spc.attributeHelp":
+    "np and c charts require a constant sample size. For c and u, count all nonconformities in units with comparable opportunities.",
+  "spc.exploratoryControlLimits": "Control limits calculated from the selected subgroups.",
+  "errors.spc_invalid_attribute_subgroup":
+    "Check the count type, count and subgroup sizes. np and c charts require a constant subgroup size.",
   "spc.chartKind.individuals": "Individuals (X-MR)",
   "spc.provenance": "Provenance",
   "spc.constants": "Constants",
@@ -291,7 +308,7 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "spc.markValidatedHelp": "External business attestation; no automatic verification.",
   "spc.constantsJson": "Constants (JSON)",
   "spc.constantsJsonHelp":
-    "Enter a2, d2, d3 and d4 for X̄/R, c4, subgroupSize and sigmaMultiplier for X̄/S, or e2, d2, d3 and d4 for individuals.",
+    "Enter a2, d2, d3 and d4 for X̄/R, c4, subgroupSize and sigmaMultiplier for X̄/S, e2, d2, d3 and d4 for I-MR, or sigmaMultiplier for p, np, c and u.",
   "spc.constantsPlaceholder": '{"a2":…, "d2":…, "d3":…, "d4":…}',
   "spc.rulesJson": "Rules (JSON)",
   "spc.rulesJsonHelp":

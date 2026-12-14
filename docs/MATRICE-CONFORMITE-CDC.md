@@ -50,7 +50,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
 | SPC-01 | M | Partiel | Import web, parcours appareil du chantier 09 | Conserver la valeur brute et assurer l’idempotence | CA-05/06, `spc-services.test.ts`, `mobile-sync-http.test.ts` |
-| SPC-02 | M | Partiel | p, np, c, u et graphiques des séries | Reproduire les sept cartes avec limites, sous-groupes et cas limites | `spc-services.test.ts`, X̄/R, X̄/S et I-MR |
+| SPC-02 | M | Opérationnel sur le web | Recette sur séries client représentatives | Reproduire les sept cartes avec limites, sous-groupes et cas limites | `spc-services.test.ts`, `spc-attributes.test.ts`, sept familles rendues par la page SPC |
 | SPC-03 | M | Partiel | Compléter les règles nécessaires et appliquer les règles de dispersion | Des paramètres versionnés produisent les signaux attendus | CA-07, `spc-services.test.ts` |
 | SPC-04 | M | Partiel | Diffusion, réponse attribuée et validation explicite | Dédupliquer une alerte et tracer une réaction complète | CA-07/09, `spc-services.test.ts`, boîte d’envoi |
 | SPC-05 | M | Partiel | Histogramme, rapports et affichage des conditions d’interprétation | Vérifier les indices, le test de normalité et les résultats indéfinis | `spc-services.test.ts`, indices et Jarque-Bera |

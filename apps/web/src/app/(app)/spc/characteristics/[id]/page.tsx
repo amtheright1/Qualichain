@@ -3,6 +3,7 @@ import { spcCapabilityStudies, spcEvaluations, users } from "@qualichain/db/sche
 import { and, desc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { SpcChartPlot } from "@/components/spc-chart-plot";
 import { Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
@@ -10,7 +11,12 @@ import { canUseProjectModule } from "@/server/apqp-services";
 import { assessInstrumentForSpc, listInstruments } from "@/server/msa-services";
 import { requireRequestContext } from "@/server/session";
 import { listAnnotations } from "@/server/spc-annotation-services";
-import { listAlerts, listMeasurements, listSpcRuleSets } from "@/server/spc-services";
+import {
+  listAlerts,
+  listAttributeSubgroups,
+  listMeasurements,
+  listSpcRuleSets,
+} from "@/server/spc-services";
 import { getAccessibleCharacteristic } from "@/server/spc-ui";
 import { SpcForm } from "../../spc-form";
 
@@ -18,6 +24,10 @@ const CHART_KINDS: Record<string, string> = {
   xbar_r: "spc.chartKind.xbar_r",
   xbar_s: "spc.chartKind.xbar_s",
   individuals: "spc.chartKind.individuals",
+  p: "spc.chartKind.p",
+  np: "spc.chartKind.np",
+  c: "spc.chartKind.c",
+  u: "spc.chartKind.u",
 };
 const numeric = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -48,6 +58,7 @@ export default async function SpcCharacteristicPage({
     capabilityStudies,
     openAlerts,
     annotationRows,
+    subgroups,
   ] = await Promise.all([
     (await canUseProjectModule(db, actor, characteristic.projectId, "msa:read"))
       ? listInstruments(db, actor, now, characteristic.projectId)
@@ -75,6 +86,7 @@ export default async function SpcCharacteristicPage({
       .limit(5),
     listAlerts(db, actor, { characteristicId: id, status: "open" }),
     listAnnotations(db, actor, { characteristicId: id, limit: 50 }),
+    listAttributeSubgroups(db, actor, { characteristicId: id, limit: 50 }),
   ]);
   const siteInstruments = instruments.filter(
     (instrument) => instrument.siteId === characteristic.siteId,
@@ -115,6 +127,25 @@ export default async function SpcCharacteristicPage({
     : [];
   const chartMethod = typeof chart?.method === "string" ? chart.method : null;
   const secondary = object(chart?.secondary);
+  const attributeChart = numeric(chart?.pooledRate) !== null;
+  const plotPoints = points.flatMap((point) => {
+    const value = numeric(point.value);
+    const centerline = numeric(attributeChart ? point.centerline : chart?.centerline);
+    const ucl = numeric(attributeChart ? point.ucl : chart?.ucl);
+    const lcl = numeric(attributeChart ? point.lcl : chart?.lcl);
+    return value === null || centerline === null || ucl === null || lcl === null
+      ? []
+      : [{ value, centerline, ucl, lcl }];
+  });
+  const secondaryPoints = points.flatMap((point) => {
+    const value = numeric(point.standardDeviation ?? point.range ?? point.movingRange);
+    const centerline = numeric(secondary?.centerline);
+    const ucl = numeric(secondary?.ucl);
+    const lcl = numeric(secondary?.lcl);
+    return value === null || centerline === null || ucl === null || lcl === null
+      ? []
+      : [{ value, centerline, ucl, lcl }];
+  });
   const userIds = [...new Set(measurements.map((measurement) => measurement.recordedByUserId))];
   const people = userIds.length
     ? await db
@@ -304,6 +335,94 @@ export default async function SpcCharacteristicPage({
           )
         ) : null}
       </Card>
+      <Card title={t("spc.attributeGroups")} description={t("spc.attributeHelp")}>
+        {canWrite && allowedInstruments.length > 0 && (
+          <SpcForm
+            kind="attribute_subgroup"
+            locale={locale}
+            label={t("spc.attributeSave")}
+            hidden={{ characteristicId: id, clientMutationId: randomUUID() }}
+            fields={[
+              {
+                name: "instrumentId",
+                label: t("spc.instrument"),
+                type: "select",
+                required: true,
+                options: allowedInstruments.map((row) => ({
+                  id: row.id,
+                  label: `${row.code} · ${row.name}`,
+                })),
+              },
+              {
+                name: "countKind",
+                label: t("spc.attributeKind"),
+                type: "select",
+                required: true,
+                options: [
+                  { id: "nonconforming", label: t("spc.nonconforming") },
+                  { id: "nonconformities", label: t("spc.nonconformities") },
+                ],
+              },
+              {
+                name: "count",
+                label: t("spc.attributeCount"),
+                type: "number",
+                min: 0,
+                step: "1",
+                required: true,
+              },
+              {
+                name: "sampleSize",
+                label: t("spc.inspectedUnits"),
+                type: "number",
+                min: 1,
+                step: "1",
+                required: true,
+              },
+              { name: "lot", label: t("spc.lot"), required: true },
+              {
+                name: "measuredAt",
+                label: t("spc.measuredAt"),
+                type: "datetime-local",
+                value: localInput(now),
+                required: true,
+              },
+            ]}
+          />
+        )}
+        {subgroups.length > 0 && (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>{t("spc.measuredAt")}</th>
+                  <th>{t("spc.lot")}</th>
+                  <th>{t("spc.attributeKind")}</th>
+                  <th>{t("spc.attributeCount")}</th>
+                  <th>{t("spc.inspectedUnits")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {subgroups.map((row) => (
+                  <tr key={row.id}>
+                    <td>{dateTime(row.measuredAt)}</td>
+                    <td>{row.lot}</td>
+                    <td>
+                      {t(
+                        row.countKind === "nonconforming"
+                          ? "spc.nonconforming"
+                          : "spc.nonconformities",
+                      )}
+                    </td>
+                    <td>{row.count}</td>
+                    <td>{row.sampleSize}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
       <Card title={t("spc.annotations")} description={t("spc.annotationsHelp")}>
         <div className="inline-actions">
           <Link href={`/spc/characteristics/${id}/annotations`} className="btn btn-secondary">
@@ -404,38 +523,48 @@ export default async function SpcCharacteristicPage({
               · {dateTime(latestEvaluation.createdAt)} ·{" "}
               {instrumentLabel(latestEvaluation.instrumentId)}
             </p>
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t("spc.centerline")}</th>
-                    <th>{t("spc.ucl")}</th>
-                    <th>{t("spc.lcl")}</th>
-                    <th>{t("spc.sigma")}</th>
-                    <th>
-                      {t(
-                        chartMethod === "xbar_s" ? "spc.secondaryDeviation" : "spc.secondaryRange",
-                      )}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>{shown(numeric(chart.centerline))}</td>
-                    <td>{shown(numeric(chart.ucl))}</td>
-                    <td>{shown(numeric(chart.lcl))}</td>
-                    <td>{shown(numeric(chart.sigma))}</td>
-                    <td>
-                      {secondary
-                        ? `${shown(numeric(secondary.lcl))} · ${shown(
-                            numeric(secondary.centerline),
-                          )} · ${shown(numeric(secondary.ucl))}`
-                        : t("spc.none")}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <SpcChartPlot points={plotPoints} label={t("spc.chart")} />
+            <SpcChartPlot
+              points={secondaryPoints}
+              label={t(chartMethod === "xbar_s" ? "spc.secondaryDeviation" : "spc.secondaryRange")}
+            />
+            {attributeChart && <p className="muted">{t("spc.exploratoryControlLimits")}</p>}
+            {!attributeChart && (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>{t("spc.centerline")}</th>
+                      <th>{t("spc.ucl")}</th>
+                      <th>{t("spc.lcl")}</th>
+                      <th>{t("spc.sigma")}</th>
+                      <th>
+                        {t(
+                          chartMethod === "xbar_s"
+                            ? "spc.secondaryDeviation"
+                            : "spc.secondaryRange",
+                        )}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>{shown(numeric(chart.centerline))}</td>
+                      <td>{shown(numeric(chart.ucl))}</td>
+                      <td>{shown(numeric(chart.lcl))}</td>
+                      <td>{shown(numeric(chart.sigma))}</td>
+                      <td>
+                        {secondary
+                          ? `${shown(numeric(secondary.lcl))} · ${shown(
+                              numeric(secondary.centerline),
+                            )} · ${shown(numeric(secondary.ucl))}`
+                          : t("spc.none")}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
             <p>{t("spc.pointsShown")}</p>
             <div className="table-wrap">
               <table className="table">
@@ -443,7 +572,16 @@ export default async function SpcCharacteristicPage({
                   <tr>
                     <th>{t("spc.point")}</th>
                     <th>{t("spc.value")}</th>
-                    <th>{t(chartMethod === "xbar_s" ? "spc.standardDeviation" : "spc.range")}</th>
+                    {attributeChart ? (
+                      <>
+                        <th>{t("spc.inspectedUnits")}</th>
+                        <th>{t("spc.lcl")}</th>
+                        <th>{t("spc.centerline")}</th>
+                        <th>{t("spc.ucl")}</th>
+                      </>
+                    ) : (
+                      <th>{t(chartMethod === "xbar_s" ? "spc.standardDeviation" : "spc.range")}</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -451,13 +589,22 @@ export default async function SpcCharacteristicPage({
                     <tr key={String(point.index)}>
                       <td>{String(point.index ?? "")}</td>
                       <td>{shown(numeric(point.value))}</td>
-                      <td>
-                        {shown(
-                          numeric(point.standardDeviation) ??
-                            numeric(point.range) ??
-                            numeric(point.movingRange),
-                        )}
-                      </td>
+                      {attributeChart ? (
+                        <>
+                          <td>{String(point.sampleSize)}</td>
+                          <td>{shown(numeric(point.lcl))}</td>
+                          <td>{shown(numeric(point.centerline))}</td>
+                          <td>{shown(numeric(point.ucl))}</td>
+                        </>
+                      ) : (
+                        <td>
+                          {shown(
+                            numeric(point.standardDeviation) ??
+                              numeric(point.range) ??
+                              numeric(point.movingRange),
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

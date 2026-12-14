@@ -6,7 +6,9 @@ import {
   controlPlans,
   productRevisions,
   projects,
+  type SpcChartKind,
   spcAlerts,
+  spcAttributeSubgroups,
   spcCapabilityStudies,
   spcEvaluations,
   spcMeasurements,
@@ -15,6 +17,8 @@ import {
   spcRuleSets,
 } from "@qualichain/db/schema";
 import {
+  attributeCountKind,
+  calculateAttributeChart,
   calculateCapability,
   calculateIndividuals,
   calculateNormality,
@@ -22,6 +26,7 @@ import {
   calculateXbarS,
   evaluateSpcRules,
   type IndividualsConstants,
+  isAttributeChartKind,
   type SpcRule,
   validXbarSConstants,
   type XbarRConstants,
@@ -197,7 +202,7 @@ export async function createSpcRuleSet(
   input: {
     code: string;
     version: number;
-    chartKind: "xbar_r" | "xbar_s" | "individuals";
+    chartKind: SpcChartKind;
     provenance?: string;
     validated: boolean;
     constants: Record<string, number>;
@@ -209,7 +214,8 @@ export async function createSpcRuleSet(
   if (
     (input.chartKind !== "xbar_r" &&
       input.chartKind !== "xbar_s" &&
-      input.chartKind !== "individuals") ||
+      input.chartKind !== "individuals" &&
+      !isAttributeChartKind(input.chartKind)) ||
     !Number.isInteger(input.version) ||
     input.version < 1 ||
     (input.validated && (!provenance || /DEMO|DÉMO/i.test(provenance))) ||
@@ -222,8 +228,10 @@ export async function createSpcRuleSet(
   )
     throw new ServiceError("spc_invalid_rule_set", 400);
   const keys = input.chartKind === "xbar_r" ? ["a2", "d2", "d3", "d4"] : ["e2", "d2", "d3", "d4"];
-  const invalidConstants =
-    input.chartKind === "xbar_s"
+  const invalidConstants = isAttributeChartKind(input.chartKind)
+    ? !Number.isFinite(input.constants.sigmaMultiplier) ||
+      (input.constants.sigmaMultiplier ?? 0) <= 0
+    : input.chartKind === "xbar_s"
       ? !validXbarSConstants(input.constants)
       : keys.some((key) => !Number.isFinite(input.constants[key])) ||
         (input.constants.d2 ?? 0) <= 0 ||
@@ -409,6 +417,142 @@ export async function ingestMeasurement(
   return { id, duplicate: false };
 }
 
+export async function ingestAttributeSubgroup(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    characteristicId: string;
+    instrumentId: string;
+    countKind: "nonconforming" | "nonconformities";
+    count: number;
+    sampleSize: number;
+    lot: string;
+    clientMutationId: string;
+    measuredAt: string | Date;
+  },
+) {
+  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
+  const siteId = characteristic.siteId;
+  if (!siteId) throw new ServiceError("spc_site_mismatch", 400);
+  const { count, sampleSize, countKind } = input;
+  const measuredAt = asDate(input.measuredAt);
+  const lot = required(input.lot, "spc_lot_required");
+  const clientMutationId = required(input.clientMutationId, "spc_mutation_required");
+  if (
+    !["nonconforming", "nonconformities"].includes(countKind) ||
+    !Number.isInteger(count) ||
+    count < 0 ||
+    count > 2147483647 ||
+    !Number.isInteger(sampleSize) ||
+    sampleSize < 1 ||
+    sampleSize > 2147483647 ||
+    (countKind === "nonconforming" && count > sampleSize) ||
+    lot.length > 120 ||
+    clientMutationId.length > 120
+  )
+    throw new ServiceError("spc_invalid_attribute_subgroup", 400);
+  const match = and(
+    eq(spcAttributeSubgroups.tenantId, actor.tenantId),
+    eq(spcAttributeSubgroups.clientMutationId, clientMutationId),
+  );
+  const data = {
+    characteristicId: characteristic.id,
+    siteId,
+    projectId: characteristic.projectId,
+    instrumentId: input.instrumentId,
+    countKind,
+    count,
+    sampleSize,
+    lot,
+    clientMutationId,
+    measuredAt,
+  };
+  function existingResult(row: typeof spcAttributeSubgroups.$inferSelect) {
+    if (
+      row.characteristicId !== data.characteristicId ||
+      row.instrumentId !== data.instrumentId ||
+      row.countKind !== countKind ||
+      row.count !== count ||
+      row.sampleSize !== sampleSize ||
+      row.lot !== lot ||
+      row.measuredAt.getTime() !== measuredAt.getTime()
+    )
+      throw new ServiceError("spc_idempotency_conflict", 409);
+    return { id: row.id, duplicate: true };
+  }
+  const [existing] = await db.select().from(spcAttributeSubgroups).where(match);
+  if (existing) return existingResult(existing);
+  const id = randomUUID();
+  return db.transaction(async (tx) => {
+    const assessment = await assessInstrumentForSpc(tx, actor, {
+      instrumentId: data.instrumentId,
+      characteristicId: data.characteristicId,
+      at: measuredAt,
+    });
+    if (!assessment.allowed) throw new ServiceError("spc_instrument_invalid", 409);
+    const [written] = await tx
+      .insert(spcAttributeSubgroups)
+      .values({ ...data, id, tenantId: actor.tenantId, recordedByUserId: actor.userId })
+      .onConflictDoNothing({
+        target: [spcAttributeSubgroups.tenantId, spcAttributeSubgroups.clientMutationId],
+      })
+      .returning({ id: spcAttributeSubgroups.id });
+    if (!written) {
+      const [concurrent] = await tx.select().from(spcAttributeSubgroups).where(match);
+      if (!concurrent) throw new ServiceError("spc_idempotency_conflict", 409);
+      return existingResult(concurrent);
+    }
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "spc.attribute_subgroup.recorded",
+      entityType: "spc_attribute_subgroup",
+      entityId: id,
+      metadata: {
+        ...data,
+        measuredAt: measuredAt.toISOString(),
+        derogationId: assessment.derogationId,
+      },
+    });
+    return { id, duplicate: false };
+  });
+}
+
+export async function listAttributeSubgroups(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    characteristicId: string;
+    instrumentId?: string;
+    countKind?: typeof spcAttributeSubgroups.$inferSelect.countKind;
+    from?: string | Date;
+    to?: string | Date;
+    limit?: number;
+  },
+) {
+  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
+  return db
+    .select()
+    .from(spcAttributeSubgroups)
+    .where(
+      and(
+        eq(spcAttributeSubgroups.tenantId, actor.tenantId),
+        eq(spcAttributeSubgroups.projectId, characteristic.projectId),
+        eq(spcAttributeSubgroups.characteristicId, input.characteristicId),
+        input.instrumentId ? eq(spcAttributeSubgroups.instrumentId, input.instrumentId) : undefined,
+        input.countKind ? eq(spcAttributeSubgroups.countKind, input.countKind) : undefined,
+        input.from ? gte(spcAttributeSubgroups.measuredAt, asDate(input.from)) : undefined,
+        input.to ? lte(spcAttributeSubgroups.measuredAt, asDate(input.to)) : undefined,
+      ),
+    )
+    .orderBy(
+      asc(spcAttributeSubgroups.measuredAt),
+      asc(spcAttributeSubgroups.recordedAt),
+      asc(spcAttributeSubgroups.id),
+    )
+    .limit(measurementLimit(input.limit));
+}
+
 export async function listMeasurements(
   db: DbExecutor,
   actor: Actor,
@@ -467,20 +611,41 @@ export async function evaluateChart(
     .where(and(eq(spcRuleSets.tenantId, actor.tenantId), eq(spcRuleSets.id, input.ruleSetId)))
     .limit(1);
   if (!ruleSet) throw new ServiceError("spc_rule_set_not_found", 404);
-  const rows = await loadMeasurements(db, actor, {
+  const attributeKind = isAttributeChartKind(ruleSet.chartKind) ? ruleSet.chartKind : null;
+  const bounds = {
     characteristicId: input.characteristicId,
     instrumentId: input.instrumentId,
     from: input.from ? asDate(input.from) : undefined,
     to: input.to ? asDate(input.to) : undefined,
     limit: input.limit,
-  });
-  if (rows.length < 2) throw new ServiceError("spc_insufficient_measurements", 400);
+  };
+  const rows = attributeKind ? [] : await loadMeasurements(db, actor, bounds);
+  const counts = attributeKind
+    ? await listAttributeSubgroups(db, actor, {
+        ...bounds,
+        countKind: attributeCountKind(attributeKind),
+      })
+    : [];
+  const rawRows = attributeKind ? counts : rows;
+  if (rawRows.length < 2) throw new ServiceError("spc_insufficient_measurements", 400);
   let chart:
     | ReturnType<typeof calculateXbarR>
     | ReturnType<typeof calculateXbarS>
-    | ReturnType<typeof calculateIndividuals>;
+    | ReturnType<typeof calculateIndividuals>
+    | ReturnType<typeof calculateAttributeChart>;
   let subgroupSize = input.subgroupSize;
-  if (ruleSet.chartKind !== "individuals") {
+  if (attributeKind) {
+    if (subgroupSize !== undefined) throw new ServiceError("spc_invalid_attribute_subgroup", 400);
+    try {
+      chart = calculateAttributeChart({
+        kind: attributeKind,
+        subgroups: counts,
+        sigmaMultiplier: ruleSet.constants.sigmaMultiplier ?? 0,
+      });
+    } catch {
+      throw new ServiceError("spc_invalid_attribute_subgroup", 400);
+    }
+  } else if (ruleSet.chartKind !== "individuals") {
     let sConstants: XbarSConstants | undefined;
     if (ruleSet.chartKind === "xbar_s") {
       if (
@@ -517,14 +682,24 @@ export async function evaluateChart(
   }
   let evaluation: ReturnType<typeof evaluateSpcRules>;
   try {
-    evaluation = evaluateSpcRules({
-      values: chart.points.map((point) => point.value),
-      centerline: chart.centerline,
-      sigma: chart.method === "xbar_s" ? chart.meanSigma : chart.sigma,
-      ucl: chart.ucl,
-      lcl: chart.lcl,
-      rules: ruleSet.rules as SpcRule[],
-    });
+    evaluation =
+      "pooledRate" in chart
+        ? evaluateSpcRules({
+            values: chart.points.map((point) => point.standardized),
+            centerline: 0,
+            sigma: 1,
+            ucl: chart.constants.sigmaMultiplier,
+            lcl: -chart.constants.sigmaMultiplier,
+            rules: ruleSet.rules,
+          })
+        : evaluateSpcRules({
+            values: chart.points.map((point) => point.value),
+            centerline: chart.centerline,
+            sigma: chart.method === "xbar_s" ? chart.meanSigma : chart.sigma,
+            ucl: chart.ucl,
+            lcl: chart.lcl,
+            rules: ruleSet.rules as SpcRule[],
+          });
   } catch {
     throw new ServiceError("spc_invalid_rules", 400);
   }
@@ -540,6 +715,7 @@ export async function evaluateChart(
       chartKind: ruleSet.chartKind,
       inputs: {
         measurementIds: rows.map((row) => row.id),
+        ...(attributeKind ? { attributeSubgroupIds: counts.map((row) => row.id) } : {}),
         from: input.from ? asDate(input.from).toISOString() : null,
         to: input.to ? asDate(input.to).toISOString() : null,
         subgroupSize: subgroupSize ?? null,
@@ -553,7 +729,7 @@ export async function evaluateChart(
         const groupSize = chart.method === "xbar_s" ? chart.constants.subgroupSize : 1;
         const signalKey = `${signal.ruleId}:${signal.indices
           .flatMap((index) =>
-            rows.slice(index * groupSize, (index + 1) * groupSize).map((row) => row.id),
+            rawRows.slice(index * groupSize, (index + 1) * groupSize).map((row) => row.id),
           )
           .join(",")}`;
         const alertId = randomUUID();

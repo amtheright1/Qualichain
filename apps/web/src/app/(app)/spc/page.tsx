@@ -21,6 +21,10 @@ const CHART_KINDS: Record<string, string> = {
   xbar_r: "spc.chartKind.xbar_r",
   xbar_s: "spc.chartKind.xbar_s",
   individuals: "spc.chartKind.individuals",
+  p: "spc.chartKind.p",
+  np: "spc.chartKind.np",
+  c: "spc.chartKind.c",
+  u: "spc.chartKind.u",
 };
 
 export default async function SpcPage() {
@@ -178,6 +182,10 @@ export default async function SpcPage() {
                   { id: "xbar_r", label: t("spc.chartKind.xbar_r") },
                   { id: "xbar_s", label: t("spc.chartKind.xbar_s") },
                   { id: "individuals", label: t("spc.chartKind.individuals") },
+                  { id: "p", label: t("spc.chartKind.p") },
+                  { id: "np", label: t("spc.chartKind.np") },
+                  { id: "c", label: t("spc.chartKind.c") },
+                  { id: "u", label: t("spc.chartKind.u") },
                 ],
               },
               {

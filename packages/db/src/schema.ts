@@ -2222,6 +2222,8 @@ export type SpcRuleDefinition = {
   enabled?: boolean;
 };
 
+export type SpcChartKind = "xbar_r" | "xbar_s" | "individuals" | "p" | "np" | "c" | "u";
+
 export const spcRuleSets = pgTable(
   "spc_rule_sets",
   {
@@ -2231,7 +2233,7 @@ export const spcRuleSets = pgTable(
       .references(() => tenants.id),
     code: text("code").notNull(),
     version: integer("version").notNull(),
-    chartKind: text("chart_kind").$type<"xbar_r" | "xbar_s" | "individuals">().notNull(),
+    chartKind: text("chart_kind").$type<SpcChartKind>().notNull(),
     provenance: text("provenance").notNull(),
     validated: boolean("validated").notNull().default(false),
     constants: jsonb("constants").$type<Record<string, number>>().notNull(),
@@ -2317,7 +2319,7 @@ export const spcEvaluations = pgTable(
     ruleSetId: uuid("rule_set_id")
       .notNull()
       .references(() => spcRuleSets.id),
-    chartKind: text("chart_kind").$type<"xbar_r" | "xbar_s" | "individuals">().notNull(),
+    chartKind: text("chart_kind").$type<SpcChartKind>().notNull(),
     inputs: jsonb("inputs").notNull(),
     result: jsonb("result").notNull(),
     ruleValidated: boolean("rule_validated").notNull(),
@@ -2335,6 +2337,23 @@ export const spcEvaluations = pgTable(
     ),
   ],
 );
+
+export const spcAttributeSubgroups = pgTable("spc_attribute_subgroups", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  characteristicId: uuid("characteristic_id").notNull(),
+  instrumentId: uuid("instrument_id").notNull(),
+  countKind: text("count_kind").$type<"nonconforming" | "nonconformities">().notNull(),
+  count: integer("count").notNull(),
+  sampleSize: integer("sample_size").notNull(),
+  lot: text("lot").notNull(),
+  clientMutationId: text("client_mutation_id").notNull(),
+  measuredAt: timestamp("measured_at", { withTimezone: true }).notNull(),
+  recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  recordedByUserId: uuid("recorded_by_user_id").notNull(),
+});
 
 export const spcAlerts = pgTable(
   "spc_alerts",

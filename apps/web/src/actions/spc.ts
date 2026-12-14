@@ -1,5 +1,6 @@
 "use server";
 
+import { isAttributeChartKind } from "@qualichain/quality";
 import { revalidatePath } from "next/cache";
 import type { FormState } from "@/lib/form-state";
 import { ServiceError } from "@/server/services";
@@ -9,6 +10,7 @@ import {
   addReactionStep,
   createSpcRuleSet,
   evaluateChart,
+  ingestAttributeSubgroup,
   ingestMeasurement,
   recordCapabilityStudy,
 } from "@/server/spc-services";
@@ -68,7 +70,12 @@ export async function spcAction(_previous: FormState, form: FormData): Promise<F
     switch (field(form, "kind")) {
       case "rule_set": {
         const chartKind = field(form, "chartKind");
-        if (chartKind !== "xbar_r" && chartKind !== "xbar_s" && chartKind !== "individuals")
+        if (
+          chartKind !== "xbar_r" &&
+          chartKind !== "xbar_s" &&
+          chartKind !== "individuals" &&
+          !isAttributeChartKind(chartKind)
+        )
           throw new ServiceError("spc_invalid_rule_set", 400);
         const constants = optionalJson(form, "constants");
         const rules = optionalJson(form, "rules");
@@ -112,6 +119,23 @@ export async function spcAction(_previous: FormState, form: FormData): Promise<F
           subgroupSize: optionalNumber(form, "subgroupSize"),
         });
         success = "spc.evaluationSaved";
+        break;
+      }
+      case "attribute_subgroup": {
+        const countKind = field(form, "countKind");
+        if (countKind !== "nonconforming" && countKind !== "nonconformities")
+          throw new ServiceError("spc_invalid_attribute_subgroup", 400);
+        const result = await ingestAttributeSubgroup(db, actor, {
+          characteristicId: uuid(form, "characteristicId"),
+          instrumentId: uuid(form, "instrumentId"),
+          countKind,
+          count: optionalNumber(form, "count") ?? Number.NaN,
+          sampleSize: optionalNumber(form, "sampleSize") ?? Number.NaN,
+          lot: field(form, "lot"),
+          measuredAt: field(form, "measuredAt"),
+          clientMutationId: field(form, "clientMutationId"),
+        });
+        success = result.duplicate ? "spc.duplicateMeasurement" : "spc.attributeSaved";
         break;
       }
       case "capability": {

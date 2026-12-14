@@ -702,3 +702,11 @@ export function calculateNormality(input: { values: number[] }) {
     conclusion: "unvalidated" as const,
   };
 }
+export {
+  type AttributeChartKind,
+  type AttributeObservation,
+  attributeChartKinds,
+  attributeCountKind,
+  calculateAttributeChart,
+  isAttributeChartKind,
+} from "./spc-attributes";

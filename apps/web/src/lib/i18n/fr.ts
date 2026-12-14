@@ -287,6 +287,24 @@ export const fr = {
   "spc.chartKind": "Type de carte",
   "spc.chartKind.xbar_r": "X-bar / R",
   "spc.chartKind.xbar_s": "X̄ / S",
+  "spc.chartKind.p": "p · proportion d’unités non conformes",
+  "spc.chartKind.np": "np · nombre d’unités non conformes",
+  "spc.chartKind.c": "c · nombre de non-conformités",
+  "spc.chartKind.u": "u · non-conformités par unité",
+  "spc.attributeGroups": "Comptages par sous-groupe",
+  "spc.attributeKind": "Type de comptage",
+  "spc.nonconforming": "Unités non conformes",
+  "spc.nonconformities": "Non-conformités",
+  "spc.attributeCount": "Nombre relevé",
+  "spc.inspectedUnits": "Unités inspectées",
+  "spc.attributeSave": "Enregistrer un sous-groupe",
+  "spc.attributeSaved": "Sous-groupe enregistré.",
+  "spc.attributeHelp":
+    "Les cartes np et c exigent une taille constante. Pour c et u, comptez toutes les non-conformités sur des unités aux opportunités comparables.",
+  "spc.exploratoryControlLimits":
+    "Limites de contrôle calculées à partir des sous-groupes sélectionnés.",
+  "errors.spc_invalid_attribute_subgroup":
+    "Vérifiez le type, le nombre et les tailles des sous-groupes. Les cartes np et c exigent une taille constante.",
   "spc.chartKind.individuals": "Individus (X-MR)",
   "spc.provenance": "Provenance",
   "spc.constants": "Constantes",
@@ -302,7 +320,7 @@ export const fr = {
   "spc.markValidatedHelp": "Attestation métier externe ; aucune vérification automatique.",
   "spc.constantsJson": "Constantes (JSON)",
   "spc.constantsJsonHelp":
-    "Renseignez a2, d2, d3 et d4 pour X̄/R, c4, subgroupSize et sigmaMultiplier pour X̄/S, ou e2, d2, d3 et d4 pour les individus.",
+    "Renseignez a2, d2, d3 et d4 pour X̄/R, c4, subgroupSize et sigmaMultiplier pour X̄/S, e2, d2, d3 et d4 pour I-MR, ou sigmaMultiplier pour p, np, c et u.",
   "spc.constantsPlaceholder": '{"a2":…, "d2":…, "d3":…, "d4":…}',
   "spc.rulesJson": "Règles (JSON)",
   "spc.rulesJsonHelp":
