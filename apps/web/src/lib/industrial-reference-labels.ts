@@ -16,7 +16,7 @@ const labels = {
   administration: ["Administration", "Administration"],
   articles: ["Catalogue des articles", "Item catalogue"],
   specifications: ["Caractéristiques", "Characteristics"],
-  processes: ["Processus et gammes", "Processes and routings"],
+  processes: ["Processus et étapes 4M", "Processes and 4M steps"],
   clients: ["Clients industriels", "Industrial customers"],
   parties: ["Clients et fournisseurs", "Customers and suppliers"],
   customer: ["Client", "Customer"],

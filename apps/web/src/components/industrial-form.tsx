@@ -67,6 +67,11 @@ export function IndustrialForm({
     industrial_specification_document_invalid: tr("documentDecisionError"),
     industrial_task_conflict: tr("stale"),
     industrial_impact_conflict: tr("stale"),
+    apqp_draft_conflict: tr("stale"),
+    apqp_draft_incomplete:
+      locale === "fr"
+        ? "Enregistrez le code, le site et le modèle avant de créer le projet."
+        : "Save the code, site and template before creating the project.",
     industrial_task_member: tr("invalidScope"),
     industrial_applicability_dates_invalid: tr("invalidDate"),
     industrial_applicability_date_invalid: tr("invalidDate"),

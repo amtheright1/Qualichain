@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  type ExchangeCategory,
+  exchangeCategory,
+  industrialExchangeColumns,
+} from "@qualichain/validation";
 import { useActionState, useState } from "react";
 import { confirmImport, previewImport } from "@/actions/industrial-import";
 import type { Locale } from "@/lib/i18n/dictionaries";
@@ -10,6 +15,9 @@ const strings = {
     article: "Articles",
     customer: "Clients",
     supplier: "Fournisseurs",
+    family: "Familles",
+    unit: "Unités",
+    resource: "Moyens industriels",
     file: "Fichier Excel ou CSV",
     sheet: "Feuille (la première par défaut)",
     mapping: "Colonnes manuelles (0 pour ignorer)",
@@ -23,7 +31,9 @@ const strings = {
     ready: "Valide",
     duplicate: "Doublon dans le fichier",
     existing: "Code déjà utilisé",
-    mappingError: "Colonnes Code et Désignation requises",
+    mappingError: "Colonnes obligatoires manquantes",
+    parentCode: "Famille parente introuvable. Importez-la avant cet enfant.",
+    siteCode: "Recherchez le code exact d’un site actif dans Sites et moyens industriels.",
     cell: "Cellule non prise en charge (ex. formule)",
     error: "Impossible de traiter le fichier ou la sélection.",
     conflict: "L’aperçu est périmé ou une modification concurrente a empêché l’import.",
@@ -37,6 +47,9 @@ const strings = {
     article: "Items",
     customer: "Customers",
     supplier: "Suppliers",
+    family: "Families",
+    unit: "Units",
+    resource: "Industrial resources",
     file: "Excel or CSV file",
     sheet: "Worksheet (first by default)",
     mapping: "Manual columns (0 to skip)",
@@ -50,7 +63,9 @@ const strings = {
     ready: "Valid",
     duplicate: "Duplicate in file",
     existing: "Code already in use",
-    mappingError: "Code and name columns required",
+    mappingError: "Required columns missing",
+    parentCode: "Parent family not found. Import it before this child.",
+    siteCode: "Use the exact code of an active site from Sites and industrial resources.",
     cell: "Unsupported cell (e.g. formula)",
     error: "The file or selected rows could not be processed.",
     conflict: "The preview is stale or a concurrent change prevented the import.",
@@ -63,12 +78,9 @@ const strings = {
 
 export function IndustrialImportForm({ locale }: { locale: Locale }) {
   const tr = strings[locale];
-  const [category, setCategory] = useState("article");
+  const [category, setCategory] = useState<ExchangeCategory>("article");
   const [state, preview, pending] = useActionState(previewImport, {});
-  const mappingFields =
-    category === "article"
-      ? "code, name, description, itemType"
-      : "code, name, sector, country, externalReference";
+  const mappingFields = industrialExchangeColumns[category];
   return (
     <div className="stack">
       <form className="form" action={preview}>
@@ -77,11 +89,13 @@ export function IndustrialImportForm({ locale }: { locale: Locale }) {
           <select
             name="category"
             value={category}
-            onChange={(event) => setCategory(event.target.value)}
+            onChange={(event) => setCategory(exchangeCategory.parse(event.target.value))}
           >
-            <option value="article">{tr.article}</option>
-            <option value="customer">{tr.customer}</option>
-            <option value="supplier">{tr.supplier}</option>
+            {exchangeCategory.options.map((value) => (
+              <option key={value} value={value}>
+                {tr[value]}
+              </option>
+            ))}
           </select>
         </label>
         <label className="field">
@@ -94,8 +108,11 @@ export function IndustrialImportForm({ locale }: { locale: Locale }) {
         </label>
         <label className="field">
           <span>{tr.mapping}</span>
-          <input name="mapping" placeholder={category === "article" ? "1,2,3,4" : "1,2,3,4,5"} />
-          <small>{mappingFields}</small>
+          <input
+            name="mapping"
+            placeholder={mappingFields.map((_, index) => index + 1).join(",")}
+          />
+          <small>{mappingFields.join(", ")}</small>
         </label>
         <label>
           <input name="update" type="checkbox" disabled={category !== "article"} /> {tr.update}
@@ -151,6 +168,8 @@ function ImportConfirmation({
     cell: tr.cell,
     code: tr.code,
     name: tr.name,
+    parentCode: tr.parentCode,
+    siteCode: tr.siteCode,
   };
   return (
     <form className="form" action={action}>

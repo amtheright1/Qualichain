@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
+  characteristicClasses,
   industrialArticleReferences,
+  industrialCustomerClassifications,
   industrialCustomerRequirements,
   industrialFamilies,
   industrialParties,
@@ -9,6 +11,7 @@ import {
 import {
   industrialArticleDetailsSchema,
   industrialArticleReferenceSchema,
+  industrialCustomerClassificationSchema,
   industrialCustomerRequirementSchema,
   industrialFamilySchema,
   industrialPartyArchiveSchema,
@@ -357,6 +360,127 @@ export async function versionIndustrialCustomerRequirement(
         id,
         result: { id, version },
         metadata: { customerId: customer.id, code: values.code, version },
+      };
+    },
+  );
+}
+
+export async function listIndustrialCustomerClassifications(
+  db: DbExecutor,
+  actor: Actor,
+  customerId: string,
+) {
+  assertOrganizationReferencePermission(actor, "reference:read");
+  return db
+    .select({
+      id: industrialCustomerClassifications.id,
+      code: industrialCustomerClassifications.code,
+      label: industrialCustomerClassifications.label,
+      symbol: industrialCustomerClassifications.symbol,
+      classCode: characteristicClasses.code,
+      version: industrialCustomerClassifications.version,
+      requirementId: industrialCustomerClassifications.requirementId,
+    })
+    .from(industrialCustomerClassifications)
+    .innerJoin(
+      characteristicClasses,
+      and(
+        eq(characteristicClasses.tenantId, industrialCustomerClassifications.tenantId),
+        eq(characteristicClasses.id, industrialCustomerClassifications.classId),
+      ),
+    )
+    .where(
+      and(
+        eq(industrialCustomerClassifications.tenantId, actor.tenantId),
+        eq(industrialCustomerClassifications.customerId, customerId),
+      ),
+    )
+    .orderBy(
+      asc(industrialCustomerClassifications.code),
+      desc(industrialCustomerClassifications.version),
+    );
+}
+
+export async function versionIndustrialCustomerClassification(
+  db: DbExecutor,
+  actor: Actor,
+  raw: unknown,
+) {
+  assertOrganizationReferencePermission(actor, "reference:define");
+  const { expectedVersion, ...input } = industrialCustomerClassificationSchema.parse(raw);
+  return auditMutation(
+    db,
+    actor,
+    "reference.customer_classification_versioned",
+    "industrial_customer_classification",
+    async (tx) => {
+      const [customer] = await tx
+        .select({ id: industrialParties.id })
+        .from(industrialParties)
+        .where(
+          and(
+            eq(industrialParties.tenantId, actor.tenantId),
+            eq(industrialParties.id, input.customerId),
+            eq(industrialParties.kind, "customer"),
+            eq(industrialParties.status, "active"),
+          ),
+        )
+        .for("update");
+      if (!customer) throw new ServiceError("industrial_catalogue_reference", 404);
+      const [characteristicClass] = await tx
+        .select({ id: characteristicClasses.id })
+        .from(characteristicClasses)
+        .where(
+          and(
+            eq(characteristicClasses.tenantId, actor.tenantId),
+            eq(characteristicClasses.id, input.classId),
+            eq(characteristicClasses.isActive, true),
+          ),
+        )
+        .for("share");
+      if (!characteristicClass) throw new ServiceError("industrial_catalogue_reference", 404);
+      if (input.requirementId) {
+        const [requirement] = await tx
+          .select({ id: industrialCustomerRequirements.id })
+          .from(industrialCustomerRequirements)
+          .where(
+            and(
+              eq(industrialCustomerRequirements.tenantId, actor.tenantId),
+              eq(industrialCustomerRequirements.customerId, customer.id),
+              eq(industrialCustomerRequirements.id, input.requirementId),
+            ),
+          );
+        if (!requirement) throw new ServiceError("industrial_catalogue_reference", 404);
+      }
+      const [current] = await tx
+        .select({ version: industrialCustomerClassifications.version })
+        .from(industrialCustomerClassifications)
+        .where(
+          and(
+            eq(industrialCustomerClassifications.tenantId, actor.tenantId),
+            eq(industrialCustomerClassifications.customerId, customer.id),
+            eq(industrialCustomerClassifications.code, input.code),
+          ),
+        )
+        .orderBy(desc(industrialCustomerClassifications.version))
+        .limit(1);
+      if ((current?.version ?? 0) !== expectedVersion)
+        throw new ServiceError("industrial_catalogue_conflict", 409);
+      const id = randomUUID(),
+        version = expectedVersion + 1;
+      await tx
+        .insert(industrialCustomerClassifications)
+        .values({ ...input, id, tenantId: actor.tenantId, version, createdBy: actor.userId });
+      return {
+        id,
+        result: { id, version },
+        metadata: {
+          customerId: customer.id,
+          code: input.code,
+          version,
+          classId: input.classId,
+          requirementId: input.requirementId,
+        },
       };
     },
   );

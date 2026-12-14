@@ -3,6 +3,7 @@ import {
   auditEvents,
   characteristicClasses,
   characteristics,
+  industrialCustomerClassifications,
   industrialImpactDecisions,
   memberships,
   mobileWorkPackages,
@@ -11,6 +12,7 @@ import {
   productRevisions,
   products,
   projects,
+  projectTeamMembers,
   sites,
   tenantRoles,
   tenants,
@@ -20,7 +22,14 @@ import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { industrialAction } from "../actions/industrial-reference";
+import { getCoreToolReference } from "./core-tool-reference";
 import { createFmea } from "./fmea-services";
+import {
+  linkIndustrialArticleReference,
+  saveIndustrialParty,
+  versionIndustrialCustomerClassification,
+  versionIndustrialCustomerRequirement,
+} from "./industrial-catalogue";
 import { analyzeIndustrialSpecification, decideIndustrialImpact } from "./industrial-impact";
 import {
   archiveIndustrialArticle,
@@ -156,6 +165,117 @@ async function approve(org: Awaited<ReturnType<typeof organization>>, revisionId
 }
 
 describe("industrial reference foundations on a fresh database", () => {
+  it("pins a project specification and exposes customer classifications to authorized Core Tools", async () => {
+    const { db } = database;
+    const org = await organization("tool-reference");
+    const other = await organization("tool-foreign");
+    const draft = await createProductRevision(db, org.admin, {
+      productId: org.product.id,
+      revision: "A",
+      projectId: org.p1,
+      siteId: org.site1,
+    });
+    const characteristic = await createCharacteristic(db, org.admin, {
+      productRevisionId: draft.id,
+      classId: org.classId,
+      code: "SPEC-01",
+      name: "Largeur",
+      unit: "mm",
+    });
+    const context = await attachIndustrialRevision(db, org.admin, {
+      siteId: org.site1,
+      projectId: org.p1,
+      revisionId: draft.id,
+    });
+    const client = await saveIndustrialParty(db, org.admin, {
+      kind: "customer",
+      code: "CLIENT-01",
+      name: "Client autorisé",
+    });
+    const unrelated = await saveIndustrialParty(db, org.admin, {
+      kind: "customer",
+      code: "CLIENT-02",
+      name: "Autre client",
+    });
+    await linkIndustrialArticleReference(db, org.admin, {
+      productId: org.product.id,
+      partyId: client.id,
+      reference: "ARTICLE-01",
+    });
+    const requirement = await versionIndustrialCustomerRequirement(db, org.admin, {
+      customerId: client.id,
+      expectedVersion: 0,
+      code: "PC-01",
+      module: "spc",
+      title: "Suivi coté",
+      content: "Exigence de démonstration",
+    });
+    const classification = {
+      customerId: client.id,
+      expectedVersion: 0,
+      code: "SPECIAL-01",
+      classId: org.classId,
+      label: "Sécurité client",
+      symbol: "S",
+      requirementId: requirement.id,
+    };
+    const first = await versionIndustrialCustomerClassification(db, org.admin, classification);
+    const second = await versionIndustrialCustomerClassification(db, org.admin, {
+      ...classification,
+      expectedVersion: 1,
+      symbol: "S2",
+    });
+    await expect(
+      versionIndustrialCustomerClassification(db, org.admin, classification),
+    ).rejects.toMatchObject({ code: "industrial_catalogue_conflict" });
+    await expect(
+      versionIndustrialCustomerClassification(db, org.admin, {
+        ...classification,
+        customerId: unrelated.id,
+      }),
+    ).rejects.toMatchObject({ code: "industrial_catalogue_reference" });
+    await expect(
+      db
+        .update(industrialCustomerClassifications)
+        .set({ symbol: "D" })
+        .where(eq(industrialCustomerClassifications.id, first.id)),
+    ).rejects.toThrow();
+    const input = { projectId: org.p1, contextId: context.id, customerId: client.id };
+    for (const module of ["apqp", "fmea", "control_plan", "msa", "ppap"] as const) {
+      const snapshot = await getCoreToolReference(db, org.admin, { ...input, module });
+      expect(snapshot.specifications.map((row) => row.id)).toEqual([characteristic.id]);
+      expect(snapshot.classifications).toMatchObject([
+        { id: second.id, version: 2, symbol: "S2", requirementId: requirement.id },
+      ]);
+      expect(snapshot.requirements).toHaveLength(0);
+    }
+    const [qualityMembership] = await db
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(eq(memberships.userId, org.quality.userId));
+    if (!qualityMembership) throw new Error("Missing quality membership");
+    await db.insert(projectTeamMembers).values({
+      id: randomUUID(),
+      tenantId: org.tenantId,
+      projectId: org.p1,
+      membershipId: qualityMembership.id,
+    });
+    const spc = await getCoreToolReference(
+      db,
+      { ...org.quality, organizationPermissions: referencePermissions },
+      { ...input, module: "spc" },
+    );
+    expect(spc.requirements).toMatchObject([{ id: requirement.id, version: 1 }]);
+    await expect(
+      getCoreToolReference(db, other.admin, { ...input, module: "ppap" }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      getCoreToolReference(db, org.admin, { ...input, projectId: org.p2, module: "apqp" }),
+    ).rejects.toMatchObject({ code: "invalid_revision_context" });
+    await expect(
+      getCoreToolReference(db, org.admin, { ...input, customerId: unrelated.id, module: "apqp" }),
+    ).rejects.toMatchObject({ status: 404 });
+  });
   it("finds exact project and mobile dependencies of the prior specification and records a justified decision", async () => {
     const { db } = database;
     const org = await organization("mega-impact");

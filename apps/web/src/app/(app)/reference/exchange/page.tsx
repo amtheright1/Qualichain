@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { IndustrialImportForm } from "@/components/industrial-import-form";
 import { AccessDenied, Card, PageHeader } from "@/components/ui";
 import { formatDate } from "@/lib/format";
@@ -29,7 +28,8 @@ export default async function IndustrialExchangePage() {
       ? {
           import: "Importer",
           template: "Modèle",
-          catalogue: "Exporter",
+          catalogue: "Exporter en Excel",
+          pdf: "Exporter en PDF",
           sample: "Exemple de recette",
           history: "Historique personnel",
           draft: "Aperçu",
@@ -38,7 +38,8 @@ export default async function IndustrialExchangePage() {
       : {
           import: "Import",
           template: "Template",
-          catalogue: "Export",
+          catalogue: "Export to Excel",
+          pdf: "Export to PDF",
           sample: "Test workbook",
           history: "Personal history",
           draft: "Preview",
@@ -48,6 +49,9 @@ export default async function IndustrialExchangePage() {
     article: tr("articles"),
     customer: tr("customer"),
     supplier: tr("supplier"),
+    family: tr("families"),
+    unit: tr("units"),
+    resource: tr("means"),
   };
   return (
     <>
@@ -60,14 +64,20 @@ export default async function IndustrialExchangePage() {
               <li key={key}>
                 <strong>{label}</strong>
                 {(["template", "sample", "catalogue"] as const).map((mode) => (
-                  <Link
+                  <a
                     className="btn btn-secondary"
                     key={mode}
                     href={`/api/industrial-exchange?category=${key}&mode=${mode}`}
                   >
                     {labels[mode]}
-                  </Link>
+                  </a>
                 ))}
+                <a
+                  className="btn btn-secondary"
+                  href={`/api/industrial-exchange?category=${key}&mode=catalogue&format=pdf`}
+                >
+                  {labels.pdf}
+                </a>
               </li>
             ))}
           </ul>

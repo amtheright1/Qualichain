@@ -14,11 +14,14 @@ import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  activateApqpProjectDraft,
   createProjectFromTemplate,
   getApqpProject,
+  getApqpProjectDraft,
   listApqpProjects,
   listApqpTemplates,
   recordProjectGateReview,
+  saveApqpProjectDraft,
   setProjectPhaseStatus,
   updateProjectDeliverable,
   updateProjectPhaseSchedule,
@@ -158,6 +161,60 @@ afterAll(async () => {
 });
 
 describe("APQP project lifecycle", () => {
+  it("keeps incomplete drafts private and activates a complete revision exactly once", async () => {
+    const fixture = await createFixture("apqp-draft");
+    const other = await createFixture("foreign-apqp-draft");
+    const manager = actor(fixture, fixture.managerId, "project_manager", fixture.siteId);
+    const foreign = actor(other, other.managerId, "project_manager", other.siteId);
+    const draft = await saveApqpProjectDraft(db, manager, { name: "Caractériser le périmètre" });
+    expect(draft).toMatchObject({
+      siteId: fixture.siteId,
+      templateId: null,
+      code: null,
+      revision: 1,
+    });
+    expect(await listApqpProjects(db, manager)).toEqual([]);
+    expect(await getApqpProjectDraft(db, foreign, draft.id)).toBeNull();
+    await expect(
+      activateApqpProjectDraft(db, foreign, { id: draft.id, expectedRevision: 1 }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      activateApqpProjectDraft(db, manager, { id: draft.id, expectedRevision: 1 }),
+    ).rejects.toMatchObject({ code: "apqp_draft_incomplete" });
+    const [template] = await listApqpTemplates(db, manager);
+    const complete = {
+      id: draft.id,
+      expectedRevision: 1,
+      name: draft.name,
+      code: "DRAFT-01",
+      templateId: template?.id,
+    };
+    await expect(
+      saveApqpProjectDraft(db, manager, { ...complete, siteId: other.siteId }),
+    ).rejects.toMatchObject({ code: "invalid_site" });
+    const saved = await saveApqpProjectDraft(db, manager, complete);
+    await expect(saveApqpProjectDraft(db, manager, complete)).rejects.toMatchObject({
+      code: "apqp_draft_conflict",
+    });
+    await expect(
+      activateApqpProjectDraft(db, manager, { id: draft.id, expectedRevision: 1 }),
+    ).rejects.toMatchObject({ code: "apqp_draft_conflict" });
+    const projectId = await activateApqpProjectDraft(db, manager, {
+      id: draft.id,
+      expectedRevision: saved.revision,
+    });
+    expect(
+      await activateApqpProjectDraft(db, manager, {
+        id: draft.id,
+        expectedRevision: saved.revision,
+      }),
+    ).toBe(projectId);
+    expect((await getApqpProject(db, manager, projectId))?.phases).toHaveLength(5);
+    expect(await listApqpProjects(db, manager)).toHaveLength(1);
+    await expect(
+      saveApqpProjectDraft(db, manager, { ...complete, expectedRevision: saved.revision }),
+    ).rejects.toMatchObject({ code: "apqp_draft_conflict" });
+  });
   it("creates a five-phase project from a tenant demo template with a scoped team and deliverables", async () => {
     const fixture = await createFixture("apqp-create");
     const manager = actor(fixture, fixture.managerId, "project_manager", fixture.siteId);

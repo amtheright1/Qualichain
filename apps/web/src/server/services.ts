@@ -53,7 +53,7 @@ import { allowAuthAttempt } from "./auth-rate-limit";
 
 export type DbExecutor = Pick<
   Database,
-  "select" | "selectDistinct" | "insert" | "update" | "delete" | "transaction"
+  "select" | "selectDistinct" | "selectDistinctOn" | "insert" | "update" | "delete" | "transaction"
 >;
 
 export type Actor = {

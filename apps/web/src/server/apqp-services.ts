@@ -6,6 +6,7 @@ import type {
   ProjectPhaseStatus,
 } from "@qualichain/db/schema";
 import {
+  apqpProjectDrafts,
   apqpProjectTemplates,
   apqpTemplateDeliverables,
   apqpTemplatePhases,
@@ -32,6 +33,11 @@ import type {
   ProjectGateReviewInput,
   ProjectPhaseScheduleInput,
   ProjectPhaseStatusInput,
+} from "@qualichain/validation";
+import {
+  activateApqpProjectDraftSchema,
+  createApqpProjectSchema,
+  saveApqpProjectDraftSchema,
 } from "@qualichain/validation";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { scopedProjectIds } from "./project-role-access";
@@ -158,18 +164,19 @@ export async function withAudit<T>(
   });
 }
 
+function activeProjectSiteScope(actor: Actor) {
+  return and(
+    eq(sites.tenantId, actor.tenantId),
+    eq(sites.status, "active"),
+    actor.siteId ? eq(sites.id, actor.siteId) : undefined,
+  );
+}
+
 async function assertSite(db: DbExecutor, actor: Actor, siteId: string): Promise<void> {
   const [site] = await db
     .select({ id: sites.id })
     .from(sites)
-    .where(
-      and(
-        eq(sites.id, siteId),
-        eq(sites.tenantId, actor.tenantId),
-        eq(sites.status, "active"),
-        ...(actor.siteId ? [eq(sites.id, actor.siteId)] : []),
-      ),
-    )
+    .where(and(eq(sites.id, siteId), activeProjectSiteScope(actor)))
     .limit(1);
   if (!site) {
     throw new ServiceError("invalid_site", 400);
@@ -785,6 +792,142 @@ export async function createProjectFromTemplate(
     throw error;
   }
   return { id: projectId, code };
+}
+
+function projectDraftScope(actor: Actor) {
+  if (actor.industrialAccess === false) throw new ServiceError("forbidden", 403);
+  assertPermission(actor, "apqp:manage");
+  return and(
+    eq(apqpProjectDrafts.tenantId, actor.tenantId),
+    eq(apqpProjectDrafts.ownerUserId, actor.userId),
+    actor.siteId ? eq(apqpProjectDrafts.siteId, actor.siteId) : undefined,
+  );
+}
+
+export async function listApqpProjectDrafts(db: DbExecutor, actor: Actor) {
+  return db
+    .select()
+    .from(apqpProjectDrafts)
+    .where(and(projectDraftScope(actor), isNull(apqpProjectDrafts.activatedProjectId)))
+    .orderBy(desc(apqpProjectDrafts.updatedAt))
+    .limit(50);
+}
+
+export async function listApqpDraftSites(db: DbExecutor, actor: Actor) {
+  projectDraftScope(actor);
+  return db
+    .select({ id: sites.id, code: sites.code, name: sites.name })
+    .from(sites)
+    .where(activeProjectSiteScope(actor))
+    .orderBy(asc(sites.code));
+}
+
+export async function getApqpProjectDraft(db: DbExecutor, actor: Actor, id: string) {
+  const [row] = await db
+    .select()
+    .from(apqpProjectDrafts)
+    .where(and(projectDraftScope(actor), eq(apqpProjectDrafts.id, id)))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function saveApqpProjectDraft(db: DbExecutor, actor: Actor, raw: unknown) {
+  const scope = projectDraftScope(actor);
+  const input = saveApqpProjectDraftSchema.parse(raw);
+  const siteId = input.siteId ?? actor.siteId;
+  const { id, expectedRevision, name, notes } = input;
+  return db.transaction(async (tx) => {
+    if (siteId) await assertSite(tx, actor, siteId);
+    if (input.templateId) {
+      const [template] = await tx
+        .select({ id: apqpProjectTemplates.id })
+        .from(apqpProjectTemplates)
+        .where(
+          and(
+            eq(apqpProjectTemplates.id, input.templateId),
+            eq(apqpProjectTemplates.tenantId, actor.tenantId),
+            eq(apqpProjectTemplates.isActive, true),
+          ),
+        );
+      if (!template) throw new ServiceError("invalid_apqp_template", 400);
+    }
+    const values = {
+      name,
+      notes,
+      siteId,
+      code: input.code ?? null,
+      templateId: input.templateId ?? null,
+    };
+    const [row] =
+      id && expectedRevision !== undefined
+        ? await tx
+            .update(apqpProjectDrafts)
+            .set({ ...values, revision: expectedRevision + 1, updatedAt: new Date() })
+            .where(
+              and(
+                scope,
+                eq(apqpProjectDrafts.id, id),
+                eq(apqpProjectDrafts.revision, expectedRevision),
+                isNull(apqpProjectDrafts.activatedProjectId),
+              ),
+            )
+            .returning()
+        : await tx
+            .insert(apqpProjectDrafts)
+            .values({
+              ...values,
+              id: randomUUID(),
+              tenantId: actor.tenantId,
+              ownerUserId: actor.userId,
+            })
+            .returning();
+    if (!row) throw new ServiceError("apqp_draft_conflict", 409);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: id ? "apqp.draft.updated" : "apqp.draft.created",
+      entityType: "apqp_project_draft",
+      entityId: row.id,
+      metadata: {
+        revision: row.revision,
+        siteId: row.siteId,
+        templateId: row.templateId,
+        code: row.code,
+      },
+    });
+    return row;
+  });
+}
+
+export async function activateApqpProjectDraft(db: DbExecutor, actor: Actor, raw: unknown) {
+  const scope = projectDraftScope(actor);
+  const { id, expectedRevision } = activateApqpProjectDraftSchema.parse(raw);
+  return db.transaction(async (tx) => {
+    const [draft] = await tx
+      .select()
+      .from(apqpProjectDrafts)
+      .where(and(scope, eq(apqpProjectDrafts.id, id)))
+      .for("update");
+    if (!draft) throw new ServiceError("apqp_draft_conflict", 404);
+    if (draft.activatedProjectId) return draft.activatedProjectId;
+    if (draft.revision !== expectedRevision) throw new ServiceError("apqp_draft_conflict", 409);
+    const data = createApqpProjectSchema.safeParse(draft);
+    if (!data.success) throw new ServiceError("apqp_draft_incomplete", 400);
+    const project = await createProjectFromTemplate(tx, actor, data.data);
+    await tx
+      .update(apqpProjectDrafts)
+      .set({ activatedProjectId: project.id, updatedAt: new Date() })
+      .where(and(scope, eq(apqpProjectDrafts.id, id)));
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "apqp.draft.activated",
+      entityType: "apqp_project_draft",
+      entityId: id,
+      metadata: { projectId: project.id, revision: draft.revision },
+    });
+    return project.id;
+  });
 }
 
 export async function initializeProjectFromTemplate(

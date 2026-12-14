@@ -47,3 +47,19 @@ export const industrialCustomerRequirementSchema = z.object({
   content: z.string().trim().min(1).max(4000),
   sourceReference: optionalText,
 });
+
+export const industrialCustomerClassificationSchema = industrialCustomerRequirementSchema
+  .pick({ customerId: true, code: true, expectedVersion: true })
+  .extend({
+    classId: z.uuid(),
+    label: name,
+    symbol: z.string().trim().min(1).max(24).optional(),
+    requirementId: z.uuid().optional(),
+  });
+
+export const coreToolReferenceContextSchema = z.object({
+  projectId: z.uuid(),
+  contextId: z.uuid(),
+  module: z.enum(["apqp", "fmea", "control_plan", "msa", "spc", "ppap"]),
+  customerId: z.uuid().optional(),
+});

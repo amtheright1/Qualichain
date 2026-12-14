@@ -49,6 +49,9 @@ export const industrialRoutingEdgeSchema = industrialRoutingChangeSchema.extend(
   kind: z.enum(["sequence", "decision", "parallel", "rework"]),
   label: z.string().trim().max(200).optional(),
 });
+export const industrialRoutingEdgeRemovalSchema = industrialRoutingChangeSchema.extend({
+  edgeId: z.uuid(),
+});
 export const industrialOperationUseSchema = industrialRoutingChangeSchema.extend({
   operationId: z.uuid(),
   type: z.enum(["resource", "instrument", "specification", "document", "bom"]),

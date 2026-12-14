@@ -35,9 +35,16 @@ export async function confirmImport(previous: ImportState, data: FormData): Prom
       id: data.get("id"),
       numbers: data.getAll("rows"),
     });
-    revalidatePath("/reference/exchange");
-    revalidatePath("/reference/articles");
-    revalidatePath("/reference/parties");
+    for (const path of [
+      "/reference",
+      "/reference/exchange",
+      "/reference/articles",
+      "/reference/parties",
+      "/reference/units",
+      "/reference/resources",
+    ]) {
+      revalidatePath(path);
+    }
     return { imported };
   } catch (error) {
     return {

@@ -12,6 +12,7 @@ import {
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { FormState } from "../lib/form-state";
+import { activateApqpProjectDraft, saveApqpProjectDraft } from "../server/apqp-services";
 import { MAX_ATTACHMENT_BYTES } from "../server/attachment-storage";
 import {
   createIndustrialBom,
@@ -25,6 +26,7 @@ import {
   linkIndustrialArticleReference,
   saveIndustrialArticleDetails,
   saveIndustrialParty,
+  versionIndustrialCustomerClassification,
   versionIndustrialCustomerRequirement,
 } from "../server/industrial-catalogue";
 import {
@@ -49,6 +51,7 @@ import {
   createIndustrialResource,
   createIndustrialRouting,
   linkIndustrialRoutingEdge,
+  removeIndustrialRoutingEdge,
   saveIndustrialRoutingOperation,
   sealIndustrialRouting,
 } from "../server/industrial-routing";
@@ -81,6 +84,7 @@ export type IndustrialOperation =
   | "articleDetails"
   | "articleReference"
   | "customerRequirement"
+  | "customerClassification"
   | "bomCreate"
   | "bomLine"
   | "bomRemove"
@@ -96,6 +100,7 @@ export type IndustrialOperation =
   | "routingCreate"
   | "routingOperation"
   | "routingEdge"
+  | "routingEdgeRemove"
   | "routingUse"
   | "routingSeal"
   | "unitCreate"
@@ -103,6 +108,8 @@ export type IndustrialOperation =
   | "workTask"
   | "workDecision"
   | "impactDecision"
+  | "apqpDraftSave"
+  | "apqpDraftActivate"
   | "influence";
 
 export async function industrialAction(
@@ -120,6 +127,23 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "apqpDraftSave": {
+        const draft = await saveApqpProjectDraft(db, actor, values);
+        revalidatePath("/apqp");
+        revalidatePath(`/apqp/drafts/${draft.id}`);
+        if (!values.id) {
+          destination = `/apqp/drafts/${draft.id}`;
+          break;
+        }
+        return { success: "saved" };
+      }
+      case "apqpDraftActivate": {
+        const id = await activateApqpProjectDraft(db, actor, values);
+        revalidatePath("/apqp");
+        revalidatePath("/dashboard");
+        destination = `/apqp/projects/${id}`;
+        break;
+      }
       case "impactDecision": {
         const decision = await decideIndustrialImpact(db, actor, values);
         revalidatePath(`/reference/characteristics/${decision.successorId}/impact`);
@@ -168,6 +192,9 @@ export async function industrialAction(
         break;
       case "routingEdge":
         await linkIndustrialRoutingEdge(db, actor, values);
+        break;
+      case "routingEdgeRemove":
+        await removeIndustrialRoutingEdge(db, actor, values);
         break;
       case "routingUse": {
         const [type, targetId] = values.target?.split(":") ?? [];
@@ -234,6 +261,9 @@ export async function industrialAction(
         break;
       case "customerRequirement":
         await versionIndustrialCustomerRequirement(db, actor, values);
+        break;
+      case "customerClassification":
+        await versionIndustrialCustomerClassification(db, actor, values);
         break;
       case "product": {
         if (actor.siteId) return { error: "forbidden" };

@@ -5,8 +5,12 @@ import { formatDateTime } from "@/lib/format";
 import { getLocale } from "@/lib/i18n";
 import { industrialLabels } from "@/lib/industrial-reference-labels";
 import { UUID_PATTERN } from "@/lib/reference-workspace";
-import { getIndustrialParty } from "@/server/industrial-catalogue";
+import {
+  getIndustrialParty,
+  listIndustrialCustomerClassifications,
+} from "@/server/industrial-catalogue";
 import { hasOrganizationReferencePermission } from "@/server/industrial-reference";
+import { listCharacteristicClasses } from "@/server/reference-services";
 import { requireRequestContext } from "@/server/session";
 import { ReferenceBreadcrumb } from "../../industrial-ui";
 import { partyFields } from "../party-fields";
@@ -25,6 +29,11 @@ export default async function PartyPage({ params }: { params: Promise<{ id: stri
     party.status === "active" && hasOrganizationReferencePermission(actor, "reference:define");
   const archive =
     party.status === "active" && hasOrganizationReferencePermission(actor, "reference:archive");
+  const [classifications, classes] = await Promise.all([
+    party.kind === "customer" ? listIndustrialCustomerClassifications(db, actor, id) : [],
+    party.kind === "customer" && define ? listCharacteristicClasses(db, actor) : [],
+  ]);
+  const fr = locale === "fr";
   const hidden = {
     id,
     kind: party.kind,
@@ -146,6 +155,83 @@ export default async function PartyPage({ params }: { params: Promise<{ id: stri
                       {formatDateTime(locale, item.createdAt)}
                       {item.sourceReference && ` · ${item.sourceReference}`}
                     </small>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState title={tr("noRows")} />
+            )}
+          </Card>
+        )}
+        {party.kind === "customer" && (
+          <Card
+            title={
+              fr ? "Classifications spécifiques du client" : "Customer-specific classifications"
+            }
+            actions={
+              define && (
+                <IndustrialPanel
+                  title={
+                    fr ? "Nouvelle classification ou version" : "New classification or version"
+                  }
+                  locale={locale}
+                >
+                  <IndustrialForm
+                    operation="customerClassification"
+                    locale={locale}
+                    hidden={{ customerId: id }}
+                    fields={[
+                      { name: "code", label: tr("code"), required: true },
+                      { name: "label", label: tr("designation"), required: true },
+                      {
+                        name: "expectedVersion",
+                        label: tr("currentVersion"),
+                        type: "number",
+                        required: true,
+                        initial: "0",
+                        min: "0",
+                      },
+                      {
+                        name: "classId",
+                        label: tr("classification"),
+                        type: "select",
+                        required: true,
+                        options: classes
+                          .filter((row) => row.isActive)
+                          .map((row) => ({ value: row.id, label: `${row.code} · ${row.label}` })),
+                      },
+                      { name: "symbol", label: fr ? "Symbole client" : "Customer symbol" },
+                      {
+                        name: "requirementId",
+                        label: tr("requirementText"),
+                        type: "select",
+                        options: requirements.map((row) => ({
+                          value: row.id,
+                          label: `${row.code} · V${row.version} · ${row.title}`,
+                        })),
+                      },
+                    ]}
+                  />
+                </IndustrialPanel>
+              )
+            }
+          >
+            {classifications.length ? (
+              <ul className="reference-list">
+                {classifications.map((row) => (
+                  <li className="reference-item" key={row.id}>
+                    <strong>
+                      {row.code} · V{row.version} · {row.label}
+                    </strong>{" "}
+                    <Badge>{row.classCode}</Badge> {row.symbol}
+                    {requirements.find((requirement) => requirement.id === row.requirementId) && (
+                      <p>
+                        {
+                          requirements.find((requirement) => requirement.id === row.requirementId)
+                            ?.title
+                        }
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>

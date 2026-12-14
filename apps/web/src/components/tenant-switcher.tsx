@@ -1,5 +1,3 @@
-"use client";
-
 import { switchTenantAction } from "@/actions/auth";
 
 export type TenantOption = {
@@ -25,7 +23,7 @@ export function TenantSwitcher({
 }) {
   if (memberships.length < 2) {
     return (
-      <div className="tenant-chip" title={label}>
+      <div className="tenant-chip">
         <span className="tenant-chip-label">{label}</span>
         <strong>{tenantName}</strong>
       </div>
@@ -33,26 +31,25 @@ export function TenantSwitcher({
   }
 
   return (
-    <form action={switchTenantAction} className="tenant-switcher">
-      <label className="sr-only" htmlFor="tenantId">
-        {label}
-      </label>
-      <select
-        id="tenantId"
-        name="tenantId"
-        defaultValue={currentTenantId}
-        onChange={(event) => event.currentTarget.form?.requestSubmit()}
-        aria-label={label}
-      >
+    <details className="tenant-switcher">
+      <summary className="tenant-chip">
+        <span className="tenant-chip-label">{label}</span>
+        <strong>{tenantName}</strong>
+      </summary>
+      <form action={switchTenantAction} className="tenant-switcher-menu" aria-label={switchLabel}>
         {memberships.map((membership) => (
-          <option key={membership.tenantId} value={membership.tenantId}>
+          <button
+            type="submit"
+            className="btn btn-ghost"
+            key={membership.tenantId}
+            name="tenantId"
+            value={membership.tenantId}
+            disabled={membership.tenantId === currentTenantId}
+          >
             {membership.tenantName} · {membership.siteName ?? globalScopeLabel}
-          </option>
+          </button>
         ))}
-      </select>
-      <button type="submit" className="sr-only">
-        {switchLabel}
-      </button>
-    </form>
+      </form>
+    </details>
   );
 }

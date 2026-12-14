@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { products, tenants, users } from "@qualichain/db/schema";
+import { industrialResources, products, sites, tenants, users } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
 import ExcelJS from "exceljs";
+import { PDFDocument } from "pdf-lib";
 import { expect, it } from "vitest";
 import {
   confirmIndustrialImport,
@@ -105,6 +106,69 @@ it("previews Excel and CSV, rejects formulas and duplicates, and confirms a batc
     expect(exported.rows[1]?.values).toEqual(["CMP-01", "Changement concurrent", "", "component"]);
     await expect(
       prepareIndustrialImport(db, { ...actor, siteId: randomUUID() }, csv, { category: "article" }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+
+    const siteId = randomUUID();
+    await db.insert(sites).values([
+      { id: siteId, tenantId, code: "OWN", name: "Atelier du tenant" },
+      { id: randomUUID(), tenantId: outsiderId, code: "FOREIGN", name: "Autre organisation" },
+      { id: randomUUID(), tenantId, code: "ARCHIVED", name: "Site archivé", status: "archived" },
+    ]);
+    const equipment = new File(
+      [
+        "code;name;siteCode;kind\nEQ-01;Presse;OWN;machine\nEQ-02;Autre;FOREIGN;tool\nEQ-03;Retiré;ARCHIVED;tool",
+      ],
+      "equipment.csv",
+    );
+    const previewEquipment = await prepareIndustrialImport(db, actor, equipment, {
+      category: "resource",
+    });
+    expect(previewEquipment.preview.rows.map((row) => row.errors)).toEqual([
+      [],
+      ["siteCode"],
+      ["siteCode"],
+    ]);
+    await confirmIndustrialImport(db, actor, { id: previewEquipment.id, numbers: [2] });
+    expect(await db.select().from(industrialResources)).toMatchObject([
+      { tenantId, siteId, code: "EQ-01" },
+    ]);
+    const root = await prepareIndustrialImport(
+      db,
+      actor,
+      new File(["code,name\nROOT,Famille"], "family.csv"),
+      { category: "family" },
+    );
+    await confirmIndustrialImport(db, actor, { id: root.id, numbers: [2] });
+    const children = await prepareIndustrialImport(
+      db,
+      actor,
+      new File(["code,name,parentCode\nCHILD,Enfant,ROOT\nBAD,Orphelin,UNKNOWN"], "family.csv"),
+      { category: "family" },
+    );
+    expect(children.preview.rows.map((row) => row.errors)).toEqual([[], ["parentCode"]]);
+    await confirmIndustrialImport(db, actor, { id: children.id, numbers: [2] });
+    const families = await exportIndustrialCatalogue(db, actor, "family", "catalogue");
+    expect((await readIndustrialSpreadsheet("export.xlsx", families)).rows[1]?.values).toEqual([
+      "CHILD",
+      "Enfant",
+      "ROOT",
+    ]);
+    const units = await prepareIndustrialImport(
+      db,
+      actor,
+      new File(["code;symbol;dimension;scaleToBase\nCM;cm;LENGTH;0,01"], "units.csv"),
+      { category: "unit" },
+    );
+    await confirmIndustrialImport(db, actor, { id: units.id, numbers: [2] });
+    expect(
+      (
+        await PDFDocument.load(
+          await exportIndustrialCatalogue(db, actor, "unit", "catalogue", "pdf"),
+        )
+      ).getTitle(),
+    ).toBe("QualiChain · Unités");
+    await expect(
+      exportIndustrialCatalogue(db, { ...actor, siteId }, "resource", "catalogue", "pdf"),
     ).rejects.toMatchObject({ code: "forbidden" });
   } finally {
     await client.close();

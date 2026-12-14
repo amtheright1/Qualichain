@@ -19,6 +19,23 @@ export const createApqpProjectSchema = z.object({
   teamMembershipIds: z.array(z.string().uuid("invalid_project_member")).max(40).default([]),
 });
 
+export const saveApqpProjectDraftSchema = createApqpProjectSchema
+  .omit({ teamMembershipIds: true })
+  .partial({ code: true, siteId: true, templateId: true })
+  .extend({
+    id: z.uuid().optional(),
+    expectedRevision: z.coerce.number().int().positive().optional(),
+    notes: z.string().trim().max(2000).default(""),
+  })
+  .refine((value) => Boolean(value.id) === Boolean(value.expectedRevision), {
+    message: "apqp_draft_conflict",
+  });
+
+export const activateApqpProjectDraftSchema = z.object({
+  id: z.uuid(),
+  expectedRevision: z.coerce.number().int().positive(),
+});
+
 export const initializeApqpProjectSchema = z.object({
   projectId: z.string().uuid("invalid_project"),
   templateId: z.string().uuid("invalid_apqp_template"),

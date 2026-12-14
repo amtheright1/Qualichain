@@ -1,7 +1,23 @@
 import { z } from "zod";
 
-export const exchangeCategory = z.enum(["article", "customer", "supplier"]);
+export const exchangeCategory = z.enum([
+  "article",
+  "customer",
+  "supplier",
+  "family",
+  "unit",
+  "resource",
+]);
 export type ExchangeCategory = z.infer<typeof exchangeCategory>;
+
+export const industrialExchangeColumns = {
+  article: ["code", "name", "description", "itemType"],
+  customer: ["code", "name", "sector", "country", "externalReference"],
+  supplier: ["code", "name", "sector", "country", "externalReference"],
+  family: ["code", "name", "parentCode"],
+  unit: ["code", "symbol", "dimension", "scaleToBase"],
+  resource: ["code", "name", "siteCode", "kind", "details"],
+} as const satisfies Record<ExchangeCategory, readonly string[]>;
 
 export const industrialImportPreviewSchema = z.object({
   category: exchangeCategory,

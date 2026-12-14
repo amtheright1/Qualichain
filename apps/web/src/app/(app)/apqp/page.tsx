@@ -3,7 +3,7 @@ import Link from "next/link";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { getProgramMetrics } from "@/server/apqp-risk-services";
-import { listApqpProjects, listApqpTemplates } from "@/server/apqp-services";
+import { listApqpProjectDrafts, listApqpProjects, listApqpTemplates } from "@/server/apqp-services";
 import { scopedProjectIds } from "@/server/project-role-access";
 import { listSites } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
@@ -25,10 +25,13 @@ export default async function ApqpProjectsPage() {
   }
 
   const canManage = hasPermission(context.actor.role, "apqp:manage");
-  const [projects, templates, metrics] = await Promise.all([
+  const [projects, templates, metrics, drafts] = await Promise.all([
     listApqpProjects(context.db, context.actor),
     legacyRead ? listApqpTemplates(context.db, context.actor) : Promise.resolve([]),
     legacyRead ? getProgramMetrics(context.db, context.actor) : Promise.resolve(null),
+    canManage && context.actor.industrialAccess !== false
+      ? listApqpProjectDrafts(context.db, context.actor)
+      : [],
   ]);
   const sites = canManage ? await listSites(context.db, context.actor) : [];
   const templateOptions = templates.map((template) => ({
@@ -43,7 +46,29 @@ export default async function ApqpProjectsPage() {
         eyebrow={t("nav.group.workspace")}
         title={t("apqp.title")}
         subtitle={t("apqp.subtitle")}
+        actions={
+          canManage &&
+          context.actor.industrialAccess !== false && (
+            <Link className="btn btn-secondary" href="/apqp/drafts/new">
+              {locale === "fr" ? "Préparer un projet" : "Prepare a project"}
+            </Link>
+          )
+        }
       />
+      {drafts.length > 0 && (
+        <Card title={locale === "fr" ? "Mes projets en préparation" : "My project drafts"}>
+          <ul className="reference-list">
+            {drafts.map((draft) => (
+              <li key={draft.id}>
+                <Link className="link" href={`/apqp/drafts/${draft.id}`}>
+                  {draft.name}
+                </Link>
+                {draft.code && <> · {draft.code}</>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       {metrics ? (
         <Card title={t("apqp.risks.metrics")}>
           <div className="metric-grid">

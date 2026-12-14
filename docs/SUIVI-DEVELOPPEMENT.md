@@ -1,0 +1,27 @@
+# Suivi du développement QualiChain
+
+Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`. Les validations des incréments précédents restent documentées dans les rapports et ne sont pas comptées comme des tests de la reprise.
+
+| Chantier | État | Résultat et suite |
+| --- | --- | --- |
+| 01 · Gouvernance | Livré | Organisation, sites, habilitations et délégation auditée. Voir le rapport du chantier 01. |
+| 02 · Référentiel | En cours | Compléments livrés au fil des lots. Voir le journal ci-dessous et le rapport 02. |
+| 03 · APQP | Socle existant | Création depuis un modèle, phases, livrables, jalons et risques. La clôture dépend du traitement des écarts APQP-01 à APQP-04. |
+| 04 · AMDEC | Socle existant | Chaînes, actions, versions et exports génériques. Modèles officiels soumis aux droits d’usage et aux modèles fournis. |
+| 05 · Plan de surveillance | Socle existant | Brouillons dérivés de PFMEA approuvées. L’intégration MSA/étalonnage/poste doit satisfaire D-14 avant toute publication. |
+| 06 · MSA | Socle existant | Parc, étalonnage et calculateurs. Vérification sur jeux de référence indépendants à consigner. |
+| 07 · SPC | Socle existant | Mesures, cartes et alertes. Familles de cartes et calculs restant à couvrir selon SPC-02 à SPC-05. |
+| 08 · PPAP | Socle existant | Checklist configurable, dossier et PSW applicatif. Données et modèles client à obtenir pour la recette normative. |
+
+## Reprise 02 · Accueil et échanges
+
+- TRA-01 et TRA-09. L’accueil distingue les processus et étapes 4M des gammes versionnées. Les compteurs reprennent les listes accessibles et distinguent les identités de gamme ou de nomenclature de leurs versions. Les cartes sans accès sont omises. L’en-tête de l’espace de travail défile avec la page et affiche le nom complet de l’organisation.
+- CA-01. La migration additive 0035 ouvre les imports Excel et CSV de familles, unités et moyens. La famille parente doit déjà exister dans l’entreprise. Un moyen cible le code d’un site actif de l’entreprise. L’aperçu identifie les références invalides. Les confirmations restent atomiques et leur résultat est idempotent.
+- Les catalogues des six catégories de la page Échanges sont téléchargeables en XLSX et PDF paginé. Les droits du référentiel restent vérifiés sur le téléchargement. Le PDF utilise le jeu de caractères WinAnsi. Le XLSX conserve les données Unicode.
+- Le logigramme de gamme s’appuie sur les opérations et transitions canoniques. Sur un brouillon, la sélection d’opérations renseigne une création de transition et chaque liaison peut être retirée sous verrou optimiste. Les versions figées utilisent le même affichage en consultation.
+- APQP-01 et CA-01. La migration 0036 ajoute un brouillon privé de préparation. Le projet apparaît dans la liste de travail après activation avec code, site et modèle, via la procédure existante de création des phases et livrables. Le brouillon activé est conservé et protégé.
+- TRA-08, APQP-04 et CA-02. La migration 0037 ajoute les classifications client versionnées, par classe canonique et exigence client exacte. Le contrat de lecture des six Core Tools vérifie la permission du module et le rattachement du contexte au projet. Les usages métier de ces références seront branchés par module.
+- Recette Edge sur `localhost:3120` avec une base fictive neuve. Contrôles de l’en-tête à nom long, du débordement mobile, des familles de compteurs, du téléchargement PDF, du logigramme et de l’activation d’un brouillon APQP. Le PDF exporté a été contrôlé visuellement avec Poppler.
+- Quatorze tests ciblés réussis sur cinq suites. Ils couvrent la restauration, le rejet de sites étrangers ou archivés, les parents de famille, les unités, les permissions d’export, la protection des versions de gamme, le brouillon privé et les rattachements du contrat Core Tools.
+
+**Prochaine action** · Ajouter le versionnement autonome des spécifications processus puis compléter les vues et l’édition en masse, les workflows et les notifications du chantier 02. Les profils et règles normatives à obtenir figurent dans `DECISIONS-ET-QUESTIONS.md`.

@@ -303,6 +303,20 @@ export const projects = pgTable(
   ],
 );
 
+export const apqpProjectDrafts = pgTable("apqp_project_drafts", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  ownerUserId: uuid("owner_user_id").notNull(),
+  siteId: uuid("site_id"),
+  templateId: uuid("template_id"),
+  code: text("code"),
+  name: text("name").notNull(),
+  notes: text("notes").notNull().default(""),
+  revision: integer("revision").notNull().default(1),
+  activatedProjectId: uuid("activated_project_id"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const projectTeamMembers = pgTable(
   "project_team_members",
   {
@@ -535,6 +549,20 @@ export const industrialCustomerRequirements = pgTable(
     }).onDelete("restrict"),
   ],
 );
+
+export const industrialCustomerClassifications = pgTable("industrial_customer_classifications", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  customerId: uuid("customer_id").notNull(),
+  classId: uuid("class_id").notNull(),
+  requirementId: uuid("requirement_id"),
+  code: text("code").notNull(),
+  label: text("label").notNull(),
+  symbol: text("symbol"),
+  version: integer("version").notNull(),
+  createdBy: uuid("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const industrialArticleReferences = pgTable(
   "industrial_article_references",
@@ -3022,7 +3050,9 @@ export const industrialImports = pgTable("industrial_imports", {
   tenantId: uuid("tenant_id").notNull(),
   actorUserId: uuid("actor_user_id").notNull(),
   digest: text("digest").notNull(),
-  category: text("category").$type<"article" | "customer" | "supplier">().notNull(),
+  category: text("category")
+    .$type<"article" | "customer" | "supplier" | "family" | "unit" | "resource">()
+    .notNull(),
   preview: jsonb("preview").notNull(),
   importedCount: integer("imported_count"),
   completedAt: timestamp("completed_at", { withTimezone: true }),

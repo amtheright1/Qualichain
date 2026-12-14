@@ -18,6 +18,7 @@ import {
   getIndustrialRouting,
   industrialDirectory,
   linkIndustrialRoutingEdge,
+  removeIndustrialRoutingEdge,
   saveIndustrialRoutingOperation,
   sealIndustrialRouting,
 } from "./industrial-routing";
@@ -156,7 +157,36 @@ it("builds versioned routings with relational transitions, site-bound means and 
       type: "instrument",
       targetId: instrumentId,
     });
-    await sealIndustrialRouting(db, actor, { routingVersionId: id, expectedLock: 5 });
+    const transition = (await getIndustrialRouting(db, actor, id))?.edges[0];
+    if (!transition) throw new Error("Missing routing edge");
+    await expect(
+      removeIndustrialRoutingEdge(db, actor, {
+        routingVersionId: id,
+        expectedLock: 5,
+        edgeId: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "industrial_routing_context" });
+    await removeIndustrialRoutingEdge(db, actor, {
+      routingVersionId: id,
+      expectedLock: 5,
+      edgeId: transition.id,
+    });
+    expect((await getIndustrialRouting(db, actor, id))?.edges).toEqual([]);
+    await linkIndustrialRoutingEdge(db, actor, {
+      routingVersionId: id,
+      expectedLock: 6,
+      kind: "sequence",
+      fromId: first.id,
+      toId: second.id,
+    });
+    await sealIndustrialRouting(db, actor, { routingVersionId: id, expectedLock: 7 });
+    await expect(
+      removeIndustrialRoutingEdge(db, actor, {
+        routingVersionId: id,
+        expectedLock: 8,
+        edgeId: transition.id,
+      }),
+    ).rejects.toMatchObject({ code: "industrial_catalogue_conflict" });
     await expect(
       db
         .update(industrialRoutingOperations)

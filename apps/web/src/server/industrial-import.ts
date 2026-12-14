@@ -1,27 +1,37 @@
 import { createHash, randomUUID } from "node:crypto";
-import { industrialImports, industrialParties, products } from "@qualichain/db/schema";
+import {
+  industrialFamilies,
+  industrialImports,
+  industrialParties,
+  industrialResources,
+  industrialUnits,
+  products,
+  sites,
+} from "@qualichain/db/schema";
 import {
   createProductSchema,
   type ExchangeCategory,
+  industrialExchangeColumns,
+  industrialFamilySchema,
   industrialImportConfirmationSchema,
   industrialImportPreviewSchema,
   industrialPartySchema,
+  industrialResourceSchema,
+  industrialUnitSchema,
 } from "@qualichain/validation";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import { saveIndustrialParty } from "./industrial-catalogue";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { createIndustrialFamily, saveIndustrialParty } from "./industrial-catalogue";
+import { writeIndustrialCataloguePdf } from "./industrial-catalogue-pdf";
 import {
   assertOrganizationReferencePermission,
   updateIndustrialArticle,
 } from "./industrial-reference";
+import { createIndustrialResource } from "./industrial-routing";
+import { createIndustrialUnit } from "./industrial-specification";
 import { readIndustrialSpreadsheet, writeIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import { createProduct } from "./reference-services";
 import { type Actor, type DbExecutor, recordAudit, ServiceError } from "./services";
-
-const fields = {
-  article: ["code", "name", "description", "itemType"],
-  customer: ["code", "name", "sector", "country", "externalReference"],
-  supplier: ["code", "name", "sector", "country", "externalReference"],
-} as const;
 
 const aliases: Record<string, string[]> = {
   code: ["reference", "ref", "partnumber", "codearticle", "codeclient", "codefournisseur"],
@@ -31,6 +41,13 @@ const aliases: Record<string, string[]> = {
   sector: ["secteur"],
   country: ["pays"],
   externalReference: ["referenceexterne"],
+  parentCode: ["parent", "codeparent"],
+  symbol: ["symbole"],
+  dimension: ["grandeur"],
+  scaleToBase: ["facteur", "facteurconversion"],
+  siteCode: ["site", "codesite"],
+  kind: ["type", "nature"],
+  details: ["description", "commentaire"],
 };
 
 const normalize = (value: string) =>
@@ -66,6 +83,101 @@ function owner(actor: Actor) {
   );
 }
 
+async function lookupImportReferences(
+  db: DbExecutor,
+  tenantId: string,
+  category: ExchangeCategory,
+) {
+  if (category === "family") {
+    const families = await db
+      .select({ id: industrialFamilies.id, code: industrialFamilies.code })
+      .from(industrialFamilies)
+      .where(eq(industrialFamilies.tenantId, tenantId));
+    return new Map(families.map((row) => [row.code, row.id]));
+  }
+  if (category === "resource") {
+    const locations = await db
+      .select({ id: sites.id, code: sites.code })
+      .from(sites)
+      .where(and(eq(sites.tenantId, tenantId), eq(sites.status, "active")));
+    return new Map(locations.map((row) => [row.code, row.id]));
+  }
+  return new Map<string, string>();
+}
+
+function validateImportRow(
+  category: ExchangeCategory,
+  values: Record<string, string | undefined>,
+  references: Map<string, string>,
+) {
+  switch (category) {
+    case "article":
+      return createProductSchema.safeParse(values);
+    case "family":
+      return industrialFamilySchema.safeParse({
+        ...values,
+        parentId: values.parentCode ? references.get(values.parentCode.toUpperCase()) : undefined,
+      });
+    case "unit":
+      return industrialUnitSchema.safeParse(values);
+    case "resource":
+      return industrialResourceSchema.safeParse({
+        ...values,
+        siteId: references.get(values.siteCode?.toUpperCase() ?? ""),
+      });
+    default:
+      return industrialPartySchema.safeParse({ ...values, kind: category });
+  }
+}
+
+async function matchingImportRows(
+  db: DbExecutor,
+  tenantId: string,
+  category: ExchangeCategory,
+  codes: string[],
+): Promise<{ code: string; article?: typeof products.$inferSelect }[]> {
+  if (!codes.length) return [];
+  switch (category) {
+    case "article":
+      return (
+        await db
+          .select()
+          .from(products)
+          .where(and(eq(products.tenantId, tenantId), inArray(products.code, codes)))
+      ).map((article) => ({ code: article.code, article }));
+    case "family":
+      return db
+        .select({ code: industrialFamilies.code })
+        .from(industrialFamilies)
+        .where(
+          and(eq(industrialFamilies.tenantId, tenantId), inArray(industrialFamilies.code, codes)),
+        );
+    case "unit":
+      return db
+        .select({ code: industrialUnits.code })
+        .from(industrialUnits)
+        .where(and(eq(industrialUnits.tenantId, tenantId), inArray(industrialUnits.code, codes)));
+    case "resource":
+      return db
+        .select({ code: industrialResources.code })
+        .from(industrialResources)
+        .where(
+          and(eq(industrialResources.tenantId, tenantId), inArray(industrialResources.code, codes)),
+        );
+    default:
+      return db
+        .select({ code: industrialParties.code })
+        .from(industrialParties)
+        .where(
+          and(
+            eq(industrialParties.tenantId, tenantId),
+            eq(industrialParties.kind, category),
+            inArray(industrialParties.code, codes),
+          ),
+        );
+  }
+}
+
 export async function prepareIndustrialImport(
   db: DbExecutor,
   actor: Actor,
@@ -80,7 +192,7 @@ export async function prepareIndustrialImport(
   const [header, ...incoming] = parsed.rows;
   if (header?.number !== 1 || header.unsupported || !incoming.length)
     throw new ServiceError("industrial_import_file", 400);
-  const columns = fields[category];
+  const columns = industrialExchangeColumns[category];
   const detected = columns.map((field) =>
     header.values.findIndex((value) =>
       [field, ...(aliases[field] ?? [])].map(normalize).includes(normalize(value)),
@@ -96,22 +208,31 @@ export async function prepareIndustrialImport(
     new Set(used).size !== used.length
   )
     throw new ServiceError("industrial_import_mapping", 400);
-  const mappingMissing = indices[0] === -1 || indices[1] === -1;
+  const requiredCount = category === "unit" || category === "resource" ? 4 : 2;
+  const mappingMissing = indices.slice(0, requiredCount).includes(-1);
+  const references = await lookupImportReferences(db, actor.tenantId, category);
   const candidates = incoming.map((row) => {
     const values = Object.fromEntries(
       columns.map((field, index) => [field, row.values[indices[index] ?? -1]?.trim() || undefined]),
     );
     if (values.itemType)
       values.itemType = typeLabels[normalize(values.itemType)] ?? values.itemType;
-    const validated =
-      category === "article"
-        ? createProductSchema.safeParse(values)
-        : industrialPartySchema.safeParse({ ...values, kind: category });
+    const validated = validateImportRow(category, values, references);
     const code = values.code?.slice(0, 80).toUpperCase() ?? "";
-    const name = values.name?.slice(0, 160) ?? "";
+    const name = (values.name ?? values.symbol)?.slice(0, 160) ?? "";
     const errors = [
-      ...new Set(validated.error?.issues.map((issue) => String(issue.path[0] ?? "row")) ?? []),
+      ...new Set(
+        validated.error?.issues.map((issue) =>
+          issue.path[0] === "siteId" ? "siteCode" : String(issue.path[0] ?? "row"),
+        ) ?? [],
+      ),
     ];
+    if (
+      category === "family" &&
+      values.parentCode &&
+      !references.has(values.parentCode.toUpperCase())
+    )
+      errors.push("parentCode");
     if (row.unsupported) errors.unshift("cell");
     if (mappingMissing) errors.unshift("mapping");
     return { number: row.number, code, name, errors, data: validated.data };
@@ -119,39 +240,26 @@ export async function prepareIndustrialImport(
   const codes = candidates.map((row) => row.code).filter(Boolean);
   const counts = new Map<string, number>();
   for (const code of codes) counts.set(code, (counts.get(code) ?? 0) + 1);
-  const existing = !codes.length
-    ? []
-    : category === "article"
-      ? await db
-          .select()
-          .from(products)
-          .where(and(eq(products.tenantId, actor.tenantId), inArray(products.code, codes)))
-      : await db
-          .select()
-          .from(industrialParties)
-          .where(
-            and(
-              eq(industrialParties.tenantId, actor.tenantId),
-              eq(industrialParties.kind, category),
-              inArray(industrialParties.code, codes),
-            ),
-          );
+  const existing = await matchingImportRows(db, actor.tenantId, category, codes);
   const matches = new Map(existing.map((row) => [row.code, row]));
   const rows: Preview["rows"] = candidates.map(({ data, errors, ...row }) => {
     const prior = matches.get(row.code);
     if ((counts.get(row.code) ?? 0) > 1) errors.push("duplicate");
-    if (prior && (!update || category !== "article" || prior.status !== "active"))
-      errors.push("existing");
+    if (prior && (!update || prior.article?.status !== "active")) errors.push("existing");
     if (errors.length || !data) return { ...row, errors };
-    const target = prior ? { id: prior.id, updatedAt: prior.updatedAt.toISOString() } : undefined;
-    const article = prior && "description" in prior ? createProductSchema.parse(data) : null;
+    const current = prior?.article;
+    const target = current
+      ? { id: current.id, updatedAt: current.updatedAt.toISOString() }
+      : undefined;
+    const article = current ? createProductSchema.parse(data) : null;
     const merged =
-      article && prior && "description" in prior
+      article && current
         ? {
             ...article,
-            description: article.description ?? prior.description ?? undefined,
+            description: article.description ?? current.description ?? undefined,
             itemType:
-              article.itemType ?? (prior.itemType === "unclassified" ? undefined : prior.itemType),
+              article.itemType ??
+              (current.itemType === "unclassified" ? undefined : current.itemType),
           }
         : data;
     return { ...row, errors, data: merged, target };
@@ -221,7 +329,14 @@ export async function confirmIndustrialImport(db: DbExecutor, actor: Actor, raw:
     if (rows.length !== selected.size) throw new ServiceError("industrial_import_conflict", 409);
     for (const row of rows) {
       if (batch.category !== "article") {
-        await saveIndustrialParty(tx, actor, row.data);
+        const create = {
+          customer: saveIndustrialParty,
+          supplier: saveIndustrialParty,
+          family: createIndustrialFamily,
+          unit: createIndustrialUnit,
+          resource: createIndustrialResource,
+        }[batch.category];
+        await create(tx, actor, row.data);
         continue;
       }
       const input = createProductSchema.parse(row.data);
@@ -272,16 +387,25 @@ export async function exportIndustrialCatalogue(
   actor: Actor,
   category: ExchangeCategory,
   mode: "template" | "sample" | "catalogue",
+  format: "xlsx" | "pdf" = "xlsx",
+  locale: "fr" | "en" = "fr",
 ) {
   assertOrganizationReferencePermission(actor, "reference:read");
   const rows: string[][] = [];
-  if (mode === "sample")
+  if (mode === "sample") {
+    const sampleTail =
+      category === "unit"
+        ? ["LENGTH", "0.01"]
+        : category === "resource"
+          ? ["TEST-SITE", "equipment"]
+          : [];
     rows.push(
-      ["MEGA-VALID", "Élément fictif valide"],
-      ["MEGA-ERROR", ""],
-      ["MEGA-DUP", "Doublon A"],
-      ["MEGA-DUP", "Doublon B"],
+      ["MEGA-VALID", category === "unit" ? "cm" : "Élément fictif valide", ...sampleTail],
+      ["MEGA-ERROR", "", ...sampleTail],
+      ["MEGA-DUP", "Doublon A", ...sampleTail],
+      ["MEGA-DUP", "Doublon B", ...sampleTail],
     );
+  }
   if (mode === "catalogue") {
     if (category === "article") {
       const items = await db
@@ -297,6 +421,61 @@ export async function exportIndustrialCatalogue(
           row.description ?? "",
           row.itemType === "unclassified" ? "" : row.itemType,
         ]);
+    } else if (category === "family") {
+      const parent = alias(industrialFamilies, "parent_family");
+      const items = await db
+        .select({
+          code: industrialFamilies.code,
+          name: industrialFamilies.name,
+          parent: parent.code,
+        })
+        .from(industrialFamilies)
+        .leftJoin(
+          parent,
+          and(
+            eq(parent.tenantId, industrialFamilies.tenantId),
+            eq(parent.id, industrialFamilies.parentId),
+          ),
+        )
+        .where(eq(industrialFamilies.tenantId, actor.tenantId))
+        .orderBy(asc(industrialFamilies.code))
+        .limit(10001);
+      for (const row of items) rows.push([row.code, row.name, row.parent ?? ""]);
+    } else if (category === "unit") {
+      const items = await db
+        .select()
+        .from(industrialUnits)
+        .where(eq(industrialUnits.tenantId, actor.tenantId))
+        .orderBy(asc(industrialUnits.code))
+        .limit(10001);
+      for (const row of items) rows.push([row.code, row.symbol, row.dimension, row.scaleToBase]);
+    } else if (category === "resource") {
+      const items = await db
+        .select({
+          code: industrialResources.code,
+          name: industrialResources.name,
+          siteCode: sites.code,
+          kind: industrialResources.kind,
+          details: industrialResources.details,
+        })
+        .from(industrialResources)
+        .innerJoin(
+          sites,
+          and(
+            eq(sites.id, industrialResources.siteId),
+            eq(sites.tenantId, industrialResources.tenantId),
+          ),
+        )
+        .where(
+          and(
+            eq(industrialResources.tenantId, actor.tenantId),
+            ne(industrialResources.status, "archived"),
+          ),
+        )
+        .orderBy(asc(industrialResources.code))
+        .limit(10001);
+      for (const row of items)
+        rows.push([row.code, row.name, row.siteCode, row.kind, row.details ?? ""]);
     } else {
       const items = await db
         .select()
@@ -321,5 +500,7 @@ export async function exportIndustrialCatalogue(
     }
     if (rows.length > 10000) throw new ServiceError("industrial_export_limit", 409);
   }
-  return writeIndustrialSpreadsheet(fields[category], rows);
+  const columns = industrialExchangeColumns[category];
+  if (format === "pdf") return writeIndustrialCataloguePdf(category, columns, rows, locale);
+  return writeIndustrialSpreadsheet(columns, rows);
 }

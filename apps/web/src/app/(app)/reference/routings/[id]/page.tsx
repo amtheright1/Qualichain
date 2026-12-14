@@ -13,6 +13,7 @@ import {
   IndustrialForm,
   IndustrialPanel,
 } from "@/components/industrial-form";
+import { IndustrialRoutingDiagram } from "@/components/industrial-routing-diagram";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { getLocale } from "@/lib/i18n";
 import { industrialLabels } from "@/lib/industrial-reference-labels";
@@ -96,10 +97,6 @@ export default async function RoutingPage({ params }: { params: Promise<{ id: st
   const stationOptions = directory.locations
     .filter((row) => row.siteId === version.siteId && row.kind === "station")
     .map((row) => ({ value: row.id, label: `${row.code} · ${row.name}` }));
-  const opOptions = operations.map((row) => ({
-    value: row.id,
-    label: `${row.sequence} · ${row.code} · ${row.name}`,
-  }));
   const targets = [
     ...directory.resources
       .filter((row) => row.siteId === version.siteId)
@@ -242,6 +239,15 @@ export default async function RoutingPage({ params }: { params: Promise<{ id: st
               </Link>
             ))}
         </div>
+        <Card title={locale === "fr" ? "Logigramme" : "Flow diagram"}>
+          <IndustrialRoutingDiagram
+            locale={locale}
+            operations={operations}
+            edges={edges}
+            editable={draft}
+            version={state}
+          />
+        </Card>
         <Card title={tr("operations")}>
           {operations.length ? (
             <div className="table-wrap">
@@ -258,7 +264,7 @@ export default async function RoutingPage({ params }: { params: Promise<{ id: st
                 </thead>
                 <tbody>
                   {operations.map((row) => (
-                    <tr key={row.id}>
+                    <tr key={row.id} id={`routing-operation-${row.id}`}>
                       <td>{row.sequence}</td>
                       <td>
                         {row.code} · {row.name}
@@ -324,61 +330,6 @@ export default async function RoutingPage({ params }: { params: Promise<{ id: st
                 </tbody>
               </table>
             </div>
-          ) : (
-            <EmptyState title={tr("noRows")} />
-          )}
-        </Card>
-        <Card
-          title={tr("routingLinks")}
-          actions={
-            draft &&
-            operations.length > 1 && (
-              <IndustrialPanel title={tr("routingLink")} locale={locale}>
-                <IndustrialForm
-                  operation="routingEdge"
-                  locale={locale}
-                  hidden={state}
-                  fields={[
-                    {
-                      name: "fromId",
-                      label: tr("fromOperation"),
-                      type: "select",
-                      options: opOptions,
-                      required: true,
-                    },
-                    {
-                      name: "toId",
-                      label: tr("toOperation"),
-                      type: "select",
-                      options: opOptions,
-                      required: true,
-                    },
-                    {
-                      name: "kind",
-                      label: tr("type"),
-                      type: "select",
-                      required: true,
-                      options: (["sequence", "decision", "parallel", "rework"] as const).map(
-                        (value) => ({ value, label: tr(value) }),
-                      ),
-                    },
-                    { name: "label", label: tr("designation") },
-                  ]}
-                />
-              </IndustrialPanel>
-            )
-          }
-        >
-          {edges.length ? (
-            <ul className="reference-list">
-              {edges.map((edge) => (
-                <li key={edge.id}>
-                  {opOptions.find((item) => item.value === edge.fromId)?.label} →{" "}
-                  {opOptions.find((item) => item.value === edge.toId)?.label} ·{" "}
-                  <Badge>{tr(edge.kind)}</Badge> {edge.label}
-                </li>
-              ))}
-            </ul>
           ) : (
             <EmptyState title={tr("noRows")} />
           )}

@@ -18,6 +18,7 @@ import {
   industrialResourceSchema,
   industrialResourceStatusSchema,
   industrialRoutingChangeSchema,
+  industrialRoutingEdgeRemovalSchema,
   industrialRoutingEdgeSchema,
   industrialRoutingOperationSchema,
   industrialRoutingSchema,
@@ -440,6 +441,23 @@ export async function linkIndustrialRoutingEdge(db: DbExecutor, actor: Actor, ra
       kind: input.kind,
       label: input.label,
     });
+  });
+}
+
+export async function removeIndustrialRoutingEdge(db: DbExecutor, actor: Actor, raw: unknown) {
+  const input = industrialRoutingEdgeRemovalSchema.parse(raw);
+  return changeRouting(db, actor, input, "reference.routing_edge_removed", async (tx, route) => {
+    const [edge] = await tx
+      .delete(industrialRoutingEdges)
+      .where(
+        and(
+          eq(industrialRoutingEdges.tenantId, actor.tenantId),
+          eq(industrialRoutingEdges.routingVersionId, route.id),
+          eq(industrialRoutingEdges.id, input.edgeId),
+        ),
+      )
+      .returning({ id: industrialRoutingEdges.id });
+    if (!edge) throw new ServiceError("industrial_routing_context", 404);
   });
 }
 export async function addIndustrialOperationUse(db: DbExecutor, actor: Actor, raw: unknown) {
