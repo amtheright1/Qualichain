@@ -74,6 +74,11 @@ export default async function ReferenceHome({
       href: !work.scope && work.legacy && !work.actor.siteId ? "/reference/parties" : undefined,
       text: undefined,
     },
+    {
+      label: tr("bom"),
+      href: !work.scope && work.legacy && !work.actor.siteId ? "/reference/bom" : undefined,
+      text: undefined,
+    },
     ...(["exchange"] as const).map((key) => ({
       label: tr(key),
       href: undefined,

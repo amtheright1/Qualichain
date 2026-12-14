@@ -9,6 +9,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   text,
   timestamp,
@@ -560,6 +561,47 @@ export const industrialArticleReferences = pgTable(
 );
 
 export type ProductRevisionStatus = "draft" | "in_review" | "approved" | "superseded" | "withdrawn";
+
+export const industrialBomVersions = pgTable(
+  "industrial_bom_versions",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    productRevisionId: uuid("product_revision_id").notNull(),
+    previousId: uuid("previous_id"),
+    version: integer("version").notNull(),
+    status: text("status").$type<"draft" | "sealed">().notNull().default("draft"),
+    reason: text("reason").notNull(),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    sealedBy: uuid("sealed_by"),
+    sealedAt: timestamp("sealed_at", { withTimezone: true }),
+    lockVersion: integer("lock_version").notNull().default(0),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.id),
+    unique().on(row.tenantId, row.productId, row.id),
+    unique().on(row.tenantId, row.productRevisionId, row.id),
+    unique().on(row.tenantId, row.productRevisionId, row.version),
+  ],
+);
+
+export const industrialBomLines = pgTable(
+  "industrial_bom_lines",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    bomVersionId: uuid("bom_version_id").notNull(),
+    componentId: uuid("component_id").notNull(),
+    componentRevisionId: uuid("component_revision_id"),
+    childBomVersionId: uuid("child_bom_version_id"),
+    position: integer("position").notNull(),
+    quantity: numeric("quantity", { precision: 18, scale: 6 }).notNull(),
+    unit: text("unit").notNull(),
+  },
+  (row) => [unique().on(row.tenantId, row.bomVersionId, row.position)],
+);
 export type ProductRevisionWorkflowAction =
   | "draft_updated"
   | "submitted"

@@ -13,6 +13,12 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { FormState } from "../lib/form-state";
 import {
+  createIndustrialBom,
+  removeIndustrialBomLine,
+  saveIndustrialBomLine,
+  sealIndustrialBom,
+} from "../server/industrial-bom";
+import {
   archiveIndustrialParty,
   createIndustrialFamily,
   linkIndustrialArticleReference,
@@ -49,7 +55,11 @@ export type IndustrialOperation =
   | "family"
   | "articleDetails"
   | "articleReference"
-  | "customerRequirement";
+  | "customerRequirement"
+  | "bomCreate"
+  | "bomLine"
+  | "bomRemove"
+  | "bomSeal";
 
 export async function industrialAction(
   operation: IndustrialOperation,
@@ -66,6 +76,20 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "bomCreate": {
+        const id = await createIndustrialBom(db, actor, values);
+        destination = `/reference/bom/${id}`;
+        break;
+      }
+      case "bomLine":
+        await saveIndustrialBomLine(db, actor, values);
+        break;
+      case "bomRemove":
+        await removeIndustrialBomLine(db, actor, values);
+        break;
+      case "bomSeal":
+        await sealIndustrialBom(db, actor, values);
+        break;
       case "party":
         await saveIndustrialParty(db, actor, values);
         break;
@@ -172,6 +196,8 @@ export async function industrialAction(
   revalidatePath("/reference/characteristics");
   revalidatePath("/reference/parties");
   revalidatePath("/reference/parties/[id]", "page");
+  revalidatePath("/reference/bom");
+  revalidatePath("/reference/bom/[id]", "page");
   if (destination) redirect(destination);
   return { success: "saved" };
 }
