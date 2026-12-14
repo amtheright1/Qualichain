@@ -15,6 +15,7 @@ import {
   analyzeControlPlanImpact,
   getControlPlanRevision,
   listControlPlanIssues,
+  listControlPlanVerificationOptions,
   listPlanExitCriteria,
 } from "@/server/control-plan-services";
 import { listFmeas } from "@/server/fmea-services";
@@ -120,6 +121,9 @@ export default async function ControlPlanRevisionPage({
   const editable =
     detail.revision.status === "draft" &&
     (await canUseProjectModule(db, actor, id, "control_plan:manage"));
+  const verification = editable
+    ? await listControlPlanVerificationOptions(db, actor, revisionId)
+    : { instruments: [], workstations: [] };
   const latestChecks = new Map(checks.map((check) => [check.criterionId, check]));
   const base = { projectId: id, revisionId };
   const nextPhase = detail.phase?.sequence !== 4;
@@ -180,6 +184,41 @@ export default async function ControlPlanRevisionPage({
                   {t("controlPlan.processStep")}:{" "}
                   {step ? `${step.code} — ${step.name}` : t("controlPlan.none")}
                 </p>
+                {editable &&
+                  line.characteristicId &&
+                  verification.instruments.length > 0 &&
+                  verification.workstations.length > 0 && (
+                    <PlanForm
+                      kind="verify_line"
+                      locale={locale}
+                      label={t("controlPlan.verifyLine")}
+                      hidden={{ ...base, lineId: line.id }}
+                      fields={[
+                        {
+                          name: "instrumentId",
+                          label: t("controlPlan.instrument"),
+                          type: "select",
+                          required: true,
+                          value: line.instrumentId ?? undefined,
+                          options: verification.instruments.map((row) => ({
+                            id: row.id,
+                            label: `${row.code} · ${row.name}`,
+                          })),
+                        },
+                        {
+                          name: "workstationId",
+                          label: t("controlPlan.workstation"),
+                          type: "select",
+                          required: true,
+                          value: line.workstationId ?? undefined,
+                          options: verification.workstations.map((row) => ({
+                            id: row.id,
+                            label: `${row.code} · ${row.name}`,
+                          })),
+                        },
+                      ]}
+                    />
+                  )}
                 {editable ? (
                   <PlanForm
                     kind="line"

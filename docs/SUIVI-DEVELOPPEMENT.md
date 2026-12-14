@@ -46,4 +46,11 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 - Six tests réussis sur les suites AMDEC, revue et export. Le scénario de référence contient deux sites de la même entreprise et vérifie aussi le refus d’un membre hors projet.
 - Le raccordement des opérations des gammes versionnées, les modèles autorisés et l’import des bibliothèques métier attendent leur livraison.
 
-**Prochaine action** · Rattacher des preuves MSA, d’étalonnage et de poste aux lignes du plan de surveillance.
+## 05 · Plan de surveillance
+
+- Sur une ligne brouillon avec caractéristique, un utilisateur habilité au plan et à la lecture MSA peut rattacher un instrument et un poste du site. Le serveur vérifie l’étalonnage courant et la dernière étude acceptable de la caractéristique, refuse une dérogation et journalise les preuves exactes.
+- Le contrôle des écarts réévalue les preuves. Un nouvel étalonnage en échec rend la liaison non vérifiée. Les révisions figées restent en lecture seule.
+- Trois tests réussis dans la suite PDS. Ils couvrent notamment le poste hors site, le compte hors projet, l’absence de preuve, la preuve valide et l’invalidation ultérieure.
+- D-14 maintient la publication fermée jusqu’à la validation du paquet mobile au poste. Le calcul Ppk et sa réutilisation dans le plan restent à relier.
+
+**Prochaine action** · Vérifier les calculateurs MSA sur des jeux indépendants aux résultats connus, puis intégrer une nouvelle famille de cartes SPC.

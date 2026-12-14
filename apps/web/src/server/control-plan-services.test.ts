@@ -8,6 +8,7 @@ import {
   characteristics,
   controlPlanLines,
   controlPlanTransitions,
+  industrialLocations,
   memberships,
   productRevisions,
   products,
@@ -33,6 +34,7 @@ import {
   publishControlPlanRevision,
   recordPlanExitCriterion,
   updateControlPlanLine,
+  verifyControlPlanLine,
 } from "./control-plan-services";
 import {
   addFmeaCause,
@@ -45,6 +47,7 @@ import {
   setPfmeaControl,
 } from "./fmea-services";
 import { createFmeaProposal, reviewFmeaProposal, transitionFmea } from "./fmea-workflow";
+import { addCalibration, createInstrument, createMsaRuleSet, recordMsaStudy } from "./msa-services";
 import { ensureReferenceCatalog } from "./reference-services";
 import type { Actor } from "./services";
 
@@ -309,6 +312,107 @@ describe("incrément 8 — PDS-01 à PDS-05, TRA-02/03 (backend)", () => {
     const remaining = await listControlPlanIssues(db, f.quality, plan.revisionId);
     expect(remaining.some((issue) => issue.code === "missing_required_field")).toBe(false);
     expect(remaining.some((issue) => issue.code === "instrument_msa_unverified")).toBe(true);
+    const line = result.lines.find((row) => row.characteristicId === f.characteristicId);
+    const siteId = f.quality.siteId;
+    if (!line || !siteId) throw new Error("Missing measurement fixture");
+    const otherSite = randomUUID();
+    await db
+      .insert(sites)
+      .values({ id: otherSite, tenantId: f.tenantId, code: "OTHER", name: "Other" });
+    const station = randomUUID();
+    const foreignStation = randomUUID();
+    await db.insert(industrialLocations).values([
+      {
+        id: station,
+        siteId,
+        tenantId: f.tenantId,
+        kind: "station",
+        code: "CHECK",
+        name: "Test station",
+      },
+      {
+        id: foreignStation,
+        siteId: otherSite,
+        tenantId: f.tenantId,
+        kind: "station",
+        code: "CHECK",
+        name: "Other site",
+      },
+    ]);
+    const instrument = await createInstrument(db, f.admin, {
+      code: "GAUGE",
+      name: "Test gauge",
+      siteId,
+      resolution: 0.01,
+      unit: "mm",
+    });
+    const input = {
+      revisionId: plan.revisionId,
+      lineId: line.id,
+      instrumentId: instrument.id,
+      workstationId: station,
+    };
+    await expect(verifyControlPlanLine(db, f.outsider, input)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      verifyControlPlanLine(db, f.admin, { ...input, workstationId: foreignStation }),
+    ).rejects.toMatchObject({ code: "control_plan_workstation_invalid" });
+    await expect(verifyControlPlanLine(db, f.admin, input)).rejects.toMatchObject({
+      code: "control_plan_measurement_evidence_invalid",
+    });
+    const date = (days: number) =>
+      new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const calibration = await addCalibration(db, f.admin, {
+      instrumentId: instrument.id,
+      performedAt: date(-2),
+      dueAt: date(30),
+      passed: true,
+      certificate: "Fixture",
+    });
+    const rules = await createMsaRuleSet(db, f.admin, {
+      code: "FIXTURE",
+      version: 1,
+      provenance: "Synthetic policy for test",
+      validated: true,
+      ndcFactor: 1.41,
+      maxPercentRr: 50,
+      minKappa: 0.9,
+    });
+    const study = await recordMsaStudy(db, f.admin, {
+      instrumentId: instrument.id,
+      characteristicId: f.characteristicId,
+      ruleSetId: rules.id,
+      kind: "attribute",
+      observations: [
+        { part: "A", appraiser: "X", trial: 1, reference: "OK", result: "OK" },
+        { part: "B", appraiser: "X", trial: 1, reference: "KO", result: "KO" },
+      ],
+    });
+    await verifyControlPlanLine(db, f.admin, input);
+    const detail = await getControlPlanRevision(db, f.quality, plan.revisionId);
+    expect(detail.lines.find((row) => row.id === line.id)).toMatchObject({
+      workstationId: station,
+      instrumentId: instrument.id,
+      calibrationId: calibration.id,
+      msaStudyId: study.id,
+    });
+    expect(
+      (await listControlPlanIssues(db, f.quality, plan.revisionId))
+        .filter((issue) => issue.lineId === line.id)
+        .map((issue) => issue.code),
+    ).not.toContain("instrument_msa_unverified");
+    await addCalibration(db, f.admin, {
+      instrumentId: instrument.id,
+      performedAt: date(-1),
+      dueAt: date(31),
+      passed: false,
+      certificate: "Fixture failure",
+    });
+    expect(await listControlPlanIssues(db, f.quality, plan.revisionId)).toContainEqual({
+      code: "instrument_msa_unverified",
+      lineId: line.id,
+    });
     const contract = await getMobilePlanContract(db, f.quality, plan.revisionId);
     expect(contract).toMatchObject({ publishable: false, workstationId: null, etag: null });
     await expect(publishControlPlanRevision(db, f.manager, plan.revisionId)).rejects.toThrow(

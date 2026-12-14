@@ -50,7 +50,13 @@ export const fr = {
   "controlPlan.source": "PFMEA source approuvée",
   "controlPlan.provenance": "Origine et statut",
   "controlPlan.publishBlocked":
-    "Publication bloquée côté serveur : instruments, étalonnage, MSA et postes non vérifiables. Aucun paquet mobile disponible.",
+    "La publication reste bloquée en attendant la validation du paquet mobile au poste.",
+  "controlPlan.verifyLine": "Vérifier et rattacher les preuves",
+  "controlPlan.instrument": "Instrument de mesure",
+  "controlPlan.workstation": "Poste de travail",
+  "errors.control_plan_workstation_invalid": "Choisissez un poste du site de ce projet.",
+  "errors.control_plan_measurement_evidence_invalid":
+    "Cet instrument doit disposer d’un étalonnage en cours de validité et d’une étude MSA acceptable pour cette caractéristique.",
   "controlPlan.lines": "Lignes de contrôle",
   "controlPlan.linesHelp":
     "Une ligne par contrôle explicite ; identité de la caractéristique conservée.",

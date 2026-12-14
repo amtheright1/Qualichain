@@ -14,10 +14,13 @@ import {
   fmeaFailureModes,
   fmeas,
   fmeaWorkflowEvents,
+  industrialLocations,
+  msaInstruments,
 } from "@qualichain/db/schema";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { assertProjectModulePermission } from "./apqp-services";
+import { assertProjectModulePermission, canUseProjectModule } from "./apqp-services";
 import { accessibleFmea } from "./fmea-workflow";
+import { assessInstrumentForSpc } from "./msa-services";
 import {
   type Actor,
   assertPermission,
@@ -49,15 +52,6 @@ export type PlanIssue = {
   sourceEntityId?: string;
   controlKind?: "prevention" | "detection";
   field?: string;
-};
-// Reserved for increments 9/13. A UUID alone is not proof of calibration or MSA acceptability.
-export type InstrumentVerification = {
-  instrumentId: string;
-  msaStudyId: string;
-  calibrationId: string;
-  acceptable: boolean;
-  verifiedAt: string;
-  policyVersion: string;
 };
 export type MobilePlanContract = {
   planRevisionId: string;
@@ -250,7 +244,7 @@ async function planRevisionAccess(db: DbExecutor, actor: Actor, revisionId: stri
     )
     .limit(1);
   if (!found) throw new ServiceError("invalid_control_plan_revision", 404);
-  await assertProjectModulePermission(
+  const project = await assertProjectModulePermission(
     db,
     actor,
     found.plan.projectId,
@@ -259,7 +253,7 @@ async function planRevisionAccess(db: DbExecutor, actor: Actor, revisionId: stri
   await accessibleFmea(db, actor, found.revision.sourceFmeaId);
   if (write && found.revision.status !== "draft")
     throw new ServiceError("control_plan_revision_immutable", 409);
-  return found;
+  return { ...found, project };
 }
 
 async function insertSourceLines(
@@ -421,12 +415,150 @@ export async function updateControlPlanLine(
   });
 }
 
+async function planWorkstations(db: DbExecutor, actor: Actor, siteId: string | null) {
+  if (!siteId) return [];
+  return db
+    .select({
+      id: industrialLocations.id,
+      code: industrialLocations.code,
+      name: industrialLocations.name,
+    })
+    .from(industrialLocations)
+    .where(
+      and(
+        eq(industrialLocations.tenantId, actor.tenantId),
+        eq(industrialLocations.siteId, siteId),
+        eq(industrialLocations.kind, "station"),
+      ),
+    )
+    .orderBy(asc(industrialLocations.code));
+}
+
+export async function listControlPlanVerificationOptions(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+) {
+  const { project } = await planRevisionAccess(db, actor, revisionId, true);
+  if (project.status !== "active" || !project.siteId) return { instruments: [], workstations: [] };
+  if (!(await canUseProjectModule(db, actor, project.id, "msa:read")))
+    return { instruments: [], workstations: [] };
+  const [instruments, workstations] = await Promise.all([
+    db
+      .select({ id: msaInstruments.id, code: msaInstruments.code, name: msaInstruments.name })
+      .from(msaInstruments)
+      .where(
+        and(
+          eq(msaInstruments.tenantId, actor.tenantId),
+          eq(msaInstruments.siteId, project.siteId),
+          eq(msaInstruments.status, "active"),
+        ),
+      )
+      .orderBy(asc(msaInstruments.code)),
+    planWorkstations(db, actor, project.siteId),
+  ]);
+  return { instruments, workstations };
+}
+
+async function verifyPlanInstrument(
+  db: DbExecutor,
+  actor: Actor,
+  siteId: string,
+  instrumentId: string,
+  characteristicId: string,
+  at: Date,
+) {
+  const [instrument] = await db
+    .select({ id: msaInstruments.id })
+    .from(msaInstruments)
+    .where(
+      and(
+        eq(msaInstruments.id, instrumentId),
+        eq(msaInstruments.tenantId, actor.tenantId),
+        eq(msaInstruments.siteId, siteId),
+      ),
+    );
+  if (!instrument) return null;
+  try {
+    const evidence = await assessInstrumentForSpc(db, actor, {
+      instrumentId,
+      characteristicId,
+      at,
+    });
+    if (!evidence.allowed || evidence.derogationId || !evidence.studyId || !evidence.calibrationId)
+      return null;
+    return { msaStudyId: evidence.studyId, calibrationId: evidence.calibrationId };
+  } catch (error) {
+    if (error instanceof ServiceError && [403, 404].includes(error.status)) return null;
+    throw error;
+  }
+}
+
+export async function verifyControlPlanLine(
+  db: DbExecutor,
+  actor: Actor,
+  input: { revisionId: string; lineId: string; instrumentId: string; workstationId: string },
+) {
+  await db.transaction(async (tx) => {
+    const { project, revision } = await planRevisionAccess(tx, actor, input.revisionId, true);
+    const [locked] = await tx
+      .select({ status: controlPlanRevisions.status })
+      .from(controlPlanRevisions)
+      .where(
+        and(
+          eq(controlPlanRevisions.id, revision.id),
+          eq(controlPlanRevisions.tenantId, actor.tenantId),
+        ),
+      )
+      .for("update");
+    if (locked?.status !== "draft" || project.status !== "active" || !project.siteId)
+      throw new ServiceError("control_plan_revision_immutable", 409);
+    await assertProjectModulePermission(tx, actor, project.id, "msa:read");
+    const filter = and(
+      eq(controlPlanLines.id, input.lineId),
+      eq(controlPlanLines.tenantId, actor.tenantId),
+      eq(controlPlanLines.revisionId, revision.id),
+    );
+    const [line] = await tx.select().from(controlPlanLines).where(filter);
+    if (!line) throw new ServiceError("invalid_control_plan_line", 404);
+    const workstations = await planWorkstations(tx, actor, project.siteId);
+    if (!workstations.some((station) => station.id === input.workstationId))
+      throw new ServiceError("control_plan_workstation_invalid", 400);
+    const at = new Date();
+    const evidence = line.characteristicId
+      ? await verifyPlanInstrument(
+          tx,
+          actor,
+          project.siteId,
+          input.instrumentId,
+          line.characteristicId,
+          at,
+        )
+      : null;
+    if (!evidence) throw new ServiceError("control_plan_measurement_evidence_invalid", 409);
+    const values = {
+      instrumentId: input.instrumentId,
+      workstationId: input.workstationId,
+      ...evidence,
+    };
+    await tx.update(controlPlanLines).set(values).where(filter);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "control_plan.line.verified",
+      entityType: "control_plan_line",
+      entityId: line.id,
+      metadata: { revisionId: revision.id, ...values, verifiedAt: at.toISOString() },
+    });
+  });
+}
+
 export async function listControlPlanIssues(
   db: DbExecutor,
   actor: Actor,
   revisionId: string,
 ): Promise<PlanIssue[]> {
-  const { revision, lines } = await getControlPlanRevision(db, actor, revisionId);
+  const { revision, lines, project } = await getControlPlanRevision(db, actor, revisionId);
   const controls = await listPfmeaControls(db, actor, revision.sourceFmeaId);
   const issues: PlanIssue[] = [];
   const special = await db
@@ -452,6 +584,10 @@ export async function listControlPlanIssues(
     else if (line.sourceControlText !== source.sourceControlText)
       issues.push({ code: "source_text_changed", lineId: line.id, ...source });
   }
+  const at = new Date();
+  const workstations = new Set(
+    (await planWorkstations(db, actor, project.siteId)).map((row) => row.id),
+  );
   for (const line of lines) {
     for (const field of [
       "measurementMethod",
@@ -463,9 +599,26 @@ export async function listControlPlanIssues(
       if (!line[field]?.trim())
         issues.push({ code: "missing_required_field", lineId: line.id, field });
     }
-    // Contracts only: the MSA/calibration and workstation services do not exist yet.
-    issues.push({ code: "instrument_msa_unverified", lineId: line.id });
-    issues.push({ code: "workstation_unverified", lineId: line.id });
+    const evidence =
+      project.siteId &&
+      line.instrumentId &&
+      line.characteristicId &&
+      (await verifyPlanInstrument(
+        db,
+        actor,
+        project.siteId,
+        line.instrumentId,
+        line.characteristicId,
+        at,
+      ));
+    if (
+      !evidence ||
+      evidence.msaStudyId !== line.msaStudyId ||
+      evidence.calibrationId !== line.calibrationId
+    )
+      issues.push({ code: "instrument_msa_unverified", lineId: line.id });
+    if (!line.workstationId || !workstations.has(line.workstationId))
+      issues.push({ code: "workstation_unverified", lineId: line.id });
     if (line.characteristicId && specialIds.has(line.characteristicId))
       issues.push({ code: "ppk_unavailable", lineId: line.id });
   }
@@ -800,7 +953,7 @@ export async function publishControlPlanRevision(
   revisionId: string,
 ): Promise<never> {
   await planRevisionAccess(db, actor, revisionId, true);
-  // No trusted MSA/calibration/workstation services yet. Never publish a phantom package.
+  // Publication requires a validated mobile package for the workstation (D-14).
   throw new ServiceError("control_plan_publish_blocked_dependencies", 409);
 }
 

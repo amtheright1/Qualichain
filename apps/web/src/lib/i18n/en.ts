@@ -48,7 +48,13 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "controlPlan.source": "Approved source PFMEA",
   "controlPlan.provenance": "Origin and status",
   "controlPlan.publishBlocked":
-    "Server-side publication blocked: instruments, calibration, MSA and workstations cannot be verified. No mobile package available.",
+    "Publication remains blocked until the mobile package is validated for the workstation.",
+  "controlPlan.verifyLine": "Verify and attach evidence",
+  "controlPlan.instrument": "Measuring instrument",
+  "controlPlan.workstation": "Workstation",
+  "errors.control_plan_workstation_invalid": "Select a workstation at this project's site.",
+  "errors.control_plan_measurement_evidence_invalid":
+    "This instrument requires a current calibration and an acceptable MSA study for this characteristic.",
   "controlPlan.lines": "Control lines",
   "controlPlan.linesHelp":
     "One line per explicit control; canonical characteristic identity preserved.",

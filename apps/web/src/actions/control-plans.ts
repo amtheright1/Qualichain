@@ -10,6 +10,7 @@ import {
   proposeControlPlanUpdate,
   recordPlanExitCriterion,
   updateControlPlanLine,
+  verifyControlPlanLine,
 } from "@/server/control-plan-services";
 import { ServiceError } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
@@ -66,6 +67,14 @@ export async function controlPlanAction(_previous: FormState, form: FormData): P
           sample: field(form, "sample"),
           frequency: field(form, "frequency"),
           reactionPlan: field(form, "reactionPlan"),
+        });
+        break;
+      case "verify_line":
+        await verifyControlPlanLine(db, actor, {
+          revisionId: uuid(form, "revisionId"),
+          lineId: uuid(form, "lineId"),
+          instrumentId: uuid(form, "instrumentId"),
+          workstationId: uuid(form, "workstationId"),
         });
         break;
       case "criterion": {
