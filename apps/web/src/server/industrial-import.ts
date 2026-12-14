@@ -33,7 +33,17 @@ import {
   updateIndustrialArticle,
 } from "./industrial-reference";
 import { createIndustrialResource } from "./industrial-routing";
+import {
+  confirmRoutingExchangeRows,
+  exportRoutingExchangeRows,
+  prepareRoutingExchangeRows,
+} from "./industrial-routing-exchange";
 import { createIndustrialUnit } from "./industrial-specification";
+import {
+  confirmSpecificationExchangeRows,
+  exportSpecificationExchangeRows,
+  prepareSpecificationExchangeRows,
+} from "./industrial-specification-exchange";
 import { readIndustrialSpreadsheet, writeIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import { createProduct } from "./reference-services";
 import { type Actor, type DbExecutor, recordAudit, ServiceError } from "./services";
@@ -60,9 +70,47 @@ const aliases: Record<string, string[]> = {
   unitCode: ["unite", "codeunite"],
   componentRevision: ["revisioncomposant"],
   childBomVersion: ["versionnomenclatureenfant"],
+  articleCode: ["article", "codearticle"],
+  revision: ["revisionarticle"],
+  classCode: ["classe", "codeclasse"],
+  specificationMode: ["modespecification", "tolerance"],
+  routingCode: ["gamme", "codegamme"],
+  routingVersion: ["versiongamme"],
+  rowType: ["typeligne"],
+  operationCode: ["operation", "codeoperation"],
+  workstationCode: ["poste", "codeposte"],
+  fromCode: ["depuis", "codedepart"],
+  toCode: ["vers", "codearrivee"],
+  edgeKind: ["typetransition"],
 };
 
-type CatalogueCategory = Exclude<ExchangeCategory, "bom">;
+const exchanges = {
+  bom: {
+    required: 7,
+    prepare: prepareBomExchangeRows,
+    confirm: confirmBomExchangeRows,
+    export: exportBomExchangeRows,
+  },
+  specification: {
+    required: 5,
+    prepare: prepareSpecificationExchangeRows,
+    confirm: confirmSpecificationExchangeRows,
+    export: exportSpecificationExchangeRows,
+  },
+  routing: {
+    required: 5,
+    prepare: prepareRoutingExchangeRows,
+    confirm: confirmRoutingExchangeRows,
+    export: exportRoutingExchangeRows,
+  },
+};
+
+type StructuralCategory = keyof typeof exchanges;
+type CatalogueCategory = Exclude<ExchangeCategory, StructuralCategory>;
+
+function isStructuralCategory(category: ExchangeCategory): category is StructuralCategory {
+  return Object.hasOwn(exchanges, category);
+}
 const normalize = (value: string) =>
   value
     .normalize("NFD")
@@ -206,11 +254,15 @@ export async function prepareIndustrialImport(
   if (header?.number !== 1 || header.unsupported || !incoming.length)
     throw new ServiceError("industrial_import_file", 400);
   const columns = industrialExchangeColumns[category];
-  const detected = columns.map((field) =>
-    header.values.findIndex((value) =>
-      [field, ...(aliases[field] ?? [])].map(normalize).includes(normalize(value)),
-    ),
-  );
+  const headerNames = header.values.map(normalize);
+  const detected = columns.map((field) => {
+    const exact = headerNames.indexOf(normalize(field));
+    if (exact >= 0) return exact;
+    const alternatives = (aliases[field] ?? [])
+      .map(normalize)
+      .filter((name) => field !== "code" || category !== "specification" || name !== "codearticle");
+    return headerNames.findIndex((name) => alternatives.includes(name));
+  });
   const indices = mapping ? mapping.split(",").map((value) => Number(value.trim()) - 1) : detected;
   const used = indices.filter((index) => index >= 0);
   if (
@@ -221,17 +273,25 @@ export async function prepareIndustrialImport(
     new Set(used).size !== used.length
   )
     throw new ServiceError("industrial_import_mapping", 400);
-  const requiredCount =
-    category === "bom" ? 7 : category === "unit" || category === "resource" ? 4 : 2;
+  const requiredCount = isStructuralCategory(category)
+    ? exchanges[category].required
+    : category === "unit" || category === "resource"
+      ? 4
+      : 2;
   const mappingMissing = indices.slice(0, requiredCount).includes(-1);
   const valuesByRow = incoming.map((row) =>
     Object.fromEntries(
-      columns.map((field, index) => [field, row.values[indices[index] ?? -1]?.trim() || undefined]),
+      columns.map((field, index) => [
+        field,
+        row.unsupported && isStructuralCategory(category)
+          ? undefined
+          : row.values[indices[index] ?? -1]?.trim() || undefined,
+      ]),
     ),
   );
   let rows: Preview["rows"];
-  if (category === "bom") {
-    const prepared = await prepareBomExchangeRows(db, actor, valuesByRow);
+  if (isStructuralCategory(category)) {
+    const prepared = await exchanges[category].prepare(db, actor, valuesByRow);
     rows = prepared.map((candidate, index) => {
       const source = incoming[index];
       if (!source) throw new ServiceError("industrial_import_file", 400);
@@ -382,7 +442,8 @@ export async function confirmIndustrialImport(db: DbExecutor, actor: Actor, raw:
       (row) => selected.has(row.number) && row.data && !row.errors.length,
     );
     if (rows.length !== selected.size) throw new ServiceError("industrial_import_conflict", 409);
-    if (batch.category === "bom") await confirmBomExchangeRows(tx, actor, rows);
+    if (isStructuralCategory(batch.category))
+      await exchanges[batch.category].confirm(tx, actor, rows);
     else
       for (const row of rows) {
         if (batch.category !== "article") {
@@ -451,6 +512,59 @@ export async function exportIndustrialCatalogue(
   const rows: string[][] = [];
   if (mode === "sample" && category === "bom") {
     rows.push(["EXAMPLE-PARENT", "A", "1", "10", "EXAMPLE-ASSEMBLY", "2", "EA", "B", "1"]);
+  } else if (mode === "sample" && category === "specification") {
+    rows.push([
+      "EXAMPLE-ARTICLE",
+      "A",
+      "DIAMETER",
+      "Example diameter",
+      "SC",
+      "product",
+      "interval",
+      "MM",
+      "",
+      "10",
+      "9.9",
+      "10.1",
+    ]);
+  } else if (mode === "sample" && category === "routing") {
+    rows.push(
+      [
+        "EXAMPLE-ARTICLE",
+        "TEST-SITE",
+        "EXAMPLE-ROUTE",
+        "1",
+        "operation",
+        "OP10",
+        "Example operation",
+        "10",
+      ],
+      [
+        "EXAMPLE-ARTICLE",
+        "TEST-SITE",
+        "EXAMPLE-ROUTE",
+        "1",
+        "operation",
+        "OP20",
+        "Example inspection",
+        "20",
+      ],
+      [
+        "EXAMPLE-ARTICLE",
+        "TEST-SITE",
+        "EXAMPLE-ROUTE",
+        "1",
+        "edge",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "OP10",
+        "OP20",
+        "sequence",
+      ],
+    );
   } else if (mode === "sample") {
     const sampleTail =
       category === "unit"
@@ -466,8 +580,8 @@ export async function exportIndustrialCatalogue(
     );
   }
   if (mode === "catalogue") {
-    if (category === "bom") {
-      rows.push(...(await exportBomExchangeRows(db, actor)));
+    if (isStructuralCategory(category)) {
+      rows.push(...(await exchanges[category].export(db, actor)));
     } else if (category === "article") {
       const items = await db
         .select()

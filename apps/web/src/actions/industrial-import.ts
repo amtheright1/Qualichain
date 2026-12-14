@@ -43,10 +43,13 @@ export async function confirmImport(previous: ImportState, data: FormData): Prom
       "/reference/parties",
       "/reference/units",
       "/reference/resources",
+      "/reference/routings",
     ]) {
       revalidatePath(path);
     }
     revalidatePath("/reference/bom/[id]", "page");
+    revalidatePath("/reference/routings/[id]", "page");
+    revalidatePath("/reference/revisions/[id]", "page");
     return { imported };
   } catch (error) {
     return {

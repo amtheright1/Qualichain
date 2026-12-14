@@ -53,6 +53,8 @@ export default async function IndustrialExchangePage() {
     unit: tr("units"),
     resource: tr("means"),
     bom: tr("bom"),
+    specification: tr("specifications"),
+    routing: tr("routings"),
   };
   return (
     <>

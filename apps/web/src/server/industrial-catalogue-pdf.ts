@@ -10,6 +10,20 @@ const labels = {
     unit: "Unités",
     resource: "Moyens industriels",
     bom: "Nomenclatures",
+    specification: "Spécifications produit et processus",
+    routing: "Gammes, opérations et transitions",
+    articleCode: "Article",
+    revision: "Révision",
+    classCode: "Classe",
+    routingCode: "Gamme",
+    routingVersion: "Version",
+    workstationCode: "Poste",
+    rowType: "Type de ligne",
+    operationCode: "Opération",
+    specificationMode: "Mode",
+    fromCode: "Départ",
+    toCode: "Arrivée",
+    edgeKind: "Transition",
     parentRevision: "Révision parente",
     bomVersion: "Version",
     position: "Position",
@@ -42,6 +56,20 @@ const labels = {
     unit: "Units",
     resource: "Industrial resources",
     bom: "Bills of materials",
+    specification: "Product and process specifications",
+    routing: "Routings, operations and transitions",
+    articleCode: "Item",
+    revision: "Revision",
+    classCode: "Class",
+    routingCode: "Routing",
+    routingVersion: "Version",
+    workstationCode: "Workstation",
+    rowType: "Row type",
+    operationCode: "Operation",
+    specificationMode: "Mode",
+    fromCode: "From",
+    toCode: "To",
+    edgeKind: "Transition",
     parentRevision: "Parent revision",
     bomVersion: "Version",
     position: "Position",
@@ -116,9 +144,57 @@ export async function writeIndustrialCataloguePdf(
     lineHeight = 13;
   const ink = rgb(0.1, 0.18, 0.25),
     accent = rgb(0.08, 0.3, 0.37);
-  function createPage() {
+  function newPage() {
     const page = pdf.addPage([842, 595]);
     page.drawText(title, { x: margin, y: 553, font: bold, size: 17, color: accent });
+    page.drawText(String(pdf.getPageCount()), { x: 792, y: 22, font: normal, size: 9, color: ink });
+    return page;
+  }
+  if ((category === "specification" || category === "routing") && rows.length) {
+    let page = newPage();
+    let y = 523;
+    const labelWidth = 132;
+    for (const [index, row] of rows.entries()) {
+      const fields = headers.flatMap((header, column) => {
+        const value = row[column];
+        return value
+          ? [
+              {
+                label: tr[header] ?? header,
+                lines: cellLines(value, normal, available - labelWidth),
+              },
+            ]
+          : [];
+      });
+      const height = fields.reduce((sum, field) => sum + field.lines.length, 0) * lineHeight + 25;
+      if (height < 480 && y - height < 43) {
+        page = newPage();
+        y = 523;
+      }
+      const heading = () => {
+        page.drawText(String(index + 1), { x: margin, y, font: bold, size: 11, color: accent });
+        y -= 18;
+      };
+      heading();
+      for (const field of fields) {
+        field.lines.forEach((line, lineIndex) => {
+          if (y < 43) {
+            page = newPage();
+            y = 523;
+            heading();
+          }
+          if (lineIndex === 0)
+            page.drawText(field.label, { x: margin + 10, y, font: bold, size: 9, color: ink });
+          page.drawText(line, { x: margin + labelWidth, y, font: normal, size: 9, color: ink });
+          y -= lineHeight;
+        });
+      }
+      y -= 9;
+    }
+    return Buffer.from(await pdf.save());
+  }
+  function createPage() {
+    const page = newPage();
     page.drawRectangle({ x: margin, y: 505, width: available, height: 24, color: accent });
     headers.forEach((name, index) => {
       page.drawText(tr[name] ?? name, {
@@ -129,7 +205,6 @@ export async function writeIndustrialCataloguePdf(
         color: rgb(1, 1, 1),
       });
     });
-    page.drawText(String(pdf.getPageCount()), { x: 792, y: 22, font: normal, size: 9, color: ink });
     return page;
   }
   let page = createPage(),

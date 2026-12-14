@@ -114,4 +114,10 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Le plan exporte un paquet JSON de préparation pour chaque poste du projet concerné. Il contient les identifiants exacts de la PFMEA, de l’opération, de la caractéristique et des preuves de mesure. Il expose ses écarts. Une capabilité apparaît comme exploratoire quand les limites et l’instrument correspondent exactement et que l’utilisateur a accès au SPC.
 - Dix tests PDS et SPC réussis. Le scénario calcule le Ppk à partir de mesures réelles du jeu fictif et vérifie les refus d’un poste extérieur et d’un compte hors projet. D-14 reste fermé en attendant la validation sur appareil.
 
-**Prochaine action** · Compléter les imports et exports des spécifications et gammes, puis rejouer le parcours intermodules et les contrôles généraux.
+## Clôture web · Échanges techniques
+
+- La migration 0046 ajoute les catégories « Spécifications produit et processus » et « Gammes, opérations et transitions » à l’écran d’échanges. Les fichiers Excel et CSV identifient les brouillons par les codes exacts. Une spécification successeur reprend l’identité de la dernière version approuvée. Une transition peut utiliser les opérations du même lot, si elles sont sélectionnées.
+- Les lots vérifient les tolérances, les doublons, les postes, les boucles hors reprise et les conflits d’édition. Les écritures et leur audit sont transactionnels. Les catalogues Excel et PDF contiennent les références exactes.
+- Le scénario automatisé a confirmé l’import Excel et CSV, les versions, le refus d’une révision approuvée, le rejet d’une sélection incomplète, le verrou concurrent et les fichiers exportés. Les tests d’import existant, de nomenclature et de restauration précèdent la reprise générale.
+
+**Prochaine action** · Générer le dossier PPAP signé au format Excel et PDF, puis vérifier le parcours intermodules et les contrôles généraux.

@@ -24,6 +24,24 @@ const strings = {
     bomDraft: "Nomenclature parente en brouillon introuvable",
     bomPosition: "Position déjà utilisée dans le brouillon",
     bomCycle: "Le composant créerait un cycle",
+    specification: "Spécifications produit et processus",
+    specificationHelp:
+      "Indiquez une révision article en brouillon. Pour une nouvelle version d’une caractéristique, indiquez sa révision précédente approuvée et le motif.",
+    specificationDraft: "Révision article en brouillon introuvable",
+    classCode: "Code de classe introuvable",
+    previousRevision: "Dernière révision approuvée de la caractéristique requise",
+    changeReason: "Motif obligatoire pour une nouvelle version",
+    documentVersionId: "Version exacte d’un document approuvé requise",
+    routing: "Gammes, opérations et transitions",
+    routingHelp:
+      "Indiquez une version de gamme en brouillon. Utilisez operation ou edge dans rowType. Sélectionnez aussi les nouvelles opérations nécessaires aux transitions.",
+    routingDraft: "Version de gamme en brouillon introuvable pour cet article et ce site",
+    routingCycle: "La transition crée un cycle. Indiquez explicitement une reprise avec rework.",
+    rowType: "Choisissez operation ou edge",
+    workstationCode: "Code de poste introuvable sur ce site",
+    fromCode: "Opération de départ introuvable",
+    toCode: "Opération d’arrivée introuvable",
+    edgeKind: "Choisissez sequence, decision, parallel ou rework",
     componentCode: "Article composant actif introuvable",
     componentRevision: "Révision du composant introuvable",
     childBomVersion: "Version figée du sous-ensemble introuvable",
@@ -68,6 +86,24 @@ const strings = {
     bomDraft: "Parent draft bill of materials not found",
     bomPosition: "Position already used in the draft",
     bomCycle: "This component would create a cycle",
+    specification: "Product and process specifications",
+    specificationHelp:
+      "Enter a draft item revision. For a new characteristic version, enter its previous approved revision and the reason for change.",
+    specificationDraft: "Draft item revision not found",
+    classCode: "Class code not found",
+    previousRevision: "The characteristic’s latest approved revision is required",
+    changeReason: "A reason for change is required",
+    documentVersionId: "An exact approved document version is required",
+    routing: "Routings, operations and transitions",
+    routingHelp:
+      "Enter a draft routing version. Use operation or edge in rowType. Select any new operations required by the transitions.",
+    routingDraft: "Draft routing version not found for this item and site",
+    routingCycle: "This transition creates a cycle. Use rework for an explicit rework loop.",
+    rowType: "Choose operation or edge",
+    workstationCode: "Workstation code not found at this site",
+    fromCode: "Source operation not found",
+    toCode: "Destination operation not found",
+    edgeKind: "Choose sequence, decision, parallel or rework",
     componentCode: "Active component item not found",
     componentRevision: "Component revision not found",
     childBomVersion: "Sealed subassembly version not found",
@@ -123,6 +159,8 @@ export function IndustrialImportForm({ locale }: { locale: Locale }) {
           </select>
         </label>
         {category === "bom" && <p className="muted">{tr.bomHelp}</p>}
+        {category === "specification" && <p className="muted">{tr.specificationHelp}</p>}
+        {category === "routing" && <p className="muted">{tr.routingHelp}</p>}
         <label className="field">
           <span>{tr.file}</span>
           <input type="file" name="file" accept=".xlsx,.csv" required />
@@ -198,6 +236,18 @@ function ImportConfirmation({
     bomDraft: tr.bomDraft,
     bomPosition: tr.bomPosition,
     bomCycle: tr.bomCycle,
+    specificationDraft: tr.specificationDraft,
+    classCode: tr.classCode,
+    previousRevision: tr.previousRevision,
+    changeReason: tr.changeReason,
+    documentVersionId: tr.documentVersionId,
+    routingDraft: tr.routingDraft,
+    routingCycle: tr.routingCycle,
+    rowType: tr.rowType,
+    workstationCode: tr.workstationCode,
+    fromCode: tr.fromCode,
+    toCode: tr.toCode,
+    edgeKind: tr.edgeKind,
     componentCode: tr.componentCode,
     componentRevision: tr.componentRevision,
     childBomVersion: tr.childBomVersion,

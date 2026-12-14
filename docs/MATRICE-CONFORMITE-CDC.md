@@ -71,7 +71,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
-| TRA-01 | M | Partiel | Import des gammes et spécifications, intégrations métier | Partager chaque identité canonique et contrôler ses usages | CA-01/02, suites `industrial-*.test.ts`, édition PDF et conservation de la version approuvée vérifiées dans Edge en production |
+| TRA-01 | M | Partiel | Rattachements des opérations et versions indépendantes des spécifications processus dans les échanges, recette des intégrations métier | Partager chaque identité canonique et contrôler ses usages | CA-01/02, `industrial-technical-exchange.test.ts`, import et export des opérations, transitions et spécifications versionnées sur révision article, éditeur PDF vérifié dans Edge en production |
 | TRA-02 | M | Partiel | Couverture caractéristiques, preuves de capabilité et applicabilité dans la chaîne | Signaler un écart avant libération et recontrôler après correction | CA-03/05, `control-plan-services.test.ts` |
 | TRA-03 | M | Partiel | Étendre les usages couverts et l’aperçu de mise à jour | Identifier les documents exacts impactés et préserver l’historique | CA-02/04, `industrial-reference.test.ts` |
 | TRA-04 | M | Partiel | Workflows des documents restants et décision sur la signature de valeur juridique | Séparer rédacteur et approbateur, geler la version et auditer | CA-04/09, `product-revision-workflow.test.ts`, `fmea-increment7.test.ts`, `industrial-work.test.ts` |

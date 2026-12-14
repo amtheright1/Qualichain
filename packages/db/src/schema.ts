@@ -3143,7 +3143,17 @@ export const industrialImports = pgTable("industrial_imports", {
   actorUserId: uuid("actor_user_id").notNull(),
   digest: text("digest").notNull(),
   category: text("category")
-    .$type<"article" | "customer" | "supplier" | "family" | "unit" | "resource" | "bom">()
+    .$type<
+      | "article"
+      | "customer"
+      | "supplier"
+      | "family"
+      | "unit"
+      | "resource"
+      | "bom"
+      | "specification"
+      | "routing"
+    >()
     .notNull(),
   preview: jsonb("preview").notNull(),
   importedCount: integer("imported_count"),
