@@ -16,6 +16,7 @@ import { SpcForm } from "../../spc-form";
 
 const CHART_KINDS: Record<string, string> = {
   xbar_r: "spc.chartKind.xbar_r",
+  xbar_s: "spc.chartKind.xbar_s",
   individuals: "spc.chartKind.individuals",
 };
 const numeric = (value: unknown) =>
@@ -411,7 +412,11 @@ export default async function SpcCharacteristicPage({
                     <th>{t("spc.ucl")}</th>
                     <th>{t("spc.lcl")}</th>
                     <th>{t("spc.sigma")}</th>
-                    <th>{t("spc.secondaryRange")}</th>
+                    <th>
+                      {t(
+                        chartMethod === "xbar_s" ? "spc.secondaryDeviation" : "spc.secondaryRange",
+                      )}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -438,7 +443,7 @@ export default async function SpcCharacteristicPage({
                   <tr>
                     <th>{t("spc.point")}</th>
                     <th>{t("spc.value")}</th>
-                    <th>{t("spc.range")}</th>
+                    <th>{t(chartMethod === "xbar_s" ? "spc.standardDeviation" : "spc.range")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -446,7 +451,13 @@ export default async function SpcCharacteristicPage({
                     <tr key={String(point.index)}>
                       <td>{String(point.index ?? "")}</td>
                       <td>{shown(numeric(point.value))}</td>
-                      <td>{shown(numeric(point.range) ?? numeric(point.movingRange))}</td>
+                      <td>
+                        {shown(
+                          numeric(point.standardDeviation) ??
+                            numeric(point.range) ??
+                            numeric(point.movingRange),
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

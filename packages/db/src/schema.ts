@@ -2228,7 +2228,7 @@ export const spcRuleSets = pgTable(
       .references(() => tenants.id),
     code: text("code").notNull(),
     version: integer("version").notNull(),
-    chartKind: text("chart_kind").$type<"xbar_r" | "individuals">().notNull(),
+    chartKind: text("chart_kind").$type<"xbar_r" | "xbar_s" | "individuals">().notNull(),
     provenance: text("provenance").notNull(),
     validated: boolean("validated").notNull().default(false),
     constants: jsonb("constants").$type<Record<string, number>>().notNull(),
@@ -2314,7 +2314,7 @@ export const spcEvaluations = pgTable(
     ruleSetId: uuid("rule_set_id")
       .notNull()
       .references(() => spcRuleSets.id),
-    chartKind: text("chart_kind").$type<"xbar_r" | "individuals">().notNull(),
+    chartKind: text("chart_kind").$type<"xbar_r" | "xbar_s" | "individuals">().notNull(),
     inputs: jsonb("inputs").notNull(),
     result: jsonb("result").notNull(),
     ruleValidated: boolean("rule_validated").notNull(),

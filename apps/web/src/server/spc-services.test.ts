@@ -18,6 +18,7 @@ import {
   calculateIndividuals,
   calculateNormality,
   calculateXbarR,
+  calculateXbarS,
   evaluateSpcRules,
 } from "@qualichain/quality";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -42,6 +43,34 @@ import {
 
 // DÉMO — non normatives : données arithmétiques, aucune constante ou limite validée.
 describe("SPC incrément 11", () => {
+  it("reproduces independent X̄/S limits with subgroup deviations of 1 and 2", () => {
+    const constants = { c4: 0.8, sigmaMultiplier: 2, subgroupSize: 3 };
+    const chart = calculateXbarS({
+      subgroups: [
+        [1, 2, 3],
+        [4, 6, 8],
+      ],
+      constants,
+    });
+    expect(chart.points.map((point) => point.standardDeviation)).toEqual([1, 2]);
+    expect(chart.centerline).toEqual(4);
+    expect(chart.sigma).toEqual(1.875);
+    expect(chart.lcl).toBeCloseTo(1.83493649054, 10);
+    expect(chart.ucl).toBeCloseTo(6.16506350946, 10);
+    expect(chart.secondary.centerline).toEqual(1.5);
+    expect(chart.secondary.lcl).toBe(0);
+    expect(chart.secondary.ucl).toBeCloseTo(3.75, 10);
+    expect(() =>
+      calculateXbarS({
+        subgroups: [
+          [1, 2, 3],
+          [4, 6],
+        ],
+        constants,
+      }),
+    ).toThrow("invalid_xbar_s_study");
+  });
+
   it("calcule cartes, signaux, capabilité et normalité sans verdict normatif", () => {
     const xbar = calculateXbarR({
       subgroups: [
@@ -360,6 +389,24 @@ describe("SPC incrément 11", () => {
       ruleSetId,
     });
     expect(second.alerts.length).toBe(0);
+    const xbarSRule = await createSpcRuleSet(db, engineer, {
+      code: "TEST-XBAR-S",
+      version: 1,
+      chartKind: "xbar_s",
+      validated: false,
+      constants: { c4: 0.8, subgroupSize: 3, sigmaMultiplier: 0.1 },
+      rules: [{ id: "test-limits", kind: "beyond_limits", params: {} }],
+    });
+    const input = { characteristicId, instrumentId, ruleSetId: xbarSRule.id };
+    await expect(evaluateChart(db, engineer, { ...input, subgroupSize: 2 })).rejects.toMatchObject({
+      code: "spc_invalid_subgroup",
+    });
+    const grouped = await evaluateChart(db, engineer, input);
+    expect(grouped.chart).toMatchObject({ method: "xbar_s", constants: { subgroupSize: 3 } });
+    expect(grouped.chart.points).toHaveLength(4);
+    expect(grouped.alerts.length).toBeGreaterThan(0);
+    expect(grouped.alerts[0]?.signalKey.split(",")).toHaveLength(3);
+    expect((await evaluateChart(db, engineer, input)).alerts).toHaveLength(0);
     const open = await listAlerts(db, engineer, { status: "open" });
     const alert = open[0];
     if (!alert) throw new Error("missing open alert");

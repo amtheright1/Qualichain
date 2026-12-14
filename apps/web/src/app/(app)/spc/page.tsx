@@ -19,6 +19,7 @@ import { SpcForm } from "./spc-form";
 
 const CHART_KINDS: Record<string, string> = {
   xbar_r: "spc.chartKind.xbar_r",
+  xbar_s: "spc.chartKind.xbar_s",
   individuals: "spc.chartKind.individuals",
 };
 
@@ -175,6 +176,7 @@ export default async function SpcPage() {
                 required: true,
                 options: [
                   { id: "xbar_r", label: t("spc.chartKind.xbar_r") },
+                  { id: "xbar_s", label: t("spc.chartKind.xbar_s") },
                   { id: "individuals", label: t("spc.chartKind.individuals") },
                 ],
               },

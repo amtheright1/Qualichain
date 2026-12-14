@@ -465,6 +465,24 @@ export function evaluateSpcRules(input: {
 
 export type XbarRConstants = { a2: number; d2: number; d3: number; d4: number };
 export type IndividualsConstants = { e2: number; d2: number; d3: number; d4: number };
+export type XbarSConstants = { c4: number; sigmaMultiplier: number; subgroupSize: number };
+
+export function validXbarSConstants(
+  constants: Record<string, number>,
+): constants is XbarSConstants {
+  const { c4, sigmaMultiplier, subgroupSize } = constants;
+  return (
+    c4 !== undefined &&
+    c4 > 0 &&
+    c4 < 1 &&
+    sigmaMultiplier !== undefined &&
+    finiteNumber(sigmaMultiplier) &&
+    sigmaMultiplier > 0 &&
+    subgroupSize !== undefined &&
+    Number.isInteger(subgroupSize) &&
+    subgroupSize >= 2
+  );
+}
 
 const assertConstants = (constants: Record<string, number>, keys: string[]) => {
   if (
@@ -508,6 +526,53 @@ export function calculateXbarR(input: { subgroups: number[][]; constants: XbarRC
       lcl: input.constants.d3 * rBar,
     },
     constants: input.constants,
+    conclusion: "unvalidated" as const,
+  };
+}
+
+/** Average and sample standard deviation charts using a tenant-supplied c4 and limit multiplier. */
+export function calculateXbarS(input: { subgroups: number[][]; constants: XbarSConstants }) {
+  const { subgroups, constants } = input;
+  if (
+    !validXbarSConstants(constants) ||
+    subgroups.length < 2 ||
+    subgroups.some((group) => group.length !== constants.subgroupSize || !group.every(finiteNumber))
+  )
+    throw new Error("invalid_xbar_s_study");
+  const means = subgroups.map(mean);
+  const deviations = subgroups.map((group) => Math.sqrt(variance(group) / (group.length - 1)));
+  const centerline = mean(means);
+  const sBar = mean(deviations);
+  const sigma = sBar / constants.c4;
+  const meanSigma = sigma / Math.sqrt(constants.subgroupSize);
+  const deviationSigma = sigma * Math.sqrt(1 - constants.c4 ** 2);
+  const meanBand = meanSigma * constants.sigmaMultiplier;
+  const deviationBand = deviationSigma * constants.sigmaMultiplier;
+  if (
+    ![
+      centerline,
+      sBar,
+      sigma,
+      centerline + meanBand,
+      centerline - meanBand,
+      sBar + deviationBand,
+    ].every(finiteNumber)
+  )
+    throw new Error("invalid_xbar_s_study");
+  return {
+    method: "xbar_s" as const,
+    centerline,
+    ucl: centerline + meanBand,
+    lcl: centerline - meanBand,
+    sigma,
+    meanSigma,
+    points: means.map((value, index) => ({ index, value, standardDeviation: deviations[index] })),
+    secondary: {
+      centerline: sBar,
+      ucl: sBar + deviationBand,
+      lcl: Math.max(0, sBar - deviationBand),
+    },
+    constants,
     conclusion: "unvalidated" as const,
   };
 }

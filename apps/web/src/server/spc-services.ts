@@ -19,10 +19,13 @@ import {
   calculateIndividuals,
   calculateNormality,
   calculateXbarR,
+  calculateXbarS,
   evaluateSpcRules,
   type IndividualsConstants,
   type SpcRule,
+  validXbarSConstants,
   type XbarRConstants,
+  type XbarSConstants,
 } from "@qualichain/quality";
 import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { assertProjectModulePermission, listApqpProjects } from "./apqp-services";
@@ -194,7 +197,7 @@ export async function createSpcRuleSet(
   input: {
     code: string;
     version: number;
-    chartKind: "xbar_r" | "individuals";
+    chartKind: "xbar_r" | "xbar_s" | "individuals";
     provenance?: string;
     validated: boolean;
     constants: Record<string, number>;
@@ -204,7 +207,9 @@ export async function createSpcRuleSet(
   assertPermission(actor, "quality:write");
   const provenance = input.provenance?.trim();
   if (
-    (input.chartKind !== "xbar_r" && input.chartKind !== "individuals") ||
+    (input.chartKind !== "xbar_r" &&
+      input.chartKind !== "xbar_s" &&
+      input.chartKind !== "individuals") ||
     !Number.isInteger(input.version) ||
     input.version < 1 ||
     (input.validated && (!provenance || /DEMO|DÉMO/i.test(provenance))) ||
@@ -217,13 +222,14 @@ export async function createSpcRuleSet(
   )
     throw new ServiceError("spc_invalid_rule_set", 400);
   const keys = input.chartKind === "xbar_r" ? ["a2", "d2", "d3", "d4"] : ["e2", "d2", "d3", "d4"];
-  if (
-    keys.some((key) => !Number.isFinite(input.constants[key])) ||
-    (input.constants.d2 ?? 0) <= 0 ||
-    (input.constants.d3 ?? 0) < 0 ||
-    (input.constants.d4 ?? 0) < (input.constants.d3 ?? 0)
-  )
-    throw new ServiceError("spc_invalid_rule_set", 400);
+  const invalidConstants =
+    input.chartKind === "xbar_s"
+      ? !validXbarSConstants(input.constants)
+      : keys.some((key) => !Number.isFinite(input.constants[key])) ||
+        (input.constants.d2 ?? 0) <= 0 ||
+        (input.constants.d3 ?? 0) < 0 ||
+        (input.constants.d4 ?? 0) < (input.constants.d3 ?? 0);
+  if (invalidConstants) throw new ServiceError("spc_invalid_rule_set", 400);
   try {
     evaluateSpcRules({
       values: [0, 1, 2],
@@ -447,7 +453,7 @@ export async function evaluateChart(
     createAlerts?: boolean;
   },
 ) {
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
+  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
   const instrument = await accessibleInstrument(
     db,
     actor,
@@ -469,9 +475,22 @@ export async function evaluateChart(
     limit: input.limit,
   });
   if (rows.length < 2) throw new ServiceError("spc_insufficient_measurements", 400);
-  let chart: ReturnType<typeof calculateXbarR> | ReturnType<typeof calculateIndividuals>;
-  if (ruleSet.chartKind === "xbar_r") {
-    const subgroupSize = input.subgroupSize;
+  let chart:
+    | ReturnType<typeof calculateXbarR>
+    | ReturnType<typeof calculateXbarS>
+    | ReturnType<typeof calculateIndividuals>;
+  let subgroupSize = input.subgroupSize;
+  if (ruleSet.chartKind !== "individuals") {
+    let sConstants: XbarSConstants | undefined;
+    if (ruleSet.chartKind === "xbar_s") {
+      if (
+        !validXbarSConstants(ruleSet.constants) ||
+        (subgroupSize !== undefined && subgroupSize !== ruleSet.constants.subgroupSize)
+      )
+        throw new ServiceError("spc_invalid_subgroup", 400);
+      sConstants = ruleSet.constants;
+      subgroupSize = sConstants.subgroupSize;
+    }
     if (!subgroupSize || !Number.isInteger(subgroupSize) || subgroupSize < 2)
       throw new ServiceError("spc_invalid_subgroup", 400);
     if (rows.length < subgroupSize * 2)
@@ -480,10 +499,9 @@ export async function evaluateChart(
     for (let index = 0; index + subgroupSize <= rows.length; index += subgroupSize)
       subgroups.push(rows.slice(index, index + subgroupSize).map((row) => row.value));
     try {
-      chart = calculateXbarR({
-        subgroups,
-        constants: ruleSet.constants as XbarRConstants,
-      });
+      chart = sConstants
+        ? calculateXbarS({ subgroups, constants: sConstants })
+        : calculateXbarR({ subgroups, constants: ruleSet.constants as XbarRConstants });
     } catch {
       throw new ServiceError("spc_invalid_chart", 400);
     }
@@ -502,7 +520,7 @@ export async function evaluateChart(
     evaluation = evaluateSpcRules({
       values: chart.points.map((point) => point.value),
       centerline: chart.centerline,
-      sigma: chart.sigma,
+      sigma: chart.method === "xbar_s" ? chart.meanSigma : chart.sigma,
       ucl: chart.ucl,
       lcl: chart.lcl,
       rules: ruleSet.rules as SpcRule[],
@@ -524,7 +542,7 @@ export async function evaluateChart(
         measurementIds: rows.map((row) => row.id),
         from: input.from ? asDate(input.from).toISOString() : null,
         to: input.to ? asDate(input.to).toISOString() : null,
-        subgroupSize: input.subgroupSize ?? null,
+        subgroupSize: subgroupSize ?? null,
       },
       result: { chart, signals: evaluation.signals },
       ruleValidated: ruleSet.validated,
@@ -532,8 +550,11 @@ export async function evaluateChart(
     });
     if (input.createAlerts !== false) {
       for (const signal of evaluation.signals) {
+        const groupSize = chart.method === "xbar_s" ? chart.constants.subgroupSize : 1;
         const signalKey = `${signal.ruleId}:${signal.indices
-          .map((index) => rows[index]?.id ?? `i${index}`)
+          .flatMap((index) =>
+            rows.slice(index * groupSize, (index + 1) * groupSize).map((row) => row.id),
+          )
           .join(",")}`;
         const alertId = randomUUID();
         const inserted = await tx

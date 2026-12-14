@@ -68,7 +68,7 @@ export async function spcAction(_previous: FormState, form: FormData): Promise<F
     switch (field(form, "kind")) {
       case "rule_set": {
         const chartKind = field(form, "chartKind");
-        if (chartKind !== "xbar_r" && chartKind !== "individuals")
+        if (chartKind !== "xbar_r" && chartKind !== "xbar_s" && chartKind !== "individuals")
           throw new ServiceError("spc_invalid_rule_set", 400);
         const constants = optionalJson(form, "constants");
         const rules = optionalJson(form, "rules");

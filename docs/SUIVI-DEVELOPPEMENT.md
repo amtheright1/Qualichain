@@ -59,4 +59,10 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 - Sept tests réussis sur les valeurs indépendantes et le serveur MSA. Le calcul de dispersion réutilise une seule moyenne pour chaque série.
 - Les seuils d’acceptation et règles validées restent fournis par le client. Les résultats du biais, de la linéarité et de la stabilité sont exploratoires.
 
-**Prochaine action** · Ajouter une carte X̄/S avec des paramètres versionnés et vérifier les limites sur un jeu à résultat connu.
+## 07 · SPC
+
+- 0041 ajoute X̄/S aux versions de règles et évaluations. L’entreprise renseigne `c4`, la taille du sous-groupe et le multiplicateur. L’évaluation affiche les moyennes et écarts-types, fige les limites et déduplique les alertes de la carte des moyennes en conservant les mesures du sous-groupe. La création d’une évaluation exige le droit d’écriture SPC du projet. [NIST, cartes de Shewhart X̄ et S](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc321.htm)
+- Huit tests réussis dans les suites SPC et migration historique. Les tests vérifient les limites à la main, la taille versionnée, la provenance des alertes et leur déduplication.
+- Les cartes attributaires, les alarmes spécifiques à la carte des écarts-types, l’envoi externe et les règles client validées restent à traiter.
+
+**Prochaine action** · Permettre au dossier PPAP de réutiliser une révision exacte approuvée et rattachée à son projet.
