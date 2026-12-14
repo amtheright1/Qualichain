@@ -21,7 +21,7 @@ import {
   ServiceError,
 } from "./services";
 
-export async function listIndustrialBoms(db: DbExecutor, actor: Actor) {
+export async function listIndustrialBoms(db: DbExecutor, actor: Actor, productId?: string) {
   assertOrganizationReferencePermission(actor, "reference:read");
   return db
     .select({
@@ -45,7 +45,12 @@ export async function listIndustrialBoms(db: DbExecutor, actor: Actor) {
         eq(productRevisions.id, industrialBomVersions.productRevisionId),
       ),
     )
-    .where(eq(industrialBomVersions.tenantId, actor.tenantId))
+    .where(
+      and(
+        eq(industrialBomVersions.tenantId, actor.tenantId),
+        productId ? eq(industrialBomVersions.productId, productId) : undefined,
+      ),
+    )
     .orderBy(
       asc(products.code),
       asc(productRevisions.revision),
@@ -171,18 +176,16 @@ export async function createIndustrialBom(db: DbExecutor, actor: Actor, raw: unk
       throw new ServiceError("industrial_bom_conflict", 409);
     const id = randomUUID(),
       version = (latest?.version ?? 0) + 1;
-    await tx
-      .insert(industrialBomVersions)
-      .values({
-        id,
-        tenantId: actor.tenantId,
-        productId: revision.productId,
-        productRevisionId: input.revisionId,
-        createdBy: actor.userId,
-        previousId: latest?.id,
-        version,
-        reason: input.reason,
-      });
+    await tx.insert(industrialBomVersions).values({
+      id,
+      tenantId: actor.tenantId,
+      productId: revision.productId,
+      productRevisionId: input.revisionId,
+      createdBy: actor.userId,
+      previousId: latest?.id,
+      version,
+      reason: input.reason,
+    });
     if (latest) {
       const source = await tx
         .select()

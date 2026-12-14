@@ -23,6 +23,7 @@ import {
 import { listProductRevisions } from "@/server/reference-services";
 import { actorHasPermission } from "@/server/services";
 import { ReferenceBreadcrumb } from "../../industrial-ui";
+import { ArticlePassport } from "../article-passport";
 import { CatalogueDetails } from "../catalogue-details";
 
 export default async function ArticlePage({
@@ -174,6 +175,15 @@ export default async function ArticlePage({
       <div className="stack">
         {!work.scope && (
           <CatalogueDetails db={work.db} actor={work.actor} article={article} locale={locale} />
+        )}
+        {!work.scope && hasOrganizationReferencePermission(work.actor, "reference:read") && (
+          <ArticlePassport
+            db={work.db}
+            actor={work.actor}
+            id={article.id}
+            specs={specifications}
+            locale={locale}
+          />
         )}
         <div className="revision-list">
           <Badge>{tr(article.itemType)}</Badge>

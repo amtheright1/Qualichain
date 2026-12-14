@@ -155,7 +155,7 @@ export async function changeIndustrialResourceStatus(db: DbExecutor, actor: Acto
   });
 }
 
-export async function listIndustrialRoutings(db: DbExecutor, actor: Actor) {
+export async function listIndustrialRoutings(db: DbExecutor, actor: Actor, productId?: string) {
   assertOrganizationReferencePermission(actor, "reference:read");
   return db
     .select({
@@ -195,7 +195,12 @@ export async function listIndustrialRoutings(db: DbExecutor, actor: Actor) {
         eq(productRevisions.id, industrialRoutingVersions.productRevisionId),
       ),
     )
-    .where(eq(industrialRoutingVersions.tenantId, actor.tenantId))
+    .where(
+      and(
+        eq(industrialRoutingVersions.tenantId, actor.tenantId),
+        productId ? eq(industrialRoutingVersions.productId, productId) : undefined,
+      ),
+    )
     .orderBy(
       asc(products.code),
       asc(industrialRoutings.code),
@@ -279,19 +284,17 @@ export async function createIndustrialRouting(db: DbExecutor, actor: Actor, raw:
           .limit(1);
         if (!latest?.sealedAt || latest.version !== input.expectedVersion)
           throw new ServiceError("industrial_catalogue_conflict", 409);
-        await tx
-          .insert(industrialRoutingVersions)
-          .values({
-            id,
-            tenantId: actor.tenantId,
-            routingId: routing.id,
-            productId: latest.productId,
-            productRevisionId: latest.productRevisionId,
-            siteId: latest.siteId,
-            version: latest.version + 1,
-            reason: input.reason,
-            createdBy: actor.userId,
-          });
+        await tx.insert(industrialRoutingVersions).values({
+          id,
+          tenantId: actor.tenantId,
+          routingId: routing.id,
+          productId: latest.productId,
+          productRevisionId: latest.productRevisionId,
+          siteId: latest.siteId,
+          version: latest.version + 1,
+          reason: input.reason,
+          createdBy: actor.userId,
+        });
         const { operations, edges, uses } = await routingChildren(tx, actor, latest.id);
         const copied = new Map(operations.map((item) => [item.id, randomUUID()]));
         for (const item of operations) {
@@ -331,28 +334,24 @@ export async function createIndustrialRouting(db: DbExecutor, actor: Actor, raw:
           .for("share");
         if (!product) throw new ServiceError("industrial_catalogue_reference", 404);
         const routingId = randomUUID();
-        await tx
-          .insert(industrialRoutings)
-          .values({
-            id: routingId,
-            tenantId: actor.tenantId,
-            productId: product.id,
-            code: input.code,
-            name: input.name,
-          });
-        await tx
-          .insert(industrialRoutingVersions)
-          .values({
-            id,
-            tenantId: actor.tenantId,
-            routingId,
-            productId: product.id,
-            productRevisionId: input.productRevisionId,
-            siteId: input.siteId,
-            version: 1,
-            reason: input.reason,
-            createdBy: actor.userId,
-          });
+        await tx.insert(industrialRoutings).values({
+          id: routingId,
+          tenantId: actor.tenantId,
+          productId: product.id,
+          code: input.code,
+          name: input.name,
+        });
+        await tx.insert(industrialRoutingVersions).values({
+          id,
+          tenantId: actor.tenantId,
+          routingId,
+          productId: product.id,
+          productRevisionId: input.productRevisionId,
+          siteId: input.siteId,
+          version: 1,
+          reason: input.reason,
+          createdBy: actor.userId,
+        });
       }
       await audit(tx, actor, "reference.routing_created", "industrial_routing_version", id, input);
       return id;
@@ -406,15 +405,13 @@ export async function saveIndustrialRoutingOperation(db: DbExecutor, actor: Acto
       sourceStepId: input.sourceStepId ?? null,
     };
     if (!input.operationId) {
-      await tx
-        .insert(industrialRoutingOperations)
-        .values({
-          ...data,
-          id: randomUUID(),
-          tenantId: actor.tenantId,
-          routingVersionId: route.id,
-          siteId: route.siteId,
-        });
+      await tx.insert(industrialRoutingOperations).values({
+        ...data,
+        id: randomUUID(),
+        tenantId: actor.tenantId,
+        routingVersionId: route.id,
+        siteId: route.siteId,
+      });
     } else {
       const [row] = await tx
         .update(industrialRoutingOperations)
@@ -434,17 +431,15 @@ export async function saveIndustrialRoutingOperation(db: DbExecutor, actor: Acto
 export async function linkIndustrialRoutingEdge(db: DbExecutor, actor: Actor, raw: unknown) {
   const input = industrialRoutingEdgeSchema.parse(raw);
   return changeRouting(db, actor, input, "reference.routing_edge_created", async (tx, route) => {
-    await tx
-      .insert(industrialRoutingEdges)
-      .values({
-        id: randomUUID(),
-        tenantId: actor.tenantId,
-        routingVersionId: route.id,
-        fromId: input.fromId,
-        toId: input.toId,
-        kind: input.kind,
-        label: input.label,
-      });
+    await tx.insert(industrialRoutingEdges).values({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      routingVersionId: route.id,
+      fromId: input.fromId,
+      toId: input.toId,
+      kind: input.kind,
+      label: input.label,
+    });
   });
 }
 export async function addIndustrialOperationUse(db: DbExecutor, actor: Actor, raw: unknown) {
@@ -473,16 +468,14 @@ export async function addIndustrialOperationUse(db: DbExecutor, actor: Actor, ra
         .for("share");
       if (!item) throw new ServiceError("industrial_routing_context", 409);
     }
-    await tx
-      .insert(industrialOperationUses)
-      .values({
-        id: randomUUID(),
-        tenantId: actor.tenantId,
-        routingVersionId: route.id,
-        siteId: route.siteId,
-        operationId: input.operationId,
-        [columns[input.type]]: input.targetId,
-      });
+    await tx.insert(industrialOperationUses).values({
+      id: randomUUID(),
+      tenantId: actor.tenantId,
+      routingVersionId: route.id,
+      siteId: route.siteId,
+      operationId: input.operationId,
+      [columns[input.type]]: input.targetId,
+    });
   });
 }
 export async function sealIndustrialRouting(db: DbExecutor, actor: Actor, raw: unknown) {

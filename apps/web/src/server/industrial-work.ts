@@ -81,18 +81,16 @@ async function eligibleTeam(
 async function taskEvent(db: DbExecutor, actor: Actor, task: Task, decision: string, reason = "") {
   const contentHash = createHash("sha256").update(JSON.stringify(task)).digest("hex");
   const entityId = task.id;
-  await db
-    .insert(industrialTaskEvents)
-    .values({
-      id: randomUUID(),
-      tenantId: actor.tenantId,
-      taskId: entityId,
-      actorUserId: actor.userId,
-      revision: task.revision,
-      decision,
-      reason,
-      contentHash,
-    });
+  await db.insert(industrialTaskEvents).values({
+    id: randomUUID(),
+    tenantId: actor.tenantId,
+    taskId: entityId,
+    actorUserId: actor.userId,
+    revision: task.revision,
+    decision,
+    reason,
+    contentHash,
+  });
   await recordAudit(db, {
     tenantId: actor.tenantId,
     actorUserId: actor.userId,
@@ -106,6 +104,16 @@ async function taskEvent(db: DbExecutor, actor: Actor, task: Task, decision: str
       contentHash,
     },
   });
+}
+
+export async function listIndustrialTaskCandidates(
+  db: DbExecutor,
+  actor: Actor,
+  projectId: string,
+) {
+  activeIndustrialUser(actor);
+  const project = await assertProjectManage(db, actor, projectId);
+  return project.status === "active" ? eligibleTeam(db, actor, project) : [];
 }
 
 export async function saveIndustrialTask(db: DbExecutor, actor: Actor, raw: unknown) {

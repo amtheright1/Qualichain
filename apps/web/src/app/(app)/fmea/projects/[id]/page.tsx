@@ -6,6 +6,7 @@ import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
 import { listFmeaRatingProfiles, listFmeas } from "@/server/fmea-services";
+import { listApprovedProjectReferenceRevisions } from "@/server/industrial-reference";
 import { requireRequestContext } from "@/server/session";
 import { FmeaForm } from "../../forms";
 
@@ -25,7 +26,7 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
   const project = await assertProjectModulePermission(db, actor, id, "fmea:read", true);
   const canManage = await canUseProjectModule(db, actor, id, "fmea:manage");
   if (!project) notFound();
-  const [documents, profiles, revisions] = await Promise.all([
+  const [documents, profiles, revisions, attached] = await Promise.all([
     listFmeas(db, actor, id),
     listFmeaRatingProfiles(db, actor, id),
     db
@@ -43,7 +44,11 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
           eq(productRevisions.projectId, id),
         ),
       ),
+    canManage
+      ? listApprovedProjectReferenceRevisions(db, actor, { projectId: id, siteId: project.siteId })
+      : [],
   ]);
+  const choices = [...new Map([...revisions, ...attached].map((row) => [row.id, row])).values()];
   return (
     <>
       <PageHeader
@@ -92,7 +97,7 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
                 name: "productRevisionId",
                 label: t("fmea.revisionId"),
                 type: "select",
-                options: revisions.map((revision) => ({
+                options: choices.map((revision) => ({
                   id: revision.id,
                   label: `${revision.productCode} — ${revision.revision}`,
                 })),

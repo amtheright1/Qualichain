@@ -14,7 +14,7 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 | 02-H | Partiel | Modes de spécification, unités, sources versionnées et influences produit/processus. La version indépendante liée à une gamme et le classement par client restent à compléter. |
 | 02-I | Partiel | Échange XLSX/CSV clients, fournisseurs et articles. Les imports des autres catégories et les exports PDF sont à compléter. |
 | 02-J | Partiel | Mon travail, affectation projet, vérification facultative, approbation et historique. Notifications par e-mail et workflows multiniveaux à poursuivre. |
-| 02-K | À faire | Relier les usages et calculer les impacts. |
+| 02-K | Partiel | Passeport article, usages par UUID, contrôles consultatifs, décisions et tâches. Réutilisation explicite d’une révision approuvée dans une AMDEC. Le traitement des autres types de changement reste à étendre. |
 | 02-L | À faire | Recette générale, documentation et vérification de la copie migrée. |
 
 ## Sauvegarde et migration 0027
@@ -55,3 +55,9 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 
 - « Mon travail » rassemble les tâches personnelles et les livrables APQP et actions AMDEC visibles. Un gestionnaire de projet affecte ses membres actifs disposant d’un accès APQP et sélectionne l’approbateur ainsi que le vérificateur facultatif. Chaque transition garde le motif, l’auteur et l’empreinte. Les décisions concernent la tâche.
 - Le scénario ciblé couvre une décision distincte par rôle, l’accès direct, deux sites et tenants et les modifications concurrentes. Cinq tests ciblés avec APQP réussis.
+
+## Migration 0034
+
+- L’analyse compare deux spécifications successives et retrouve les références de l’ancienne version, dont les contextes APQP, causes AMDEC, lignes PDS, études MSA, mesures SPC, dossiers PPAP/FAI et paquets mobiles selon les accès effectifs. Les liens aux opérations et aux documents sont consultables depuis le passeport article.
+- Les règles consultatives couvrent caractéristiques spéciales sans opération, contrôles PFMEA absents du PDS et état des moyens et études vérifiables. Les décisions de projet exigent un motif et peuvent créer une tâche, en une transaction auditée.
+- Douze tests ciblés référentiel, migration historique, AMDEC et PDS réussis. Migration 0034 et relance validées sur la copie, empreintes inchangées. Les centres métier conservent leur porte de publication et leurs contrôles propres.

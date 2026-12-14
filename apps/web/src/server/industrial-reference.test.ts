@@ -3,7 +3,9 @@ import {
   auditEvents,
   characteristicClasses,
   characteristics,
+  industrialImpactDecisions,
   memberships,
+  mobileWorkPackages,
   productRevisionApplicabilities,
   productRevisionContexts,
   productRevisions,
@@ -18,6 +20,8 @@ import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { industrialAction } from "../actions/industrial-reference";
+import { createFmea } from "./fmea-services";
+import { analyzeIndustrialSpecification, decideIndustrialImpact } from "./industrial-impact";
 import {
   archiveIndustrialArticle,
   attachIndustrialRevision,
@@ -152,6 +156,105 @@ async function approve(org: Awaited<ReturnType<typeof organization>>, revisionId
 }
 
 describe("industrial reference foundations on a fresh database", () => {
+  it("finds exact project and mobile dependencies of the prior specification and records a justified decision", async () => {
+    const { db } = database;
+    const org = await organization("mega-impact");
+    const other = await organization("alt-impact");
+    const a = await createProductRevision(db, org.admin, {
+      productId: org.product.id,
+      revision: "A",
+      siteId: org.site1,
+      projectId: org.p1,
+    });
+    const input = {
+      productRevisionId: a.id,
+      classId: org.classId,
+      code: "IMPACT-01",
+      name: "Dimension de montage",
+      nominalValue: 12,
+      lowerLimit: 11,
+      upperLimit: 13,
+    };
+    const original = await createCharacteristic(db, org.admin, input);
+    await approve(org, a.id);
+    const packetId = randomUUID();
+    await db.insert(mobileWorkPackages).values({
+      id: packetId,
+      tenantId: org.tenantId,
+      projectId: org.p1,
+      siteId: org.site1,
+      version: 1,
+      etag: "impact-fixture",
+      payload: { characteristics: [{ id: original.id }] },
+      generatedByUserId: org.admin.userId,
+    });
+    const successorRevision = await createProductRevision(db, org.admin, {
+      productId: org.product.id,
+      revision: "B",
+      siteId: org.site1,
+    });
+    const successor = await createCharacteristic(db, org.admin, {
+      ...input,
+      productRevisionId: successorRevision.id,
+      previousSpecificationId: original.id,
+      changeReason: "Changement client",
+      upperLimit: 12.5,
+    });
+    const impact = await analyzeIndustrialSpecification(db, org.admin, successor.id);
+    expect(impact?.source.id).toBe(original.id);
+    expect(impact?.changes).toEqual([{ field: "upperLimit", previous: 13, next: 12.5 }]);
+    expect(impact?.apqp).toEqual([{ projectId: org.p1 }]);
+    expect(impact?.mobile).toEqual([{ id: packetId, projectId: org.p1, version: 1 }]);
+    expect(impact?.issues).toContainEqual({
+      code: "special_without_operation",
+      sourceId: original.id,
+    });
+    expect(await analyzeIndustrialSpecification(db, other.admin, successor.id)).toBeNull();
+    const decision = {
+      successorId: successor.id,
+      projectId: org.p1,
+      decision: "dismissed",
+      impactReason: "Stock historique traité sur A",
+    };
+    await expect(
+      decideIndustrialImpact(db, org.admin, { ...decision, projectId: org.p2 }),
+    ).rejects.toMatchObject({ code: "industrial_impact_conflict" });
+    await expect(
+      decideIndustrialImpact(db, org.admin, { ...decision, impactReason: "" }),
+    ).rejects.toThrow();
+    const saved = await decideIndustrialImpact(db, org.admin, decision);
+    await expect(decideIndustrialImpact(db, org.admin, decision)).rejects.toMatchObject({
+      code: "industrial_impact_conflict",
+    });
+    await expect(
+      db.delete(industrialImpactDecisions).where(eq(industrialImpactDecisions.id, saved.id)),
+    ).rejects.toThrow();
+    const [after] = await db
+      .select()
+      .from(characteristics)
+      .where(eq(characteristics.id, original.id));
+    expect(after?.upperLimit).toBe(13);
+    const fmeaInput = {
+      projectId: org.p1,
+      productRevisionId: successorRevision.id,
+      type: "pfmea" as const,
+      code: "PFMEA-REF",
+      name: "Révision réutilisée",
+    };
+    await expect(createFmea(db, org.admin, fmeaInput)).rejects.toMatchObject({
+      code: "invalid_product_revision",
+    });
+    await approve(org, successorRevision.id);
+    await attachIndustrialRevision(db, org.admin, {
+      siteId: org.site1,
+      projectId: org.p1,
+      revisionId: successorRevision.id,
+    });
+    await expect(
+      createFmea(db, { ...org.admin, organizationPermissions: [] }, fmeaInput),
+    ).rejects.toMatchObject({ code: "invalid_product_revision" });
+    expect(await createFmea(db, org.admin, fmeaInput)).toBeTruthy();
+  });
   it("keeps exact historical bounds and enforces unit dimensions and influence scope", async () => {
     const { db } = database;
     const org = await organization("mega-spec");

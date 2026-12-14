@@ -34,6 +34,7 @@ import {
   saveIndustrialDocumentMarker,
   storeIndustrialDocument,
 } from "../server/industrial-documents";
+import { decideIndustrialImpact } from "../server/industrial-impact";
 import {
   archiveIndustrialArticle,
   attachIndustrialRevision,
@@ -101,6 +102,7 @@ export type IndustrialOperation =
   | "unitConvert"
   | "workTask"
   | "workDecision"
+  | "impactDecision"
   | "influence";
 
 export async function industrialAction(
@@ -118,6 +120,13 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "impactDecision": {
+        const decision = await decideIndustrialImpact(db, actor, values);
+        revalidatePath(`/reference/characteristics/${decision.successorId}/impact`);
+        revalidatePath("/my-work");
+        revalidatePath(`/my-work/${decision.projectId}`);
+        return { success: "saved" };
+      }
       case "workTask": {
         const task = await saveIndustrialTask(db, actor, values);
         revalidatePath("/my-work");

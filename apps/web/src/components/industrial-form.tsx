@@ -66,6 +66,7 @@ export function IndustrialForm({
     industrial_specification_fields: tr("specificationFields"),
     industrial_specification_document_invalid: tr("documentDecisionError"),
     industrial_task_conflict: tr("stale"),
+    industrial_impact_conflict: tr("stale"),
     industrial_task_member: tr("invalidScope"),
     industrial_applicability_dates_invalid: tr("invalidDate"),
     industrial_applicability_date_invalid: tr("invalidDate"),

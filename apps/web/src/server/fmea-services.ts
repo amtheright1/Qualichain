@@ -27,6 +27,7 @@ import {
 import type { CreateFmeaInput, CreateFmeaRatingProfileInput } from "@qualichain/validation";
 import { and, asc, eq, isNull, or } from "drizzle-orm";
 import { assertProjectModulePermission, withAudit } from "./apqp-services";
+import { listApprovedProjectReferenceRevisions } from "./industrial-reference";
 import {
   type Actor,
   assertPermission,
@@ -271,7 +272,7 @@ export function calculateFmeaRating(
 }
 
 export async function createFmea(db: DbExecutor, actor: Actor, input: CreateFmeaInput) {
-  await projectAccess(db, actor, input.projectId, true);
+  const project = await projectAccess(db, actor, input.projectId, true);
   if (input.productRevisionId) {
     const [revision] = await db
       .select({ id: productRevisions.id })
@@ -284,7 +285,14 @@ export async function createFmea(db: DbExecutor, actor: Actor, input: CreateFmea
         ),
       )
       .limit(1);
-    if (!revision) throw new ServiceError("invalid_product_revision", 400);
+    if (!revision) {
+      const approved = await listApprovedProjectReferenceRevisions(db, actor, {
+        projectId: project.id,
+        siteId: project.siteId,
+      });
+      if (!approved.some((row) => row.id === input.productRevisionId))
+        throw new ServiceError("invalid_product_revision", 400);
+    }
   }
   if (input.ratingProfileId) await profileFor(db, actor, input.ratingProfileId);
   const id = randomUUID();

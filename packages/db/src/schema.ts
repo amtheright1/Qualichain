@@ -2971,6 +2971,20 @@ export const v2TrainingAttempts = pgTable(
   ],
 );
 
+export const industrialImpactDecisions = pgTable("industrial_impact_decisions", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  identityId: uuid("identity_id").notNull(),
+  previousId: uuid("previous_id").notNull(),
+  successorId: uuid("successor_id").notNull(),
+  decision: text("decision").$type<"dismissed" | "assigned">().notNull(),
+  reason: text("reason").notNull(),
+  taskId: uuid("task_id"),
+  decidedBy: uuid("decided_by").notNull(),
+  decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const industrialTasks = pgTable("industrial_tasks", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),

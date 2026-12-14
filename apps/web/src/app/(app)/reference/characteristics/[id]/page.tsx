@@ -112,9 +112,16 @@ export default async function CharacteristicDetailPage({
         title={`${characteristic.code} — ${characteristic.name}`}
         subtitle={characteristic.description ?? undefined}
         actions={
-          <Link className="btn btn-secondary" href="/reference/characteristics">
-            {t("reference.characteristics.back")}
-          </Link>
+          <>
+            {history && (
+              <Link className="btn btn-secondary" href={`${returnTo}/impact`}>
+                {locale === "fr" ? "Usages et impact" : "Usage and impact"}
+              </Link>
+            )}
+            <Link className="btn btn-secondary" href="/reference/characteristics">
+              {t("reference.characteristics.back")}
+            </Link>
+          </>
         }
       />
       {query.saved && <Alert tone="success">{tr("saved")}</Alert>}

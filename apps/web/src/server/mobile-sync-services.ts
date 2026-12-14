@@ -146,7 +146,7 @@ function measurementFingerprint(measurement: MobileMeasurementPayload): string {
     .digest("hex");
 }
 
-async function accessibleMobileProject(db: DbExecutor, actor: Actor, projectId: string) {
+export async function accessibleMobileProject(db: DbExecutor, actor: Actor, projectId: string) {
   for (const permission of PACKAGE_PERMISSIONS) {
     try {
       return await assertProjectModulePermission(db, actor, projectId, permission, true);

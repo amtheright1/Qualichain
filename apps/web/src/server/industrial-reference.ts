@@ -330,6 +330,57 @@ export async function listReusableIndustrialRevisions(db: DbExecutor, actor: Act
     .orderBy(asc(products.code), asc(productRevisions.revision));
 }
 
+export async function listApprovedProjectReferenceRevisions(
+  db: DbExecutor,
+  actor: Actor,
+  scope: { projectId: string; siteId: string | null },
+) {
+  if (!scope.siteId) return [];
+  try {
+    await authorizeScope(
+      db,
+      actor,
+      { projectId: scope.projectId, siteId: scope.siteId },
+      "reference:reuse",
+    );
+  } catch (error) {
+    if (error instanceof ServiceError && [403, 404].includes(error.status)) return [];
+    throw error;
+  }
+  return db
+    .select({
+      id: productRevisions.id,
+      revision: productRevisions.revision,
+      productCode: products.code,
+    })
+    .from(productRevisionContexts)
+    .innerJoin(
+      productRevisions,
+      and(
+        eq(productRevisions.tenantId, productRevisionContexts.tenantId),
+        eq(productRevisions.id, productRevisionContexts.productRevisionId),
+      ),
+    )
+    .innerJoin(
+      products,
+      and(
+        eq(products.id, productRevisionContexts.productId),
+        eq(products.tenantId, productRevisionContexts.tenantId),
+      ),
+    )
+    .where(
+      and(
+        eq(productRevisionContexts.tenantId, actor.tenantId),
+        eq(productRevisionContexts.projectId, scope.projectId),
+        eq(productRevisionContexts.siteId, scope.siteId),
+        eq(productRevisionContexts.origin, "explicit"),
+        eq(productRevisions.status, "approved"),
+        eq(products.status, "active"),
+      ),
+    )
+    .orderBy(asc(products.code), asc(productRevisions.revision));
+}
+
 export async function listVisibleRevisionContexts(
   db: DbExecutor,
   actor: Actor,
