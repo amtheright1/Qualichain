@@ -2971,6 +2971,18 @@ export const v2TrainingAttempts = pgTable(
   ],
 );
 
+export const industrialImports = pgTable("industrial_imports", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  actorUserId: uuid("actor_user_id").notNull(),
+  digest: text("digest").notNull(),
+  category: text("category").$type<"article" | "customer" | "supplier">().notNull(),
+  preview: jsonb("preview").notNull(),
+  importedCount: integer("imported_count"),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const invitations = pgTable("invitations", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id")

@@ -12,7 +12,7 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 | 02-F | Partiel | `c42d4e9`. Bibliothèque privée, versions, revue, liens et repères normalisés. Recette visuelle, analyse documentaire et accès contextuel depuis les fiches projet à compléter. |
 | 02-G | Partiel | Hiérarchie industrielle, catalogues de moyens, opérations, transitions relationnelles et duplication des versions figées. Éditeur graphique, QR Code et qualification assistée à poursuivre. |
 | 02-H | Partiel | Modes de spécification, unités, sources versionnées et influences produit/processus. La version indépendante liée à une gamme et le classement par client restent à compléter. |
-| 02-I | À faire | Importer avec aperçu et validation, exporter selon les permissions. |
+| 02-I | Partiel | Échange XLSX/CSV clients, fournisseurs et articles. Les imports des autres catégories et les exports PDF sont à compléter. |
 | 02-J | À faire | Étendre les tâches et workflows. |
 | 02-K | À faire | Relier les usages et calculer les impacts. |
 | 02-L | À faire | Recette générale, documentation et vérification de la copie migrée. |
@@ -45,3 +45,8 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 - Tolérances symétriques et asymétriques, limites simples, intervalle, valeur exacte, critères qualitatif et documentaire. Les limites calculées alimentent les champs existants utilisés par les modules. Les unités sont converties par facteur multiplicatif au sein de la même dimension et les sources documentaires pointent vers une version approuvée.
 - Le successeur suit la chaîne existante de révision produit. Le test confirme deux UUID différents pour la même identité, avec les valeurs historiques intactes. Les influences relient les identités produit et processus au sein du même article.
 - Migration et seconde exécution validées sur la restauration. Empreintes historiques identiques. Quatorze tests ciblés référentiel réussis.
+
+## Migration 0032
+
+- Import XLSX et CSV avec choix de la feuille, proposition de mapping, mapping manuel, aperçu, erreurs et sélection par ligne. Catégories clients, fournisseurs et articles. La mise à jour d’articles actifs vérifie la version lue au moment de l’aperçu. Les colonnes XLSX exportées restent du texte.
+- Historique personnel avec confirmation transactionnelle, empreinte par importateur et résultat idempotent. Fichiers bruts écartés après le parsing. Test ciblé réussi sur un fichier Excel réel, un CSV, la plupart des rejets, l’isolation et le rollback d’une modification concurrente. TypeScript web et migration sur la copie réussis.

@@ -78,6 +78,7 @@ export * from "./governance";
 export * from "./industrial-bom";
 export * from "./industrial-catalogue";
 export * from "./industrial-documents";
+export * from "./industrial-import";
 export * from "./industrial-routing";
 export * from "./industrial-specification";
 export {
