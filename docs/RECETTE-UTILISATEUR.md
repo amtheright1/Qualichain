@@ -1,5 +1,51 @@
 # Guide de recette QualiChain
 
+## Démarrer la recette isolée sur Windows
+
+Depuis `.`, avec Node.js 22 ou plus récent et pnpm 12.26.0, installer les dépendances si nécessaire avec `pnpm install --frozen-lockfile`. Ouvrir un terminal PowerShell et choisir un nom de dossier de recette inédit. Le jeu de données comprend deux entreprises. Il utilise des fichiers réservés à la recette pour PGlite, les justificatifs et la messagerie locale.
+
+```powershell
+$recette = 'mega-02-prod-ma-recette'
+node node_modules/tsx/dist/cli.mjs apps/web/scripts/chantier-02-recette.ts $recette --production-fixture
+if ($LASTEXITCODE -ne 0) { throw 'Création de la recette interrompue' }
+$dossier = (Resolve-Path -LiteralPath ".data\$recette").Path
+$fichierEnv = Join-Path $dossier 'recette.env'
+Push-Location apps/web
+try {
+  node "--env-file=$fichierEnv" node_modules/next/dist/bin/next build
+  if ($LASTEXITCODE -ne 0) { throw 'Build de recette interrompu' }
+  node "--env-file=$fichierEnv" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3122
+} finally {
+  Pop-Location
+}
+```
+
+Ouvrir [QualiChain sur localhost:3122](http://localhost:3122/login). Le port 3122 est réservé à cette recette. Arrêter toute autre instance de recette qui l’utilise avant le démarrage. Le serveur habituel peut fonctionner sur 3001. La commande génère l’`AUTH_SECRET` et les mots de passe de façon aléatoire. Les accès sont dans `.data\<recette>\acces-fixtures.local.json`. Le fichier `recette.env` et les accès restent dans le dossier ignoré par Git.
+
+Les identifiants se terminent par `@qualichain.example.test`.
+
+| Préfixe | Profil et vérification |
+| --- | --- |
+| `mega-plateforme` | Superadministration. La connexion ouvre `/platform` et la liste des organisations. |
+| `mega-admin` | Administration MEGA. Imports, versions du référentiel et configuration des règles de test. |
+| `mega-projet` | Chef de projet à Kénitra. Projet « Assemblage faisceau », planning et PFMEA. Le projet de Tanger est hors de son périmètre. |
+| `mega-qualite` | Qualité. Contrôles du plan, études, justificatif et PSW applicatif. |
+| `mega-methodes` | Méthodes à Kénitra. Tâche « Comparer la tolérance de sertissage » dans « Mon travail ». |
+| `mega-metrologie` | Membre du site de Tanger chargé de la métrologie dans le jeu fictif. `MEGA-INS-TNG` est visible. L’instrument de Kénitra est hors de son périmètre. |
+| `mega-operateur` | Opérateur de Kénitra. L’accès au dossier PPAP et à son téléchargement est refusé. |
+| `atlas-admin` | Administration de la seconde entreprise. Les identifiants MEGA restent hors de son périmètre, y compris via une URL copiée. |
+
+### Fil rouge MEGA INDUSTRIES
+
+1. Avec l’administration MEGA, ouvrir « Importation et exportation ». Importer `specifications-recette.csv` dans « Spécifications produit et processus ». Une ligne est valide dans la révision B de `MEGA-CAB`. La ligne de la révision A est refusée car celle-ci est approuvée. Confirmer et retrouver `MEGA-EPAIS` dans la révision B.
+2. Importer `gamme-recette.csv` dans « Gammes, opérations et transitions ». Confirmer les deux lignes ensemble. La version 2 brouillon de `MEGA-GAM` affiche `OP-30` et le lien depuis `OP-20`. Ouvrir la version 1 figée et vérifier l’absence d’`OP-30`. Tester l’export Excel ou PDF du catalogue.
+3. Ouvrir `MEGA-PLAN` dans la documentation en brouillon. Passer à la seconde page tournée, changer le zoom et placer un repère lié à la révision exacte. Le déplacer, actualiser la page et le retirer. Sur le plan approuvé, seule la consultation est disponible.
+4. Avec le chef de projet, ouvrir « Assemblage faisceau » dans APQP. Consulter les phases, le Gantt et la révision A. Ouvrir `MEGA-PFMEA` approuvée et choisir « Structure ». Les opérations de la première gamme et le contrôle au micromètre alimentent le plan `MEGA-PDS`.
+5. Avec Qualité, ouvrir le plan et télécharger le paquet de préparation du poste `MEGA-ST`. Vérifier l’opération `OP-20`, la caractéristique `MEGA-DIM`, l’étalonnage et l’étude MSA de `MEGA-INS`, puis le résultat SPC exploratoire. Le paquet porte `draft: true` et `publishable: false`.
+6. Ouvrir la fiche MSA de `MEGA-INS` puis la fiche SPC de `MEGA-DIM`. Le lot `MEGA-LOT-FICTIF` contient six mesures et une étude de capabilité. Comparer les limites de spécification de la révision A (1,9 et 2,1 mm) avec les limites de la carte calculées sur les sous-groupes fictifs.
+7. Ouvrir `MEGA-PPAP-RECETTE`. Parmi les 18 éléments, la révision A, la PFMEA et l’étude MSA sont disponibles. Le PDS et la capabilité restent exploratoires. Dans le formulaire de justificatifs, choisir « Résultats dimensionnels » et `mega-resultats-dimensionnels.txt / V1`. Motiver la liaison puis signer le PSW avec la déclaration et l’intention de signature requises. Télécharger le PDF et le classeur. Le formulaire de justificatif disparaît après signature. Vérifier les droits directs avec l’opérateur et ATLAS.
+8. Basculer en anglais depuis l’en-tête, revenir au dossier et télécharger le classeur. Vérifier la langue des sections et des statuts. Les noms d’articles et les champs métiers saisis dans le jeu conservent leur texte d’origine.
+
 Effectuer les essais sur une base isolée. La [recette du chantier 02](CHANTIER-02-RECETTE-UTILISATEUR.md) décrit les comptes fictifs, les commandes de démarrage et les pièces locales. Les versions et contrôles métier examinés pendant la reprise figurent dans le [suivi de développement](SUIVI-DEVELOPPEMENT.md).
 
 ## Référentiel et préparation APQP

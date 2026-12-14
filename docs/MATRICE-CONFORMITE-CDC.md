@@ -79,7 +79,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | TRA-06 | S | Partiel | Connecteur NC et couverture des sources périmètre 02 à 08 | Relier une NC identifiée à une chaîne et à sa proposition | `fmea-increment7.test.ts` |
 | TRA-07 | M | Hors clôture pour les tableaux transversaux | Chantier 10. Indicateurs propres aux modules inclus ici | Contrôler les portées avant agrégation | `dashboard-services.test.ts`, vue de lecture existante |
 | TRA-08 | M | Partiel | Gestion des modèles, versions et liaisons client dans les Core Tools | Une règle applicable pointe sur la version exacte autorisée | CA-02/09, `industrial-reference.test.ts` |
-| TRA-09 | M | Partiel | Recette FR/EN des parcours métier et ajustements manifestes | Réaliser les parcours des chantiers 02 à 08 dans les deux langues | Dictionnaires FR/EN et recette Edge précédente |
+| TRA-09 | M | Partiel | Rejouer l’ensemble des écrans et décisions dans chaque langue | Réaliser les parcours des chantiers 02 à 08 dans les deux langues | Edge sur build de production, interfaces FR le long du fil rouge et téléchargements PPAP FR et EN |
 | TRA-10 | V2 | Hors clôture V1 | Couverture future des suggestions et validation humaine | Conserver l’acceptation explicite et attribuée | `v2-proposal-services.test.ts` |
 | TRA-11 | V2 | Hors clôture V1 | Formation et cas fil rouge en V2 | Attribuer et isoler les tentatives | `v2-training-services.test.ts` |
 

@@ -57,6 +57,7 @@ import {
   createProductRevision,
 } from "../src/server/reference-services";
 import { type Actor, ServiceError } from "../src/server/services";
+import { createProductionRecipeChain } from "./chantier-02-08-parcours";
 
 const name = process.argv[2] ?? "mega-02-recette";
 const productionFixture = process.argv[3] === "--production-fixture";
@@ -196,7 +197,14 @@ async function recipe() {
         emailVerified: true,
       });
     }
-    await user("mega-projet", "Chef de projet Kénitra", "project_manager", main, kenitra, first);
+    const manager = await user(
+      "mega-projet",
+      "Chef de projet Kénitra",
+      "project_manager",
+      main,
+      kenitra,
+      first,
+    );
     const quality = await user(
       "mega-qualite",
       "Ingénierie qualité",
@@ -519,6 +527,49 @@ async function recipe() {
       assigneeId: methods.userId,
       approverId: quality.userId,
     });
+    if (productionFixture) {
+      const parcours = await createProductionRecipeChain(
+        tx,
+        { admin, manager, quality },
+        {
+          projectId: first,
+          revisionId: a.id,
+          routingId: routingVersionId,
+          operationId: check.id,
+          specificationId: dimension.id,
+          instrumentId: instrument.id,
+          workstationId: station,
+        },
+      );
+      const routingDraftId = await createIndustrialRouting(tx, admin, {
+        routingId: (await getIndustrialRouting(tx, admin, routingVersionId))?.version.routingId,
+        expectedVersion: 1,
+        reason: "Préparation de l’import de recette",
+      });
+      await writeFile(
+        path.join(local, "parcours.local.json"),
+        JSON.stringify(
+          { ...parcours, routingDraftId, successorRevisionId: b.id, restrictedProjectId: second },
+          null,
+          2,
+        ),
+        { flag: "wx" },
+      );
+      await writeFile(
+        path.join(local, "specifications-recette.csv"),
+        "articleCode;revision;code;name;classCode;kind;specificationMode;unitCode;lowerLimit;upperLimit\nMEGA-CAB;B;MEGA-EPAIS;Épaisseur du sertissage;CC;process;interval;MM;1.8;2.2\nMEGA-CAB;A;MEGA-VERROU;Révision déjà approuvée;CC;process;interval;MM;1.8;2.2\n",
+        { flag: "wx" },
+      );
+      await writeFile(
+        path.join(local, "gamme-recette.csv"),
+        [
+          "articleCode;siteCode;routingCode;routingVersion;rowType;operationCode;name;sequence;workstationCode;cycleSeconds;fromCode;toCode;edgeKind",
+          "MEGA-CAB;MEGA-KEN;MEGA-GAM;2;operation;OP-30;Vérifier le lot;30;MEGA-ST;27",
+          "MEGA-CAB;MEGA-KEN;MEGA-GAM;2;edge;;;;;;OP-20;OP-30;sequence",
+        ].join("\n"),
+        { flag: "wx" },
+      );
+    }
     for (const kind of ["article", "customer", "supplier"] as const) {
       await writeFile(
         path.join(local, `exemple-${kind}.xlsx`),

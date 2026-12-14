@@ -125,4 +125,10 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Le PDF et le classeur bilingues réunissent le PSW applicatif, le profil et le niveau exacts, la révision, le projet, le site et le registre figé des preuves. Le serveur exige l’accès actuel au projet et un PSW signé. Chaque fichier est privé et sa génération est auditée avec une empreinte SHA-256.
 - Sept tests PPAP et échanges techniques réussis. Le dossier en brouillon et le compte d’une autre entreprise sont refusés. Les tests ont ouvert le PDF et relu le classeur pour vérifier les identifiants.
 
-**Prochaine action** · Rejouer le parcours complet de l’article jusqu’au dossier final dans une nouvelle base de recette et vérifier les téléchargements dans Edge.
+## Recette de la chaîne industrielle en production
+
+- Le mode `--production-fixture` prépare une installation fictive exclusive avec deux entreprises, deux sites MEGA, huit comptes dont l’administration de plateforme, une PFMEA approuvée, un plan de surveillance de travail, un étalonnage, une étude MSA, des mesures SPC et un PPAP prêt à recevoir sa dernière pièce. La commande crée des secrets aléatoires et des fichiers cloisonnés.
+- Edge a confirmé deux imports, la persistance des données et la conservation de la gamme figée. La recette a ensuite vérifié les provenances du paquet PDS après passage par APQP, PFMEA, MSA et SPC, le verrou D-14 et le PPAP de 18 éléments. La pièce manuelle a été rattachée et le PSW signé dans l’interface. Le navigateur a téléchargé le PDF en français et le classeur en anglais et vérifié les refus d’accès par profil et par entreprise.
+- Vitest général à cette étape · 188 tests réussis dans 46 fichiers. TypeScript sur les sept workspaces et build Next.js de production réussis.
+
+**Prochaine action** · Achever le contrôle des imports SPC, de la dispersion et des rapports de capabilité.
