@@ -102,6 +102,19 @@ export default async function PpapSubmissionPage({
         {t("ppap.demoNotice")}
       </Alert>
       <div className="inline-actions">
+        {submission.psw && submission.submission.status === "psw_signed" && (
+          <>
+            <a href={`/api/ppap/dossiers/${submissionId}?format=pdf`} className="btn btn-secondary">
+              {locale === "fr" ? "Télécharger le dossier en PDF" : "Download dossier as PDF"}
+            </a>
+            <a
+              href={`/api/ppap/dossiers/${submissionId}?format=xlsx`}
+              className="btn btn-secondary"
+            >
+              {locale === "fr" ? "Télécharger le dossier en Excel" : "Download dossier as Excel"}
+            </a>
+          </>
+        )}
         <Link
           href={`/ppap/projects/${projectId}/submissions/${submissionId}/fai`}
           className="btn btn-secondary"

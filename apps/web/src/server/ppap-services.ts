@@ -1106,6 +1106,7 @@ export async function getPpapSubmission(db: DbExecutor, actor: Actor, submission
 
   return {
     submission: access.submission,
+    siteId: access.project.siteId,
     profile: access.profile,
     levelRule: access.levelRule,
     revision: revision ?? null,

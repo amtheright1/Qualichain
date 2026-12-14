@@ -34,10 +34,13 @@ import {
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { and, eq } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createProjectFromTemplate, listApqpTemplates } from "./apqp-services";
 import { createPlanPhaseProfile } from "./control-plan-services";
 import { attachIndustrialRevision } from "./industrial-reference";
+import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
+import { exportSignedPpap } from "./ppap-export";
 import {
   assemblePpapSubmission,
   createPpapProfile,
@@ -587,6 +590,9 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     });
     const blockedDetail = await getPpapSubmission(db, f.admin, blocked.id);
     expect(blockedDetail.submission.status).toBe("draft");
+    await expect(exportSignedPpap(db, f.quality, blocked.id, "pdf", "fr")).rejects.toMatchObject({
+      code: "ppap_export_requires_signature",
+    });
     await expect(
       signPpapPsw(db, f.quality, {
         submissionId: blocked.id,
@@ -623,6 +629,31 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     expect(signed.normative).toBe(false);
     const pswItem = signed.items.find((item) => item.requirementCode === "psw");
     expect(pswItem).toMatchObject({ status: "available", sourceEntityId: signed.psw?.id });
+    await expect(exportSignedPpap(db, f.otherTenant, ready.id, "xlsx", "en")).rejects.toMatchObject(
+      {
+        status: 404,
+      },
+    );
+    const dossierPdf = await exportSignedPpap(db, f.quality, ready.id, "pdf", "fr");
+    expect((await PDFDocument.load(dossierPdf)).getTitle()).toBe("QualiChain · Dossier PPAP signé");
+    const dossierWorkbook = await exportSignedPpap(db, f.quality, ready.id, "xlsx", "en");
+    const { rows } = await readIndustrialSpreadsheet("ppap.xlsx", dossierWorkbook);
+    expect(
+      rows.some(
+        ({ values }) => values[1] === "Evidence identifier" && values[2] === signed.psw?.id,
+      ),
+    ).toBe(true);
+    expect(
+      rows.some(({ values }) => values[0] === "Application PSW" && values[2] === f.quality.userId),
+    ).toBe(true);
+    expect(
+      await db
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(
+          and(eq(auditEvents.entityId, ready.id), eq(auditEvents.action, "ppap.dossier.exported")),
+        ),
+    ).toHaveLength(2);
 
     await expect(
       signPpapPsw(db, f.quality, {

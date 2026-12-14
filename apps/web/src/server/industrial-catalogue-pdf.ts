@@ -126,6 +126,61 @@ function cellLines(value: string, font: PDFFont, width: number) {
   return lines;
 }
 
+export async function writeRecordPdf(
+  title: string,
+  records: readonly { title: string; fields: readonly (readonly [string, string])[] }[],
+) {
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(title);
+  const normal = await pdf.embedFont(StandardFonts.Helvetica),
+    bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const margin = 35,
+    labelWidth = 153,
+    lineHeight = 13;
+  const ink = rgb(0.1, 0.18, 0.25),
+    accent = rgb(0.08, 0.3, 0.37);
+  function newPage() {
+    const page = pdf.addPage([842, 595]);
+    page.drawText(title, { x: margin, y: 553, font: bold, size: 17, color: accent });
+    page.drawText(String(pdf.getPageCount()), { x: 792, y: 22, font: normal, size: 9, color: ink });
+    return page;
+  }
+  let page = newPage(),
+    y = 523;
+  for (const record of records) {
+    const fields = record.fields.map(([label, value]) => ({
+      label,
+      lines: cellLines(value, normal, 842 - margin * 2 - labelWidth),
+    }));
+    const height = fields.reduce((sum, field) => sum + field.lines.length, 0) * lineHeight + 25;
+    if (height < 480 && y - height < 43) {
+      page = newPage();
+      y = 523;
+    }
+    const heading = () => {
+      const [line] = cellLines(record.title, bold, 842 - margin * 2);
+      page.drawText(line ?? "", { x: margin, y, font: bold, size: 11, color: accent });
+      y -= 18;
+    };
+    heading();
+    for (const field of fields) {
+      field.lines.forEach((line, lineIndex) => {
+        if (y < 43) {
+          page = newPage();
+          y = 523;
+          heading();
+        }
+        if (lineIndex === 0)
+          page.drawText(field.label, { x: margin + 10, y, font: bold, size: 9, color: ink });
+        page.drawText(line, { x: margin + labelWidth, y, font: normal, size: 9, color: ink });
+        y -= lineHeight;
+      });
+    }
+    y -= 9;
+  }
+  return Buffer.from(await pdf.save());
+}
+
 export async function writeIndustrialCataloguePdf(
   category: ExchangeCategory,
   headers: readonly string[],
@@ -134,6 +189,18 @@ export async function writeIndustrialCataloguePdf(
 ) {
   const tr: Record<string, string> = labels[locale];
   const title = `QualiChain · ${tr[category]}`;
+  if ((category === "specification" || category === "routing") && rows.length) {
+    return writeRecordPdf(
+      title,
+      rows.map((row, index) => ({
+        title: String(index + 1),
+        fields: headers.flatMap((header, column) => {
+          const value = row[column];
+          return value ? [[tr[header] ?? header, value] as const] : [];
+        }),
+      })),
+    );
+  }
   const pdf = await PDFDocument.create();
   pdf.setTitle(title);
   const normal = await pdf.embedFont(StandardFonts.Helvetica),
@@ -144,57 +211,10 @@ export async function writeIndustrialCataloguePdf(
     lineHeight = 13;
   const ink = rgb(0.1, 0.18, 0.25),
     accent = rgb(0.08, 0.3, 0.37);
-  function newPage() {
+  function createPage() {
     const page = pdf.addPage([842, 595]);
     page.drawText(title, { x: margin, y: 553, font: bold, size: 17, color: accent });
     page.drawText(String(pdf.getPageCount()), { x: 792, y: 22, font: normal, size: 9, color: ink });
-    return page;
-  }
-  if ((category === "specification" || category === "routing") && rows.length) {
-    let page = newPage();
-    let y = 523;
-    const labelWidth = 132;
-    for (const [index, row] of rows.entries()) {
-      const fields = headers.flatMap((header, column) => {
-        const value = row[column];
-        return value
-          ? [
-              {
-                label: tr[header] ?? header,
-                lines: cellLines(value, normal, available - labelWidth),
-              },
-            ]
-          : [];
-      });
-      const height = fields.reduce((sum, field) => sum + field.lines.length, 0) * lineHeight + 25;
-      if (height < 480 && y - height < 43) {
-        page = newPage();
-        y = 523;
-      }
-      const heading = () => {
-        page.drawText(String(index + 1), { x: margin, y, font: bold, size: 11, color: accent });
-        y -= 18;
-      };
-      heading();
-      for (const field of fields) {
-        field.lines.forEach((line, lineIndex) => {
-          if (y < 43) {
-            page = newPage();
-            y = 523;
-            heading();
-          }
-          if (lineIndex === 0)
-            page.drawText(field.label, { x: margin + 10, y, font: bold, size: 9, color: ink });
-          page.drawText(line, { x: margin + labelWidth, y, font: normal, size: 9, color: ink });
-          y -= lineHeight;
-        });
-      }
-      y -= 9;
-    }
-    return Buffer.from(await pdf.save());
-  }
-  function createPage() {
-    const page = newPage();
     page.drawRectangle({ x: margin, y: 505, width: available, height: 24, color: accent });
     headers.forEach((name, index) => {
       page.drawText(tr[name] ?? name, {

@@ -60,7 +60,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
-| PPAP-01 | M | Partiel | Export du dossier complet | Les preuves automatiques et manuelles correspondent à la révision, au projet et au site | CA-08, `ppap-services.test.ts`, catalogue, sélection et conservation d’un justificatif manuel jusqu’au PSW |
+| PPAP-01 | M | Partiel | Livrer les pièces binaires en un seul dossier exporté | Les preuves automatiques et manuelles correspondent à la révision, au projet et au site | CA-08, `ppap-services.test.ts`, catalogue, justificatif manuel figé et dossier signé exporté avec index probant des pièces |
 | PPAP-02 | M | Partiel | Exploiter les exigences exactes du client et valider ses matrices | Un niveau applique exclusivement la matrice versionnée choisie | CA-08, `ppap-services.test.ts` |
 | PPAP-03 | M | Opérationnel dans l’application | Modèle d’export client autorisé | Signer un dossier complet et figer le PSW et ses preuves | CA-04/08/09, `ppap-services.test.ts` |
 | PPAP-04 | S | Dépendance client | Obtenir les modèles EN9102 autorisés | Produire les trois formulaires avec la bonne caractéristique | `ppap-increment16.test.ts`, FAI générique |

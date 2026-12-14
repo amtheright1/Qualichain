@@ -120,4 +120,9 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Les lots vérifient les tolérances, les doublons, les postes, les boucles hors reprise et les conflits d’édition. Les écritures et leur audit sont transactionnels. Les catalogues Excel et PDF contiennent les références exactes.
 - Le scénario automatisé a confirmé l’import Excel et CSV, les versions, le refus d’une révision approuvée, le rejet d’une sélection incomplète, le verrou concurrent et les fichiers exportés. Les tests d’import existant, de nomenclature et de restauration précèdent la reprise générale.
 
-**Prochaine action** · Générer le dossier PPAP signé au format Excel et PDF, puis vérifier le parcours intermodules et les contrôles généraux.
+## Clôture web · Export du dossier PPAP signé
+
+- Le PDF et le classeur bilingues réunissent le PSW applicatif, le profil et le niveau exacts, la révision, le projet, le site et le registre figé des preuves. Le serveur exige l’accès actuel au projet et un PSW signé. Chaque fichier est privé et sa génération est auditée avec une empreinte SHA-256.
+- Sept tests PPAP et échanges techniques réussis. Le dossier en brouillon et le compte d’une autre entreprise sont refusés. Les tests ont ouvert le PDF et relu le classeur pour vérifier les identifiants.
+
+**Prochaine action** · Rejouer le parcours complet de l’article jusqu’au dossier final dans une nouvelle base de recette et vérifier les téléchargements dans Edge.
