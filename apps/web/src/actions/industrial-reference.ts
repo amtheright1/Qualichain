@@ -52,6 +52,11 @@ import {
   sealIndustrialRouting,
 } from "../server/industrial-routing";
 import {
+  addIndustrialInfluence,
+  convertIndustrialUnit,
+  createIndustrialUnit,
+} from "../server/industrial-specification";
+import {
   createCharacteristic,
   createProduct,
   createProductRevision,
@@ -90,7 +95,10 @@ export type IndustrialOperation =
   | "routingOperation"
   | "routingEdge"
   | "routingUse"
-  | "routingSeal";
+  | "routingSeal"
+  | "unitCreate"
+  | "unitConvert"
+  | "influence";
 
 export async function industrialAction(
   operation: IndustrialOperation,
@@ -107,6 +115,16 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "unitCreate":
+        await createIndustrialUnit(db, actor, values);
+        break;
+      case "unitConvert": {
+        const result = await convertIndustrialUnit(db, actor, values);
+        return { result: `${result.value} ${result.symbol}` };
+      }
+      case "influence":
+        await addIndustrialInfluence(db, actor, values);
+        break;
       case "industrialLocation":
         await createIndustrialLocation(db, actor, values);
         break;
@@ -279,6 +297,8 @@ export async function industrialAction(
   revalidatePath("/reference/articles/[id]", "page");
   revalidatePath("/reference/revisions/[id]", "page");
   revalidatePath("/reference/characteristics");
+  revalidatePath("/reference/characteristics/[id]", "page");
+  revalidatePath("/reference/units");
   revalidatePath("/reference/parties");
   revalidatePath("/reference/parties/[id]", "page");
   revalidatePath("/reference/bom");

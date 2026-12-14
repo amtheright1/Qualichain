@@ -45,11 +45,18 @@ export default async function SpecificationsPage({
       <PageHeader
         title={tr("specifications")}
         actions={
-          canCreate && (
-            <Link className="btn btn-primary" href="/reference/characteristics/new">
-              {tr("newSpec")}
-            </Link>
-          )
+          <>
+            {hasOrganizationReferencePermission(work.actor, "reference:read") && (
+              <Link className="btn btn-secondary" href="/reference/units">
+                {tr("units")}
+              </Link>
+            )}
+            {canCreate && (
+              <Link className="btn btn-primary" href="/reference/characteristics/new">
+                {tr("newSpec")}
+              </Link>
+            )}
+          </>
         }
       />
       <div className="stack">

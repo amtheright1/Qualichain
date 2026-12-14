@@ -11,7 +11,7 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 | 02-E | Livré pour la nomenclature canonique | `73ba442`. Versions figées, lignes éditables en brouillon, sous-ensembles figés, arborescence et remontée des usages. Le rapprochement des imports CSV historiques reste à traiter dans 02-I. |
 | 02-F | Partiel | `c42d4e9`. Bibliothèque privée, versions, revue, liens et repères normalisés. Recette visuelle, analyse documentaire et accès contextuel depuis les fiches projet à compléter. |
 | 02-G | Partiel | Hiérarchie industrielle, catalogues de moyens, opérations, transitions relationnelles et duplication des versions figées. Éditeur graphique, QR Code et qualification assistée à poursuivre. |
-| 02-H | En cours | Enrichir les spécifications avec conservation des preuves. |
+| 02-H | Partiel | Modes de spécification, unités, sources versionnées et influences produit/processus. La version indépendante liée à une gamme et le classement par client restent à compléter. |
 | 02-I | À faire | Importer avec aperçu et validation, exporter selon les permissions. |
 | 02-J | À faire | Étendre les tâches et workflows. |
 | 02-K | À faire | Relier les usages et calculer les impacts. |
@@ -39,3 +39,9 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 - Les gammes ont un UUID et des versions propres, un site et une révision produit facultative. Les transitions relient des opérations réelles, avec variantes séquence, décision, parallèle et retouche. Une version figée peut être dupliquée en brouillon avec ses relations. Les opérations documentent l’emplacement, le temps de cycle et les références.
 - Le registre MSA reste la source des instruments. La liaison garantit le site et l’état actif de l’instrument pour la nouvelle affectation. Elle ne constitue pas une qualification MSA. Les intégrations terrain et la publication PDS restent soumises à D-14.
 - Migration et relance sur la restauration réussies. Cinq tests ciblés gamme/MSA réussis, TypeScript web et Biome ciblé réussis.
+
+## Migration 0031
+
+- Tolérances symétriques et asymétriques, limites simples, intervalle, valeur exacte, critères qualitatif et documentaire. Les limites calculées alimentent les champs existants utilisés par les modules. Les unités sont converties par facteur multiplicatif au sein de la même dimension et les sources documentaires pointent vers une version approuvée.
+- Le successeur suit la chaîne existante de révision produit. Le test confirme deux UUID différents pour la même identité, avec les valeurs historiques intactes. Les influences relient les identités produit et processus au sein du même article.
+- Migration et seconde exécution validées sur la restauration. Empreintes historiques identiques. Quatorze tests ciblés référentiel réussis.

@@ -79,6 +79,7 @@ export * from "./industrial-bom";
 export * from "./industrial-catalogue";
 export * from "./industrial-documents";
 export * from "./industrial-routing";
+export * from "./industrial-specification";
 export {
   type ArchiveArticleInput,
   type AttachRevisionInput,

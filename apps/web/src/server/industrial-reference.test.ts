@@ -31,6 +31,12 @@ import {
   resolveIndustrialApplicability,
   scheduleIndustrialApplicability,
 } from "./industrial-reference";
+import {
+  addIndustrialInfluence,
+  convertIndustrialUnit,
+  createIndustrialUnit,
+  listIndustrialInfluences,
+} from "./industrial-specification";
 import { assignScopedProjectRole, saveTenantRole } from "./organization-governance";
 import {
   approveProductRevision,
@@ -146,6 +152,103 @@ async function approve(org: Awaited<ReturnType<typeof organization>>, revisionId
 }
 
 describe("industrial reference foundations on a fresh database", () => {
+  it("keeps exact historical bounds and enforces unit dimensions and influence scope", async () => {
+    const { db } = database;
+    const org = await organization("mega-spec");
+    const foreign = await organization("foreign-spec");
+    const mm = await createIndustrialUnit(db, org.admin, {
+      code: "MM",
+      symbol: "mm",
+      dimension: "LENGTH",
+      scaleToBase: "0,001",
+    });
+    const cm = await createIndustrialUnit(db, org.admin, {
+      code: "CM",
+      symbol: "cm",
+      dimension: "LENGTH",
+      scaleToBase: "0,01",
+    });
+    const kg = await createIndustrialUnit(db, org.admin, {
+      code: "KG",
+      symbol: "kg",
+      dimension: "MASS",
+      scaleToBase: "1",
+    });
+    const otherUnit = await createIndustrialUnit(db, foreign.admin, {
+      code: "MM",
+      symbol: "mm",
+      dimension: "LENGTH",
+      scaleToBase: "0.001",
+    });
+    expect(
+      await convertIndustrialUnit(db, org.admin, { fromId: mm, toId: cm, value: "12,5" }),
+    ).toEqual({ value: "1.25", symbol: "cm" });
+    for (const toId of [kg, otherUnit])
+      await expect(
+        convertIndustrialUnit(db, org.admin, { fromId: mm, toId, value: "1" }),
+      ).rejects.toMatchObject({ code: "industrial_unit_incompatible" });
+    const a = await createProductRevision(db, org.admin, {
+      productId: org.product.id,
+      revision: "A",
+    });
+    const input = {
+      productRevisionId: a.id,
+      classId: org.classId,
+      code: "SIZE",
+      name: "Dimension",
+      nominalValue: 10,
+      specificationMode: "asymmetric" as const,
+      lowerDeviation: 1,
+      upperDeviation: 2,
+      unitId: mm,
+    };
+    await expect(
+      createCharacteristic(db, org.admin, { ...input, unitId: otherUnit }),
+    ).rejects.toMatchObject({ code: "industrial_catalogue_reference" });
+    const first = await createCharacteristic(db, org.admin, { ...input, kind: "product" });
+    const process = await createCharacteristic(db, org.admin, {
+      productRevisionId: a.id,
+      classId: org.classId,
+      code: "TEMP",
+      name: "Température",
+      kind: "process",
+      specificationMode: "maximum",
+      upperLimit: 90,
+    });
+    const influence = {
+      processIdentityId: process.id,
+      productIdentityId: first.id,
+      reason: "Dilatation",
+    };
+    await addIndustrialInfluence(db, org.admin, influence);
+    await expect(
+      addIndustrialInfluence(db, org.admin, { ...influence, processIdentityId: first.id }),
+    ).rejects.toMatchObject({ code: "industrial_catalogue_reference" });
+    expect(await listIndustrialInfluences(db, foreign.admin, first.id)).toEqual([]);
+    await approve(org, a.id);
+    const b = await createProductRevision(db, org.admin, {
+      productId: org.product.id,
+      revision: "B",
+    });
+    const next = await createCharacteristic(db, org.admin, {
+      ...input,
+      productRevisionId: b.id,
+      previousSpecificationId: first.id,
+      changeReason: "Nouvelle exigence",
+      upperDeviation: 3,
+    });
+    const history = await listIndustrialSpecificationHistory(db, org.admin, first.id);
+    expect(
+      history.map(({ specification }) => [
+        specification.id,
+        specification.lowerLimit,
+        specification.upperLimit,
+      ]),
+    ).toEqual([
+      [first.id, 9, 12],
+      [next.id, 9, 13],
+    ]);
+  });
   beforeAll(async () => {
     database = await createTestDatabase();
   });

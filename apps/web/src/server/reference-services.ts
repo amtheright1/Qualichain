@@ -5,6 +5,9 @@ import {
   characteristicProcessLinks,
   characteristics,
   customerSymbols,
+  industrialCustomerRequirements,
+  industrialDocumentVersions,
+  industrialUnits,
   processes,
   processSteps,
   productRevisions,
@@ -135,6 +138,12 @@ export type CharacteristicRow = {
   description: string | null;
   identityId: string;
   specificationVersion: number;
+  specificationMode: (typeof characteristics.$inferSelect)["specificationMode"];
+  unitId: string | null;
+  lowerDeviation: number | null;
+  upperDeviation: number | null;
+  documentVersionId: string | null;
+  customerRequirementId: string | null;
   revisionStatus: (typeof productRevisions.$inferSelect)["status"];
   specificationKind: (typeof characteristics.$inferSelect)["specificationKind"];
   nature: (typeof characteristicIdentities.$inferSelect)["kind"];
@@ -1310,6 +1319,12 @@ async function characteristicBaseQuery(db: DbExecutor, actor: Actor, characteris
       description: characteristics.description,
       identityId: characteristics.identityId,
       specificationVersion: characteristics.specificationVersion,
+      specificationMode: characteristics.specificationMode,
+      unitId: characteristics.unitId,
+      lowerDeviation: characteristics.lowerDeviation,
+      upperDeviation: characteristics.upperDeviation,
+      documentVersionId: characteristics.documentVersionId,
+      customerRequirementId: characteristics.customerRequirementId,
       revisionStatus: productRevisions.status,
       specificationKind: characteristics.specificationKind,
       nature: characteristicIdentities.kind,
@@ -1570,6 +1585,10 @@ export async function createCharacteristic(
     input.previousSpecificationId ||
     input.sourceReference ||
     input.acceptanceCriterion ||
+    input.specificationMode ||
+    input.unitId ||
+    input.documentVersionId ||
+    input.customerRequirementId ||
     hasOrganizationReferencePermission(actor, "reference:define")
   ) {
     assertOrganizationReferencePermission(actor, "reference:define");
@@ -1625,6 +1644,66 @@ export async function createCharacteristic(
       db,
       async (tx) => {
         await assertProduct(tx, actor, revision.productId);
+        let unit = input.unit?.trim() || null;
+        if (input.unitId) {
+          const [item] = await tx
+            .select({ symbol: industrialUnits.symbol })
+            .from(industrialUnits)
+            .where(
+              and(
+                eq(industrialUnits.tenantId, actor.tenantId),
+                eq(industrialUnits.id, input.unitId),
+              ),
+            );
+          if (!item) throw new ServiceError("industrial_catalogue_reference", 404);
+          unit = item.symbol;
+        }
+        if (input.documentVersionId) {
+          const [item] = await tx
+            .select({ id: industrialDocumentVersions.id })
+            .from(industrialDocumentVersions)
+            .where(
+              and(
+                eq(industrialDocumentVersions.tenantId, actor.tenantId),
+                eq(industrialDocumentVersions.id, input.documentVersionId),
+                eq(industrialDocumentVersions.status, "approved"),
+              ),
+            );
+          if (!item) throw new ServiceError("industrial_specification_document_invalid", 409);
+        }
+        if (input.customerRequirementId) {
+          const [item] = await tx
+            .select({ id: industrialCustomerRequirements.id })
+            .from(industrialCustomerRequirements)
+            .where(
+              and(
+                eq(industrialCustomerRequirements.tenantId, actor.tenantId),
+                eq(industrialCustomerRequirements.id, input.customerRequirementId),
+              ),
+            );
+          if (!item) throw new ServiceError("industrial_catalogue_reference", 404);
+        }
+        const mode = input.specificationMode;
+        const lowerDeviation =
+          mode === "symmetric"
+            ? input.upperDeviation
+            : mode === "asymmetric"
+              ? input.lowerDeviation
+              : undefined;
+        const upperDeviation =
+          mode === "symmetric" || mode === "asymmetric" ? input.upperDeviation : undefined;
+        const lowerLimit =
+          mode === "exact"
+            ? input.nominalValue
+            : lowerDeviation === undefined
+              ? input.lowerLimit
+              : Number(input.nominalValue) - lowerDeviation;
+        const upperLimit =
+          mode === "exact"
+            ? input.nominalValue
+            : upperDeviation === undefined
+              ? input.upperLimit
+              : Number(input.nominalValue) + upperDeviation;
         let identityId: string | undefined;
         let specificationVersion = 1;
         if (input.previousSpecificationId) {
@@ -1675,6 +1754,12 @@ export async function createCharacteristic(
           specificationVersion,
           previousSpecificationId: input.previousSpecificationId,
           specificationKind: input.acceptanceCriterion ? "qualitative" : undefined,
+          specificationMode: mode,
+          lowerDeviation,
+          upperDeviation,
+          unitId: input.unitId,
+          documentVersionId: input.documentVersionId,
+          customerRequirementId: input.customerRequirementId,
           acceptanceCriterion: input.acceptanceCriterion ?? null,
           sourceReference: input.sourceReference?.trim() || null,
           createdBy: actor.userId,
@@ -1684,10 +1769,10 @@ export async function createCharacteristic(
           code,
           name: input.name.trim(),
           description: input.description?.trim() || null,
-          unit: input.unit?.trim() || null,
+          unit,
           nominalValue: input.nominalValue ?? null,
-          lowerLimit: input.lowerLimit ?? null,
-          upperLimit: input.upperLimit ?? null,
+          lowerLimit: lowerLimit ?? null,
+          upperLimit: upperLimit ?? null,
         });
       },
       {

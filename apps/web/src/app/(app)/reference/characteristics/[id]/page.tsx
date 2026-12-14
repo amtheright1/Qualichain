@@ -2,6 +2,7 @@ import { hasPermission } from "@qualichain/domain";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { linkCharacteristicFormAction, unlinkCharacteristicFormAction } from "@/actions/reference";
+import { IndustrialForm } from "@/components/industrial-form";
 import { SubmitButton } from "@/components/submit-button";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { formatDate, formatNumber } from "@/lib/format";
@@ -11,7 +12,12 @@ import {
   hasOrganizationReferencePermission,
   listIndustrialSpecificationHistory,
 } from "@/server/industrial-reference";
-import { getCharacteristic, listLinkableProcessSteps } from "@/server/reference-services";
+import { listIndustrialInfluences } from "@/server/industrial-specification";
+import {
+  getCharacteristic,
+  listCharacteristics,
+  listLinkableProcessSteps,
+} from "@/server/reference-services";
 import { requireRequestContext } from "@/server/session";
 import { ReferenceBreadcrumb } from "../../industrial-ui";
 
@@ -80,6 +86,17 @@ export default async function CharacteristicDetailPage({
     ? await listIndustrialSpecificationHistory(context.db, context.actor, characteristic.identityId)
     : null;
   const canDefine = hasOrganizationReferencePermission(context.actor, "reference:define");
+  const canReadInfluences = hasOrganizationReferencePermission(context.actor, "reference:read");
+  const [influences, targets] = await Promise.all([
+    canReadInfluences
+      ? listIndustrialInfluences(context.db, context.actor, characteristic.identityId)
+      : [],
+    canDefine && characteristic.nature === "process"
+      ? listCharacteristics(context.db, context.actor, {
+          productRevisionId: characteristic.productRevisionId,
+        })
+      : [],
+  ]);
 
   return (
     <>
@@ -118,7 +135,8 @@ export default async function CharacteristicDetailPage({
           <div>
             <dt>{tr("nature")}</dt>
             <dd>
-              {tr(characteristic.nature)} · {tr(characteristic.specificationKind)}
+              {tr(characteristic.nature)} ·{" "}
+              {tr(characteristic.specificationMode ?? characteristic.specificationKind)}
             </dd>
           </div>
           {characteristic.acceptanceCriterion && (
@@ -129,6 +147,42 @@ export default async function CharacteristicDetailPage({
           )}
         </dl>
       </Card>
+      {canReadInfluences &&
+        (influences.length > 0 ||
+          (canDefine && targets.some((item) => item.nature === "product"))) && (
+          <Card title={tr("influences")}>
+            <ul className="reference-list">
+              {influences.map((item) => (
+                <li key={item.id}>
+                  {item.processCode} → {item.productCode} · {item.reason}
+                </li>
+              ))}
+            </ul>
+            {canDefine && targets.some((item) => item.nature === "product") && (
+              <IndustrialForm
+                operation="influence"
+                locale={locale}
+                submitLabel={tr("influenceAdd")}
+                hidden={{ processIdentityId: characteristic.identityId }}
+                fields={[
+                  {
+                    name: "productIdentityId",
+                    label: tr("product"),
+                    type: "select",
+                    required: true,
+                    options: targets
+                      .filter((item) => item.nature === "product")
+                      .map((item) => ({
+                        value: item.identityId,
+                        label: `${item.code} · ${item.name}`,
+                      })),
+                  },
+                  { name: "reason", label: tr("reason"), type: "textarea", required: true },
+                ]}
+              />
+            )}
+          </Card>
+        )}
       {history && (
         <Card title={tr("history")}>
           <ul className="reference-list">

@@ -5,6 +5,7 @@ import { createTranslator, getLocale } from "@/lib/i18n";
 import { industrialLabels } from "@/lib/industrial-reference-labels";
 import { type ReferenceQuery, refQuery, UUID_PATTERN } from "@/lib/reference-workspace";
 import { hasOrganizationReferencePermission } from "@/server/industrial-reference";
+import { listIndustrialUnits, specificationSourceOptions } from "@/server/industrial-specification";
 import {
   getCharacteristic,
   listCharacteristicClasses,
@@ -43,10 +44,12 @@ export default async function NewSpecificationPage({
   if (previousId && (!define || !UUID_PATTERN.test(previousId))) notFound();
   const previous = previousId ? await getCharacteristic(db, actor, previousId) : null;
   if (previousId && !previous) notFound();
-  const [revisions, classes, symbols] = await Promise.all([
+  const [revisions, classes, symbols, units, sources] = await Promise.all([
     listProductRevisions(db, actor, { productId: previous?.productId }),
     listCharacteristicClasses(db, actor),
     listCustomerSymbols(db, actor),
+    define ? listIndustrialUnits(db, actor) : [],
+    define ? specificationSourceOptions(db, actor) : ([[], []] as const),
   ]);
   if (
     previous &&
@@ -77,6 +80,7 @@ export default async function NewSpecificationPage({
         }
       />
       <Card>
+        {define && <p>{tr("specificationGuide")}</p>}
         <IndustrialForm
           operation="specification"
           locale={locale}
@@ -142,6 +146,70 @@ export default async function NewSpecificationPage({
               label: t("reference.form.characteristic.unit"),
               initial: previous?.unit ?? undefined,
             },
+            ...(define
+              ? [
+                  {
+                    name: "specificationMode",
+                    label: tr("specificationMode"),
+                    type: "select" as const,
+                    initial: previous?.specificationMode ?? undefined,
+                    options: (
+                      [
+                        "symmetric",
+                        "asymmetric",
+                        "minimum",
+                        "maximum",
+                        "interval",
+                        "exact",
+                        "qualitative",
+                        "documentary",
+                      ] as const
+                    ).map((value) => ({ value, label: tr(value) })),
+                  },
+                  {
+                    name: "unitId",
+                    label: tr("units"),
+                    type: "select" as const,
+                    initial: previous?.unitId ?? undefined,
+                    options: units.map((row) => ({
+                      value: row.id,
+                      label: `${row.code} · ${row.symbol}`,
+                    })),
+                  },
+                  {
+                    name: "lowerDeviation",
+                    label: tr("lowerDeviation"),
+                    type: "number" as const,
+                    initial: previous?.lowerDeviation?.toString(),
+                  },
+                  {
+                    name: "upperDeviation",
+                    label: tr("upperDeviation"),
+                    type: "number" as const,
+                    initial: previous?.upperDeviation?.toString(),
+                  },
+                  {
+                    name: "documentVersionId",
+                    label: tr("documents"),
+                    type: "select" as const,
+                    initial: previous?.documentVersionId ?? undefined,
+                    options: sources[0].map((row) => ({
+                      value: row.id,
+                      label: `${row.code} · V${row.version} · ${row.title}`,
+                    })),
+                  },
+                  {
+                    name: "customerRequirementId",
+                    label: tr("requirement"),
+                    type: "select" as const,
+                    initial: previous?.customerRequirementId ?? undefined,
+                    options: sources[1].map((row) => ({
+                      value: row.id,
+                      label: `${row.customer} · ${row.code} · V${row.version} · ${row.title}`,
+                    })),
+                  },
+                ]
+              : []),
             {
               name: "nominalValue",
               label: t("reference.form.characteristic.nominal"),

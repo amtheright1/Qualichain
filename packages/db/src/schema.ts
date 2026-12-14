@@ -562,6 +562,33 @@ export const industrialArticleReferences = pgTable(
 
 export type ProductRevisionStatus = "draft" | "in_review" | "approved" | "superseded" | "withdrawn";
 
+export const industrialUnits = pgTable(
+  "industrial_units",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    code: text("code").notNull(),
+    symbol: text("symbol").notNull(),
+    dimension: text("dimension").notNull(),
+    scaleToBase: numeric("scale_to_base", { precision: 18, scale: 9 }).notNull(),
+  },
+  (row) => [unique().on(row.tenantId, row.id), unique().on(row.tenantId, row.code)],
+);
+
+export const industrialCharacteristicInfluences = pgTable(
+  "industrial_characteristic_influences",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    processIdentityId: uuid("process_identity_id").notNull(),
+    productIdentityId: uuid("product_identity_id").notNull(),
+    reason: text("reason").notNull(),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [unique().on(row.tenantId, row.processIdentityId, row.productIdentityId)],
+);
+
 export const industrialLocations = pgTable("industrial_locations", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),
@@ -1032,6 +1059,21 @@ export const characteristics = pgTable(
       .notNull()
       .default("unspecified"),
     acceptanceCriterion: text("acceptance_criterion"),
+    specificationMode: text("specification_mode").$type<
+      | "symmetric"
+      | "asymmetric"
+      | "minimum"
+      | "maximum"
+      | "interval"
+      | "exact"
+      | "qualitative"
+      | "documentary"
+    >(),
+    lowerDeviation: doublePrecision("lower_deviation"),
+    upperDeviation: doublePrecision("upper_deviation"),
+    unitId: uuid("unit_id"),
+    documentVersionId: uuid("document_version_id"),
+    customerRequirementId: uuid("customer_requirement_id"),
     sourceReference: text("source_reference"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
     changeReason: text("change_reason"),

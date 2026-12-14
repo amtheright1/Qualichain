@@ -82,10 +82,72 @@ export const createCharacteristicSchema = z
     kind: z.enum(["product", "process"]).optional(),
     acceptanceCriterion: changeReason.optional(),
     sourceReference: referenceDescription,
+    specificationMode: z
+      .enum([
+        "symmetric",
+        "asymmetric",
+        "minimum",
+        "maximum",
+        "interval",
+        "exact",
+        "qualitative",
+        "documentary",
+      ])
+      .optional(),
+    lowerDeviation: optionalDecimal,
+    upperDeviation: optionalDecimal,
+    unitId: optionalUuid,
+    documentVersionId: optionalUuid,
+    customerRequirementId: optionalUuid,
     previousSpecificationId: optionalUuid,
     changeReason: changeReason.optional(),
   })
   .superRefine((input, context) => {
+    const issue = (path: string, message: string) =>
+      context.addIssue({ code: "custom", path: [path], message });
+    const mode = input.specificationMode;
+    if (mode === "symmetric" || mode === "asymmetric" || mode === "exact") {
+      if (input.nominalValue === undefined)
+        issue("nominalValue", "industrial_specification_fields");
+      if (mode === "symmetric" && !(Number(input.upperDeviation) > 0))
+        issue("upperDeviation", "industrial_specification_fields");
+      if (mode === "asymmetric") {
+        if (!(Number(input.lowerDeviation) >= 0))
+          issue("lowerDeviation", "industrial_specification_fields");
+        if (
+          !(Number(input.upperDeviation) >= 0) ||
+          !(Number(input.lowerDeviation) + Number(input.upperDeviation) > 0)
+        )
+          issue("upperDeviation", "industrial_specification_fields");
+      }
+      const nominal = input.nominalValue ?? 0;
+      const lower = mode === "symmetric" ? input.upperDeviation : input.lowerDeviation;
+      if (
+        !Number.isFinite(nominal - (lower ?? 0)) ||
+        !Number.isFinite(nominal + (input.upperDeviation ?? 0))
+      )
+        issue("nominalValue", "invalid_number");
+    }
+    if ((mode === "minimum" || mode === "interval") && input.lowerLimit === undefined)
+      issue("lowerLimit", "industrial_specification_fields");
+    if ((mode === "maximum" || mode === "interval") && input.upperLimit === undefined)
+      issue("upperLimit", "industrial_specification_fields");
+    if (mode === "interval" && input.lowerLimit === input.upperLimit)
+      issue("upperLimit", "characteristic_limits_invalid");
+    if (mode === "minimum" && input.upperLimit !== undefined)
+      issue("upperLimit", "industrial_specification_fields");
+    if (mode === "maximum" && input.lowerLimit !== undefined)
+      issue("lowerLimit", "industrial_specification_fields");
+    if (mode === "qualitative" && !input.acceptanceCriterion)
+      issue("acceptanceCriterion", "industrial_specification_fields");
+    if (mode === "documentary" && !input.documentVersionId)
+      issue("documentVersionId", "industrial_specification_fields");
+    if (
+      (mode === "qualitative" || mode === "documentary") &&
+      [input.nominalValue, input.lowerLimit, input.upperLimit].some((value) => value !== undefined)
+    ) {
+      issue("nominalValue", "qualitative_specification_has_numbers");
+    }
     if (
       input.lowerLimit !== undefined &&
       input.upperLimit !== undefined &&

@@ -62,6 +62,9 @@ export function IndustrialForm({
     industrial_routing_context: tr("industrialContextError"),
     industrial_routing_immutable: tr("stale"),
     industrial_routing_empty: tr("routingEmpty"),
+    industrial_unit_incompatible: tr("unitIncompatible"),
+    industrial_specification_fields: tr("specificationFields"),
+    industrial_specification_document_invalid: tr("documentDecisionError"),
     industrial_applicability_dates_invalid: tr("invalidDate"),
     industrial_applicability_date_invalid: tr("invalidDate"),
     industrial_revision_not_approved: tr("approvedOnly"),
@@ -153,6 +156,11 @@ export function IndustrialForm({
       {state.success && (
         <p className="alert alert-success" role="status">
           {tr("saved")}
+        </p>
+      )}
+      {state.result && (
+        <p className="alert alert-success" role="status">
+          {state.result}
         </p>
       )}
       <button

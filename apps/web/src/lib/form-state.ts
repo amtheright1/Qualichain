@@ -3,6 +3,7 @@ export type FormState = {
   success?: string;
   warning?: string;
   fieldErrors?: Record<string, string>;
+  result?: string;
 };
 
 export const EMPTY_FORM_STATE: FormState = {};
