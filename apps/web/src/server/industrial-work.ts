@@ -10,7 +10,7 @@ import {
   users,
 } from "@qualichain/db/schema";
 import { industrialTaskDecisionSchema, industrialTaskSchema } from "@qualichain/validation";
-import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   assertProjectManage,
   assertProjectRead,
@@ -125,9 +125,12 @@ export async function saveIndustrialTask(db: DbExecutor, actor: Actor, raw: unkn
     if (project.status !== "active") throw new ServiceError("industrial_task_conflict", 409);
     const eligible = await eligibleTeam(tx, actor, project);
     if (
-      [fields.assigneeId, fields.approverId, ...(verifierId ? [verifierId] : [])].some(
-        (userId) => !eligible.some((candidate) => candidate.id === userId),
-      )
+      [
+        fields.assigneeId,
+        fields.approverId,
+        ...fields.preliminaryApprovers,
+        ...(verifierId ? [verifierId] : []),
+      ].some((userId) => !eligible.some((candidate) => candidate.id === userId))
     )
       throw new ServiceError("industrial_task_member", 403);
     const values = { ...fields, dueOn: dueOn ?? null, verifierId: verifierId ?? null };
@@ -168,7 +171,10 @@ export function industrialTaskChoices(task: Task, userId: string, canManage: boo
   if (task.status === "draft" && task.assigneeId === userId) return ["submit"] as const;
   if (task.status === "verification" && task.verifierId === userId)
     return ["verify", "revise"] as const;
-  if (task.status === "approval" && task.approverId === userId)
+  if (
+    task.status === "approval" &&
+    (task.preliminaryApprovers[task.approvalIndex] ?? task.approverId) === userId
+  )
     return ["approve", "revise"] as const;
   if (task.status === "closed" && canManage) return ["obsolete"] as const;
   return [];
@@ -191,10 +197,11 @@ export async function decideIndustrialTask(db: DbExecutor, actor: Actor, raw: un
     if (!choices.includes(decision)) throw new ServiceError("forbidden", 403);
     if (prior.revision !== expectedRevision)
       throw new ServiceError("industrial_task_conflict", 409);
+    const intermediate = prior.approvalIndex < prior.preliminaryApprovers.length;
     const statuses = {
       submit: prior.verifierId ? "verification" : "approval",
       verify: "approval",
-      approve: "closed",
+      approve: intermediate ? "approval" : "closed",
       revise: "draft",
       obsolete: "obsolete",
     } as const;
@@ -204,6 +211,12 @@ export async function decideIndustrialTask(db: DbExecutor, actor: Actor, raw: un
         status: statuses[decision],
         revision: prior.revision + 1,
         preparation: decision === "submit" ? reason : prior.preparation,
+        approvalIndex:
+          decision === "revise"
+            ? 0
+            : decision === "approve" && intermediate
+              ? prior.approvalIndex + 1
+              : prior.approvalIndex,
       })
       .where(
         and(
@@ -237,6 +250,7 @@ export async function getIndustrialProjectWork(db: DbExecutor, actor: Actor, pro
                 eq(industrialTasks.assigneeId, actor.userId),
                 eq(industrialTasks.verifierId, actor.userId),
                 eq(industrialTasks.approverId, actor.userId),
+                sql`${actor.userId}::uuid = ANY(${industrialTasks.preliminaryApprovers})`,
               ),
         ),
       )
@@ -282,6 +296,7 @@ export async function listIndustrialWork(db: DbExecutor, actor: Actor) {
                 eq(industrialTasks.assigneeId, actor.userId),
                 eq(industrialTasks.verifierId, actor.userId),
                 eq(industrialTasks.approverId, actor.userId),
+                sql`${actor.userId}::uuid = ANY(${industrialTasks.preliminaryApprovers})`,
               ),
             ),
           )

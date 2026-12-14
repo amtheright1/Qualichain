@@ -17,6 +17,7 @@ import {
   listIndustrialScopes,
   listReusableIndustrialRevisions,
 } from "@/server/industrial-reference";
+import { listIndustrialSavedViews } from "@/server/industrial-table-actions";
 import { actorHasPermission } from "@/server/services";
 import { IndustrialTable, ReferenceBreadcrumb, ReferenceScope } from "../industrial-ui";
 
@@ -38,7 +39,12 @@ export default async function ArticlesPage({
         backLabel={t("common.backToDashboard")}
       />
     );
-  const articles = await workspaceArticles(work);
+  const globalCatalogue =
+    !work.scope && hasOrganizationReferencePermission(work.actor, "reference:read");
+  const [articles, views] = await Promise.all([
+    workspaceArticles(work),
+    globalCatalogue ? listIndustrialSavedViews(work.db, work.actor, "articles") : [],
+  ]);
   const define = hasOrganizationReferencePermission(work.actor, "reference:define");
   const create =
     !work.scope &&
@@ -123,6 +129,12 @@ export default async function ArticlesPage({
           scope={work.scope ? scopeKey(work.scope) : undefined}
           columnSelector
           statusFilter
+          savedViews={globalCatalogue ? { kind: "articles", items: views } : undefined}
+          articleBulk={
+            globalCatalogue && define
+              ? itemTypes.slice(0, -1).map((value) => ({ value, label: tr(value) }))
+              : undefined
+          }
           columns={[
             { key: "code", label: tr("code") },
             { key: "name", label: tr("designation") },
@@ -137,6 +149,7 @@ export default async function ArticlesPage({
             search: `${article.code} ${article.name} ${article.description ?? ""}`,
             filter: article.itemType,
             status: article.status,
+            bulkRevision: article.status === "active" ? article.updatedAt.toISOString() : undefined,
             cells: {
               code: (
                 <Link className="link" href={`/reference/articles/${article.id}${work.scopeParam}`}>

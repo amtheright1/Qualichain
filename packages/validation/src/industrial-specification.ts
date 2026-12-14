@@ -1,4 +1,11 @@
 import { z } from "zod";
+
+export const versionProcessSpecificationSchema = z.object({
+  sourceSpecificationId: z.uuid(),
+  expectedVersion: z.coerce.number().int().min(0),
+  changeReason: z.string().trim().min(1).max(2000),
+});
+
 import { referenceCodeSchema } from "./reference";
 
 const decimal = z

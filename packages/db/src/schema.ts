@@ -603,6 +603,47 @@ export const industrialUnits = pgTable(
   (row) => [unique().on(row.tenantId, row.id), unique().on(row.tenantId, row.code)],
 );
 
+export type IndustrialProcessSpecificationDefinition = {
+  description: string | null;
+  specificationMode:
+    | "symmetric"
+    | "asymmetric"
+    | "minimum"
+    | "maximum"
+    | "interval"
+    | "exact"
+    | "qualitative"
+    | "documentary"
+    | null;
+  unit: string | null;
+  nominalValue: number | null;
+  lowerLimit: number | null;
+  upperLimit: number | null;
+  lowerDeviation: number | null;
+  upperDeviation: number | null;
+  acceptanceCriterion: string | null;
+  sourceReference: string | null;
+};
+
+export const industrialProcessSpecificationVersions = pgTable(
+  "industrial_process_specification_versions",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    identityId: uuid("identity_id").notNull(),
+    sourceSpecificationId: uuid("source_specification_id").notNull(),
+    version: integer("version").notNull(),
+    name: text("name").notNull(),
+    definition: jsonb("definition").$type<IndustrialProcessSpecificationDefinition>().notNull(),
+    reason: text("reason").notNull(),
+    unitId: uuid("unit_id"),
+    documentVersionId: uuid("document_version_id"),
+    customerRequirementId: uuid("customer_requirement_id"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
 export const industrialCharacteristicInfluences = pgTable(
   "industrial_characteristic_influences",
   {
@@ -3014,6 +3055,8 @@ export const industrialImpactDecisions = pgTable("industrial_impact_decisions", 
 });
 
 export const industrialTasks = pgTable("industrial_tasks", {
+  preliminaryApprovers: uuid("preliminary_approvers").array().notNull().default(sql`'{}'::uuid[]`),
+  approvalIndex: integer("approval_index").notNull().default(0),
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),
   projectId: uuid("project_id").notNull(),
@@ -3042,6 +3085,26 @@ export const industrialTaskEvents = pgTable("industrial_task_events", {
   decision: text("decision").notNull(),
   reason: text("reason").notNull().default(""),
   contentHash: text("content_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const industrialSavedViews = pgTable("industrial_saved_views", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  tableKind: text("table_kind").$type<"articles" | "specifications" | "routings">().notNull(),
+  name: text("name").notNull(),
+  filters: jsonb("filters")
+    .$type<{
+      q: string;
+      sort: "asc" | "desc";
+      size: "10" | "25" | "50";
+      filter: string;
+      status: string;
+      columns: boolean;
+      column: string[];
+    }>()
+    .notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

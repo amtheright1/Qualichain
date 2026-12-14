@@ -5,6 +5,7 @@ import {
   characteristics,
   industrialCustomerClassifications,
   industrialImpactDecisions,
+  industrialProcessSpecificationVersions,
   memberships,
   mobileWorkPackages,
   productRevisionApplicabilities,
@@ -32,6 +33,10 @@ import {
 } from "./industrial-catalogue";
 import { analyzeIndustrialSpecification, decideIndustrialImpact } from "./industrial-impact";
 import {
+  listIndustrialProcessSpecificationVersions,
+  versionIndustrialProcessSpecification,
+} from "./industrial-process-specification";
+import {
   archiveIndustrialArticle,
   attachIndustrialRevision,
   closeIndustrialApplicability,
@@ -50,6 +55,12 @@ import {
   createIndustrialUnit,
   listIndustrialInfluences,
 } from "./industrial-specification";
+import {
+  bulkUpdateIndustrialArticleType,
+  deleteIndustrialView,
+  listIndustrialSavedViews,
+  saveIndustrialView,
+} from "./industrial-table-actions";
 import { assignScopedProjectRole, saveTenantRole } from "./organization-governance";
 import {
   approveProductRevision,
@@ -165,6 +176,140 @@ async function approve(org: Awaited<ReturnType<typeof organization>>, revisionId
 }
 
 describe("industrial reference foundations on a fresh database", () => {
+  it("keeps table views personal and changes an article selection atomically", async () => {
+    const { db } = database;
+    const first = await organization("views-first"),
+      second = await organization("views-second");
+    const query = {
+      tableKind: "articles",
+      name: "Composants",
+      query: "filter=component&sort=desc&columns=1&column=name&scope=ignored",
+    };
+    await saveIndustrialView(db, first.admin, query);
+    const [saved] = await listIndustrialSavedViews(db, first.admin, "articles");
+    expect(saved?.filters).toEqual({
+      filter: "component",
+      sort: "desc",
+      columns: true,
+      column: ["name"],
+      q: "",
+      size: "10",
+      status: "",
+    });
+    if (!saved) throw new Error("Saved view missing");
+    expect(
+      await listIndustrialSavedViews(
+        db,
+        { ...first.admin, userId: first.quality.userId },
+        "articles",
+      ),
+    ).toEqual([]);
+    await deleteIndustrialView(db, second.admin, { tableKind: "articles", id: saved.id });
+    expect(await listIndustrialSavedViews(db, first.admin, "articles")).toHaveLength(1);
+    const [own] = await db.select().from(products).where(eq(products.id, first.product.id));
+    const [foreign] = await db.select().from(products).where(eq(products.id, second.product.id));
+    if (!own || !foreign) throw new Error("Missing fixture article");
+    const valid = { id: own.id, revision: own.updatedAt.toISOString() };
+    const change = { itemType: "component", reason: "Reclassement test", articles: [valid] };
+    await expect(
+      bulkUpdateIndustrialArticleType(db, first.admin, {
+        ...change,
+        articles: [valid, { id: foreign.id, revision: foreign.updatedAt.toISOString() }],
+      }),
+    ).rejects.toMatchObject({ code: "industrial_article_conflict" });
+    expect((await db.select().from(products).where(eq(products.id, own.id)))[0]?.itemType).toBe(
+      own.itemType,
+    );
+    expect(await bulkUpdateIndustrialArticleType(db, first.admin, change)).toBe(1);
+    await expect(bulkUpdateIndustrialArticleType(db, first.admin, change)).rejects.toMatchObject({
+      code: "industrial_article_conflict",
+    });
+  });
+  it("versions a process independently without rewriting the source revision or published references", async () => {
+    const { db } = database;
+    const org = await organization("detached-process"),
+      other = await organization("detached-other");
+    const revision = await createProductRevision(db, org.admin, {
+      productId: org.product.id,
+      revision: "A",
+      projectId: org.p1,
+      siteId: org.site1,
+    });
+    const process = await createCharacteristic(db, org.admin, {
+      productRevisionId: revision.id,
+      classId: org.classId,
+      code: "TEMP-10",
+      name: "Température de formage",
+      kind: "process",
+      nominalValue: 20,
+      unit: "°C",
+    });
+    const product = await createCharacteristic(db, org.admin, {
+      productRevisionId: revision.id,
+      classId: org.classId,
+      code: "PROD-20",
+      name: "Produit",
+      kind: "product",
+    });
+    const context = await attachIndustrialRevision(db, org.admin, {
+      siteId: org.site1,
+      projectId: org.p1,
+      revisionId: revision.id,
+    });
+    await approve(org, revision.id);
+    const input = {
+      sourceSpecificationId: process.id,
+      expectedVersion: 0,
+      changeReason: "Essai méthode",
+      name: "Température de formage",
+      unit: "°C",
+      specificationMode: "symmetric",
+      nominalValue: 22,
+      upperDeviation: 2,
+    };
+    await expect(
+      versionIndustrialProcessSpecification(db, org.admin, {
+        ...input,
+        sourceSpecificationId: product.id,
+      }),
+    ).rejects.toMatchObject({ code: "industrial_process_identity_required" });
+    await expect(
+      versionIndustrialProcessSpecification(db, other.admin, input),
+    ).rejects.toMatchObject({ status: 404 });
+    const first = await versionIndustrialProcessSpecification(db, org.admin, input);
+    const second = await versionIndustrialProcessSpecification(db, org.admin, {
+      ...input,
+      expectedVersion: 1,
+      nominalValue: 23,
+    });
+    expect(first.definition).toMatchObject({ lowerLimit: 20, upperLimit: 24 });
+    expect(second.definition).toMatchObject({ lowerLimit: 21, upperLimit: 25 });
+    await expect(versionIndustrialProcessSpecification(db, org.admin, input)).rejects.toMatchObject(
+      { code: "industrial_catalogue_conflict" },
+    );
+    await expect(
+      db
+        .update(industrialProcessSpecificationVersions)
+        .set({ name: "Tentative" })
+        .where(eq(industrialProcessSpecificationVersions.id, first.id)),
+    ).rejects.toThrow();
+    expect(
+      (await listIndustrialProcessSpecificationVersions(db, org.admin, process.id))?.versions.map(
+        (row) => row.id,
+      ),
+    ).toEqual([second.id, first.id]);
+    const current = await getCoreToolReference(db, org.admin, {
+      projectId: org.p1,
+      contextId: context.id,
+      module: "apqp",
+    });
+    expect(current.specifications.find((row) => row.id === process.id)?.nominalValue).toBe(20);
+    expect(current.processWorkingVersions[0]).toMatchObject({
+      id: second.id,
+      sourceSpecificationId: process.id,
+      version: 2,
+    });
+  });
   it("pins a project specification and exposes customer classifications to authorized Core Tools", async () => {
     const { db } = database;
     const org = await organization("tool-reference");

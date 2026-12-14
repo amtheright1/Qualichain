@@ -12,12 +12,14 @@ export const industrialTaskSchema = z
     assigneeId: z.uuid(),
     verifierId: z.uuid().optional(),
     approverId: z.uuid(),
+    preliminaryApprovers: z.array(z.uuid()).max(2).default([]),
   })
   .refine(
-    (row) =>
-      row.approverId !== row.assigneeId &&
-      row.verifierId !== row.assigneeId &&
-      row.verifierId !== row.approverId,
+    (row) => {
+      const participants = [row.assigneeId, row.approverId, ...row.preliminaryApprovers];
+      if (row.verifierId) participants.push(row.verifierId);
+      return new Set(participants).size === participants.length;
+    },
     { path: ["approverId"] },
   );
 

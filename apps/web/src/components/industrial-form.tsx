@@ -25,6 +25,8 @@ export function IndustrialForm({
   hidden,
   submitLabel,
   destructive,
+  formId,
+  resultLabel,
 }: {
   operation: IndustrialOperation;
   locale: Locale;
@@ -32,6 +34,8 @@ export function IndustrialForm({
   hidden?: Record<string, string>;
   submitLabel?: string;
   destructive?: boolean;
+  formId?: string;
+  resultLabel?: string;
 }) {
   const tr = industrialLabels(locale);
   const prefix = useId();
@@ -93,7 +97,7 @@ export function IndustrialForm({
   const errors = state.fieldErrors ?? {};
 
   return (
-    <form action={action} className="form">
+    <form action={action} className="form" id={formId}>
       {Object.entries(hidden ?? {}).map(([key, value]) => (
         <input key={key} type="hidden" name={key} value={value} />
       ))}
@@ -168,7 +172,7 @@ export function IndustrialForm({
       )}
       {state.result && (
         <p className="alert alert-success" role="status">
-          {state.result}
+          {resultLabel ? `${resultLabel} ${state.result}` : state.result}
         </p>
       )}
       <button

@@ -3,9 +3,10 @@ import {
   industrialCustomerClassifications,
   industrialCustomerRequirements,
   industrialParties,
+  industrialProcessSpecificationVersions,
 } from "@qualichain/db/schema";
 import { coreToolReferenceContextSchema } from "@qualichain/validation";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { assertProjectModulePermission } from "./apqp-services";
 import { getIndustrialRevisionContext } from "./industrial-reference";
 import { type Actor, type DbExecutor, ServiceError } from "./services";
@@ -124,6 +125,30 @@ export async function getCoreToolReference(db: DbExecutor, actor: Actor, raw: un
         desc(industrialCustomerClassifications.version),
       );
   }
+  const table = industrialProcessSpecificationVersions;
+  const processWorkingVersions = await db
+    .selectDistinctOn([table.identityId], {
+      id: table.id,
+      identityId: table.identityId,
+      sourceSpecificationId: table.sourceSpecificationId,
+      version: table.version,
+      name: table.name,
+      definition: table.definition,
+      unitId: table.unitId,
+      documentVersionId: table.documentVersionId,
+      customerRequirementId: table.customerRequirementId,
+    })
+    .from(table)
+    .where(
+      and(
+        eq(table.tenantId, actor.tenantId),
+        inArray(
+          table.sourceSpecificationId,
+          definition.specifications.map((item) => item.id),
+        ),
+      ),
+    )
+    .orderBy(asc(table.identityId), desc(table.version));
   return {
     contractVersion: 1 as const,
     module: input.module,
@@ -136,5 +161,6 @@ export async function getCoreToolReference(db: DbExecutor, actor: Actor, raw: un
     customer,
     requirements,
     classifications,
+    processWorkingVersions,
   };
 }

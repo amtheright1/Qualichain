@@ -1,8 +1,10 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { IndustrialForm } from "@/components/industrial-form";
 import { EmptyState } from "@/components/ui";
 import type { Locale } from "@/lib/i18n/dictionaries";
 import { industrialLabels } from "@/lib/industrial-reference-labels";
+import { type IndustrialView, industrialViewUrl } from "@/lib/industrial-saved-views";
 import { paginateIndustrialRows } from "@/lib/industrial-table-query";
 import {
   type ReferenceQuery,
@@ -77,6 +79,7 @@ type Row = {
   sort: string;
   filter?: string;
   status?: string;
+  bulkRevision?: string;
 };
 
 export function IndustrialTable({
@@ -89,6 +92,8 @@ export function IndustrialTable({
   filters = [],
   columnSelector,
   statusFilter,
+  savedViews,
+  articleBulk,
 }: {
   locale: Locale;
   query: ReferenceQuery;
@@ -99,8 +104,12 @@ export function IndustrialTable({
   filters?: { value: string; label: string }[];
   columnSelector?: boolean;
   statusFilter?: boolean;
+  savedViews?: { kind: "articles" | "specifications" | "routings"; items: IndustrialView[] };
+  articleBulk?: { value: string; label: string }[];
 }) {
   const tr = industrialLabels(locale);
+  const fr = locale === "fr";
+  const bulkFormId = "industrial-articles-bulk";
   const { term, direction, filter, status, size, page, pages, total, visibleRows } =
     paginateIndustrialRows(
       rows,
@@ -196,12 +205,48 @@ export function IndustrialTable({
           {locale === "fr" ? "Appliquer" : "Apply"}
         </button>
       </form>
+      {savedViews && (
+        <details>
+          <summary>{fr ? "Mes vues enregistrées" : "My saved views"}</summary>
+          {savedViews.items.length > 0 && (
+            <ul className="reference-list">
+              {savedViews.items.map((view) => (
+                <li key={view.id}>
+                  <Link className="link" href={industrialViewUrl(savedViews.kind, view)}>
+                    {view.name}
+                  </Link>
+                  <IndustrialForm
+                    locale={locale}
+                    operation="tableViewDelete"
+                    hidden={{ tableKind: savedViews.kind, id: view.id }}
+                    fields={[]}
+                    submitLabel={fr ? "Retirer" : "Remove"}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          <IndustrialForm
+            locale={locale}
+            operation="tableViewSave"
+            hidden={{ tableKind: savedViews.kind, query: pageUrl(1).split("?")[1] ?? "" }}
+            fields={[{ name: "name", label: fr ? "Nom de la vue" : "View name", required: true }]}
+            submitLabel={fr ? "Enregistrer la vue actuelle" : "Save current view"}
+          />
+          <small className="muted">
+            {fr
+              ? "Le même nom actualise une vue existante."
+              : "Using the same name updates an existing view."}
+          </small>
+        </details>
+      )}
       {visibleRows.length ? (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: focus supports keyboard scrolling of wide tables.
         <section className="table-wrap" tabIndex={0} aria-label={tr("columns")}>
           <table className="table">
             <thead>
               <tr>
+                {articleBulk && <th scope="col">{fr ? "Sélection" : "Selection"}</th>}
                 {visible.map((column) => (
                   <th scope="col" key={column.key}>
                     {column.label}
@@ -212,6 +257,19 @@ export function IndustrialTable({
             <tbody>
               {visibleRows.map((row) => (
                 <tr key={row.id}>
+                  {articleBulk && (
+                    <td>
+                      {row.bulkRevision && (
+                        <input
+                          type="checkbox"
+                          name="item"
+                          form={bulkFormId}
+                          value={`${row.id}|${row.bulkRevision}`}
+                          aria-label={`${fr ? "Sélectionner" : "Select"} ${row.sort}`}
+                        />
+                      )}
+                    </td>
+                  )}
                   {visible.map((column) => (
                     <td key={column.key}>{row.cells[column.key]}</td>
                   ))}
@@ -222,6 +280,30 @@ export function IndustrialTable({
         </section>
       ) : (
         <EmptyState title={tr("noRows")} />
+      )}
+      {articleBulk && visibleRows.some((row) => row.bulkRevision) && (
+        <details>
+          <summary>
+            {fr ? "Modifier le type des articles sélectionnés" : "Change type of selected items"}
+          </summary>
+          <IndustrialForm
+            locale={locale}
+            operation="articleBulkType"
+            formId={bulkFormId}
+            resultLabel={fr ? "Articles modifiés" : "Items updated"}
+            fields={[
+              {
+                name: "itemType",
+                label: tr("type"),
+                type: "select",
+                required: true,
+                options: articleBulk,
+              },
+              { name: "reason", label: tr("reason"), type: "textarea", required: true },
+            ]}
+            submitLabel={fr ? "Appliquer à la sélection" : "Apply to selection"}
+          />
+        </details>
       )}
       <nav className="industrial-pager" aria-label={tr("pageSize")}>
         <span>

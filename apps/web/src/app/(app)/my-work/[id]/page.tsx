@@ -69,6 +69,18 @@ export default async function ProjectWorkPage({ params }: { params: Promise<{ id
       options: people,
       initial: task?.approverId,
     },
+    ...(["preliminaryFirst", "preliminarySecond"] as const).map(
+      (name, index): IndustrialField => ({
+        name,
+        label:
+          locale === "fr"
+            ? `Approbation préalable ${index + 1} (facultative)`
+            : `Preliminary approval ${index + 1} (optional)`,
+        type: "select",
+        options: people,
+        initial: task?.preliminaryApprovers[index],
+      }),
+    ),
   ];
   return (
     <>
@@ -111,6 +123,11 @@ export default async function ProjectWorkPage({ params }: { params: Promise<{ id
                   {tr[task.priority]} · {task.dueOn ?? "—"}
                 </p>
                 {task.preparation && <p>{task.preparation}</p>}
+                {task.status === "approval" && task.preliminaryApprovers.length > 0 && (
+                  <p>
+                    {tr.approval} · {task.approvalIndex + 1}/{task.preliminaryApprovers.length + 1}
+                  </p>
+                )}
                 {canManage && task.status === "draft" && people.length >= 2 && (
                   <details>
                     <summary>{tr.edit}</summary>
@@ -141,7 +158,13 @@ export default async function ProjectWorkPage({ params }: { params: Promise<{ id
                         required: true,
                         options: choices.map((value) => ({
                           value,
-                          label: tr[value === "obsolete" ? "archive" : value],
+                          label:
+                            value === "approve" &&
+                            task.approvalIndex < task.preliminaryApprovers.length
+                              ? locale === "fr"
+                                ? "Approuver et transmettre"
+                                : "Approve and forward"
+                              : tr[value === "obsolete" ? "archive" : value],
                         })),
                       },
                       { name: "reason", label: tr.reason, type: "textarea", required: true },

@@ -24,4 +24,13 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 - Recette Edge sur `localhost:3120` avec une base fictive neuve. Contrôles de l’en-tête à nom long, du débordement mobile, des familles de compteurs, du téléchargement PDF, du logigramme et de l’activation d’un brouillon APQP. Le PDF exporté a été contrôlé visuellement avec Poppler.
 - Quatorze tests ciblés réussis sur cinq suites. Ils couvrent la restauration, le rejet de sites étrangers ou archivés, les parents de famille, les unités, les permissions d’export, la protection des versions de gamme, le brouillon privé et les rattachements du contrat Core Tools.
 
-**Prochaine action** · Ajouter le versionnement autonome des spécifications processus puis compléter les vues et l’édition en masse, les workflows et les notifications du chantier 02. Les profils et règles normatives à obtenir figurent dans `DECISIONS-ET-QUESTIONS.md`.
+## Reprise 02 · Versions processus, vues et approbations
+
+- 0038 conserve des versions de travail des spécifications processus liées à une caractéristique exacte. Le contrat Core Tools les expose séparément de la spécification de référence.
+- 0039 ajoute les vues privées par utilisateur et organisation pour les articles, spécifications et gammes. L’édition groupée change le type des articles actifs sélectionnés dans une transaction avec contrôle de concurrence et audit.
+- 0040 permet jusqu’à deux approbateurs intermédiaires distincts entre la vérification facultative et l’approbation finale. Une demande de correction relance le parcours. « Mon travail » signale les tâches en attente d’une action du collaborateur.
+- Les vingt tests des suites référentiel, services de référence et migration historique ont réussi. La vérification TypeScript web a réussi sur ce lot.
+- Les trois tests ciblant les tâches et la migration historique ont réussi après l’ajout de 0040. Ils couvrent l’ordre de décision, le retour en correction et le refus d’un approbateur hors équipe.
+- Restent à compléter pour le 02 les imports de nomenclatures, gammes et spécifications, l’annotation graphique native de PDF, les notifications hors application et la couverture transversale de l’impact. Le scan antivirus dépend d’un service externe.
+
+**Prochaine action** · Relier la fiche APQP aux révisions exactes de son projet au moyen du contrat du référentiel. Poursuivre ensuite l’intégration dans les autres modules. Les profils et règles à obtenir figurent dans `DECISIONS-ET-QUESTIONS.md`.

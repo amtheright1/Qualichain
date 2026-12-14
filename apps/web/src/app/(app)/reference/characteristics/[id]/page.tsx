@@ -118,6 +118,11 @@ export default async function CharacteristicDetailPage({
                 {locale === "fr" ? "Usages et impact" : "Usage and impact"}
               </Link>
             )}
+            {canReadInfluences && characteristic.nature === "process" && (
+              <Link className="btn btn-secondary" href={`${returnTo}/process-versions`}>
+                {locale === "fr" ? "Versions processus" : "Process versions"}
+              </Link>
+            )}
             <Link className="btn btn-secondary" href="/reference/characteristics">
               {t("reference.characteristics.back")}
             </Link>

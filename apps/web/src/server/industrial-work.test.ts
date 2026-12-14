@@ -129,6 +129,42 @@ it("restricts task assignment, prevents self-approval and records a staged revie
     await expect(
       db.delete(industrialTaskEvents).where(eq(industrialTaskEvents.taskId, task.id)),
     ).rejects.toThrow();
+
+    await expect(
+      saveIndustrialTask(db, manager, { ...input, preliminaryApprovers: [verifier.userId] }),
+    ).rejects.toThrow();
+    await expect(
+      saveIndustrialTask(db, manager, { ...input, preliminaryApprovers: [outsider.userId] }),
+    ).rejects.toMatchObject({ code: "industrial_task_member" });
+    const staged = await saveIndustrialTask(db, manager, {
+      ...input,
+      title: "Approbation séquentielle",
+      verifierId: undefined,
+      preliminaryApprovers: [manager.userId, verifier.userId],
+    });
+    const decide = (actor: Actor, expectedRevision: number, decision: string) =>
+      decideIndustrialTask(db, actor, { ...base, id: staged.id, expectedRevision, decision });
+    await expect(decide(preparer, 1, "submit")).resolves.toMatchObject({ approvalIndex: 0 });
+    await expect(decide(approver, 2, "approve")).rejects.toMatchObject({ status: 403 });
+    expect((await listIndustrialWork(db, verifier)).tasks.map((item) => item.id)).toContain(
+      staged.id,
+    );
+    await expect(decide(manager, 2, "approve")).resolves.toMatchObject({
+      status: "approval",
+      approvalIndex: 1,
+    });
+    await expect(decide(verifier, 3, "revise")).resolves.toMatchObject({
+      status: "draft",
+      approvalIndex: 0,
+    });
+    await decide(preparer, 4, "submit");
+    await expect(decide(verifier, 5, "approve")).rejects.toMatchObject({ status: 403 });
+    await decide(manager, 5, "approve");
+    await decide(verifier, 6, "approve");
+    await expect(decide(approver, 7, "approve")).resolves.toMatchObject({
+      status: "closed",
+      approvalIndex: 2,
+    });
   } finally {
     await client.close();
   }

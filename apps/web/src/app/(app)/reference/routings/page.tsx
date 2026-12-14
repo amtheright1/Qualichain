@@ -7,6 +7,7 @@ import { industrialLabels } from "@/lib/industrial-reference-labels";
 import type { ReferenceQuery } from "@/lib/reference-workspace";
 import { hasOrganizationReferencePermission } from "@/server/industrial-reference";
 import { industrialDirectory, listIndustrialRoutings } from "@/server/industrial-routing";
+import { listIndustrialSavedViews } from "@/server/industrial-table-actions";
 import { listProductRevisions, listProducts } from "@/server/reference-services";
 import { requireRequestContext } from "@/server/session";
 import { IndustrialTable, ReferenceBreadcrumb } from "../industrial-ui";
@@ -21,11 +22,12 @@ export default async function RoutingsPage({
   const locale = await getLocale(),
     tr = industrialLabels(locale),
     define = hasOrganizationReferencePermission(actor, "reference:define");
-  const [routes, articles, revisions, directory] = await Promise.all([
+  const [routes, articles, revisions, directory, views] = await Promise.all([
     listIndustrialRoutings(db, actor),
     define ? listProducts(db, actor) : [],
     define ? listProductRevisions(db, actor) : [],
     define ? industrialDirectory(db, actor) : null,
+    listIndustrialSavedViews(db, actor, "routings"),
   ]);
   return (
     <>
@@ -80,6 +82,8 @@ export default async function RoutingsPage({
         path="/reference/routings"
         locale={locale}
         query={await searchParams}
+        columnSelector
+        savedViews={{ kind: "routings", items: views }}
         columns={[
           { key: "code", label: tr("code") },
           { key: "name", label: tr("designation") },

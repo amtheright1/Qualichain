@@ -10,6 +10,7 @@ import {
   workspaceSpecifications,
 } from "@/lib/reference-workspace";
 import { hasOrganizationReferencePermission } from "@/server/industrial-reference";
+import { listIndustrialSavedViews } from "@/server/industrial-table-actions";
 import { actorHasPermission } from "@/server/services";
 import { IndustrialTable, ReferenceBreadcrumb, ReferenceScope } from "../industrial-ui";
 
@@ -31,7 +32,12 @@ export default async function SpecificationsPage({
         backLabel={t("common.backToDashboard")}
       />
     );
-  const rows = await workspaceSpecifications(work);
+  const globalCatalogue =
+    !work.scope && hasOrganizationReferencePermission(work.actor, "reference:read");
+  const [rows, views] = await Promise.all([
+    workspaceSpecifications(work),
+    globalCatalogue ? listIndustrialSavedViews(work.db, work.actor, "specifications") : [],
+  ]);
   const canCreate =
     work.legacy &&
     !work.scope &&
@@ -67,6 +73,7 @@ export default async function SpecificationsPage({
           path="/reference/characteristics"
           scope={work.scope ? scopeKey(work.scope) : undefined}
           columnSelector
+          savedViews={globalCatalogue ? { kind: "specifications", items: views } : undefined}
           columns={[
             { key: "code", label: tr("code") },
             { key: "name", label: tr("designation") },

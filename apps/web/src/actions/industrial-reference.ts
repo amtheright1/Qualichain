@@ -37,6 +37,7 @@ import {
   storeIndustrialDocument,
 } from "../server/industrial-documents";
 import { decideIndustrialImpact } from "../server/industrial-impact";
+import { versionIndustrialProcessSpecification } from "../server/industrial-process-specification";
 import {
   archiveIndustrialArticle,
   attachIndustrialRevision,
@@ -60,6 +61,11 @@ import {
   convertIndustrialUnit,
   createIndustrialUnit,
 } from "../server/industrial-specification";
+import {
+  bulkUpdateIndustrialArticleType,
+  deleteIndustrialView,
+  saveIndustrialView,
+} from "../server/industrial-table-actions";
 import { decideIndustrialTask, saveIndustrialTask } from "../server/industrial-work";
 import {
   createCharacteristic,
@@ -85,6 +91,10 @@ export type IndustrialOperation =
   | "articleReference"
   | "customerRequirement"
   | "customerClassification"
+  | "processSpecificationVersion"
+  | "tableViewSave"
+  | "tableViewDelete"
+  | "articleBulkType"
   | "bomCreate"
   | "bomLine"
   | "bomRemove"
@@ -127,6 +137,29 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "tableViewSave":
+        await saveIndustrialView(db, actor, values);
+        break;
+      case "tableViewDelete":
+        await deleteIndustrialView(db, actor, values);
+        break;
+      case "articleBulkType": {
+        const articles = data.getAll("item").map((entry) => {
+          const [id, revision] = typeof entry === "string" ? entry.split("|") : [];
+          return { id, revision };
+        });
+        const updated = await bulkUpdateIndustrialArticleType(db, actor, { ...values, articles });
+        revalidatePath("/reference/articles");
+        revalidatePath("/reference/articles/[id]", "page");
+        return { result: String(updated) };
+      }
+      case "processSpecificationVersion": {
+        const result = await versionIndustrialProcessSpecification(db, actor, values);
+        revalidatePath(
+          `/reference/characteristics/${result.sourceSpecificationId}/process-versions`,
+        );
+        return { success: "saved" };
+      }
       case "apqpDraftSave": {
         const draft = await saveApqpProjectDraft(db, actor, values);
         revalidatePath("/apqp");
@@ -152,7 +185,10 @@ export async function industrialAction(
         return { success: "saved" };
       }
       case "workTask": {
-        const task = await saveIndustrialTask(db, actor, values);
+        const preliminaryApprovers = [values.preliminaryFirst, values.preliminarySecond].filter(
+          (item): item is string => Boolean(item),
+        );
+        const task = await saveIndustrialTask(db, actor, { ...values, preliminaryApprovers });
         revalidatePath("/my-work");
         revalidatePath(`/my-work/${task.projectId}`);
         return { success: "saved" };

@@ -5,9 +5,6 @@ import {
   characteristicProcessLinks,
   characteristics,
   customerSymbols,
-  industrialCustomerRequirements,
-  industrialDocumentVersions,
-  industrialUnits,
   processes,
   processSteps,
   productRevisions,
@@ -37,6 +34,7 @@ import {
   assertOrganizationReferencePermission,
   hasOrganizationReferencePermission,
 } from "./industrial-reference";
+import { resolveIndustrialSpecificationValues } from "./industrial-specification-values";
 import {
   type Actor,
   assertPermission,
@@ -1644,66 +1642,8 @@ export async function createCharacteristic(
       db,
       async (tx) => {
         await assertProduct(tx, actor, revision.productId);
-        let unit = input.unit?.trim() || null;
-        if (input.unitId) {
-          const [item] = await tx
-            .select({ symbol: industrialUnits.symbol })
-            .from(industrialUnits)
-            .where(
-              and(
-                eq(industrialUnits.tenantId, actor.tenantId),
-                eq(industrialUnits.id, input.unitId),
-              ),
-            );
-          if (!item) throw new ServiceError("industrial_catalogue_reference", 404);
-          unit = item.symbol;
-        }
-        if (input.documentVersionId) {
-          const [item] = await tx
-            .select({ id: industrialDocumentVersions.id })
-            .from(industrialDocumentVersions)
-            .where(
-              and(
-                eq(industrialDocumentVersions.tenantId, actor.tenantId),
-                eq(industrialDocumentVersions.id, input.documentVersionId),
-                eq(industrialDocumentVersions.status, "approved"),
-              ),
-            );
-          if (!item) throw new ServiceError("industrial_specification_document_invalid", 409);
-        }
-        if (input.customerRequirementId) {
-          const [item] = await tx
-            .select({ id: industrialCustomerRequirements.id })
-            .from(industrialCustomerRequirements)
-            .where(
-              and(
-                eq(industrialCustomerRequirements.tenantId, actor.tenantId),
-                eq(industrialCustomerRequirements.id, input.customerRequirementId),
-              ),
-            );
-          if (!item) throw new ServiceError("industrial_catalogue_reference", 404);
-        }
-        const mode = input.specificationMode;
-        const lowerDeviation =
-          mode === "symmetric"
-            ? input.upperDeviation
-            : mode === "asymmetric"
-              ? input.lowerDeviation
-              : undefined;
-        const upperDeviation =
-          mode === "symmetric" || mode === "asymmetric" ? input.upperDeviation : undefined;
-        const lowerLimit =
-          mode === "exact"
-            ? input.nominalValue
-            : lowerDeviation === undefined
-              ? input.lowerLimit
-              : Number(input.nominalValue) - lowerDeviation;
-        const upperLimit =
-          mode === "exact"
-            ? input.nominalValue
-            : upperDeviation === undefined
-              ? input.upperLimit
-              : Number(input.nominalValue) + upperDeviation;
+        const { unit, mode, lowerDeviation, upperDeviation, lowerLimit, upperLimit } =
+          await resolveIndustrialSpecificationValues(tx, actor, input);
         let identityId: string | undefined;
         let specificationVersion = 1;
         if (input.previousSpecificationId) {
