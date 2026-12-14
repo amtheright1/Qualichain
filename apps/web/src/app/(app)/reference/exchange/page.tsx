@@ -52,6 +52,7 @@ export default async function IndustrialExchangePage() {
     family: tr("families"),
     unit: tr("units"),
     resource: tr("means"),
+    bom: tr("bom"),
   };
   return (
     <>

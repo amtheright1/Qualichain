@@ -7,6 +7,7 @@ export const exchangeCategory = z.enum([
   "family",
   "unit",
   "resource",
+  "bom",
 ]);
 export type ExchangeCategory = z.infer<typeof exchangeCategory>;
 
@@ -17,6 +18,17 @@ export const industrialExchangeColumns = {
   family: ["code", "name", "parentCode"],
   unit: ["code", "symbol", "dimension", "scaleToBase"],
   resource: ["code", "name", "siteCode", "kind", "details"],
+  bom: [
+    "parentCode",
+    "parentRevision",
+    "bomVersion",
+    "position",
+    "componentCode",
+    "quantity",
+    "unitCode",
+    "componentRevision",
+    "childBomVersion",
+  ],
 } as const satisfies Record<ExchangeCategory, readonly string[]>;
 
 export const industrialImportPreviewSchema = z.object({

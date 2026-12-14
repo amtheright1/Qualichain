@@ -18,6 +18,18 @@ const strings = {
     family: "Familles",
     unit: "Unités",
     resource: "Moyens industriels",
+    bom: "Nomenclatures multiniveaux",
+    bomHelp:
+      "Indiquez une version parente en brouillon. Pour déplier un sous-ensemble, indiquez sa révision et la version figée de sa nomenclature.",
+    bomDraft: "Nomenclature parente en brouillon introuvable",
+    bomPosition: "Position déjà utilisée dans le brouillon",
+    bomCycle: "Le composant créerait un cycle",
+    componentCode: "Article composant actif introuvable",
+    componentRevision: "Révision du composant introuvable",
+    childBomVersion: "Version figée du sous-ensemble introuvable",
+    unitCode: "Code d’unité introuvable",
+    quantity: "Saisissez une quantité positive",
+    position: "Saisissez une position entière comprise entre 1 et 10 000",
     file: "Fichier Excel ou CSV",
     sheet: "Feuille (la première par défaut)",
     mapping: "Colonnes manuelles (0 pour ignorer)",
@@ -50,6 +62,18 @@ const strings = {
     family: "Families",
     unit: "Units",
     resource: "Industrial resources",
+    bom: "Multilevel bills of materials",
+    bomHelp:
+      "Enter a parent draft version. To expand a subassembly, enter its revision and sealed bill of materials version.",
+    bomDraft: "Parent draft bill of materials not found",
+    bomPosition: "Position already used in the draft",
+    bomCycle: "This component would create a cycle",
+    componentCode: "Active component item not found",
+    componentRevision: "Component revision not found",
+    childBomVersion: "Sealed subassembly version not found",
+    unitCode: "Unit code not found",
+    quantity: "Enter a positive quantity",
+    position: "Enter a whole position from 1 to 10,000",
     file: "Excel or CSV file",
     sheet: "Worksheet (first by default)",
     mapping: "Manual columns (0 to skip)",
@@ -98,6 +122,7 @@ export function IndustrialImportForm({ locale }: { locale: Locale }) {
             ))}
           </select>
         </label>
+        {category === "bom" && <p className="muted">{tr.bomHelp}</p>}
         <label className="field">
           <span>{tr.file}</span>
           <input type="file" name="file" accept=".xlsx,.csv" required />
@@ -170,6 +195,15 @@ function ImportConfirmation({
     name: tr.name,
     parentCode: tr.parentCode,
     siteCode: tr.siteCode,
+    bomDraft: tr.bomDraft,
+    bomPosition: tr.bomPosition,
+    bomCycle: tr.bomCycle,
+    componentCode: tr.componentCode,
+    componentRevision: tr.componentRevision,
+    childBomVersion: tr.childBomVersion,
+    unitCode: tr.unitCode,
+    quantity: tr.quantity,
+    position: tr.position,
   };
   return (
     <form className="form" action={action}>

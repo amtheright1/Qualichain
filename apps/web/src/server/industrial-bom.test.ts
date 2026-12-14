@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { industrialBomLines, products, tenants, users } from "@qualichain/db/schema";
+import {
+  industrialBomLines,
+  industrialUnits,
+  products,
+  tenants,
+  users,
+} from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
@@ -10,6 +16,12 @@ import {
   saveIndustrialBomLine,
   sealIndustrialBom,
 } from "./industrial-bom";
+import {
+  confirmIndustrialImport,
+  exportIndustrialCatalogue,
+  prepareIndustrialImport,
+} from "./industrial-import";
+import { readIndustrialSpreadsheet, writeIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import { createProductRevision } from "./reference-services";
 import type { Actor } from "./services";
 
@@ -80,13 +92,83 @@ it("pins multi-level bills, detects cycles, keeps frozen lines and rejects cross
       revisionId: rootRev.id,
       reason: "Produit fini",
     });
-    await saveIndustrialBomLine(db, author, {
-      ...line,
-      bomId: parent,
-      componentId: sub.id,
-      childBomVersionId: child,
+    await db.insert(industrialUnits).values({
+      id: randomUUID(),
+      tenantId,
+      code: "EA",
+      symbol: "pc",
+      dimension: "COUNT",
+      scaleToBase: "1",
     });
-    await sealIndustrialBom(db, author, { bomId: parent, expectedVersion: 1 });
+    const headers = [
+      "parentCode",
+      "parentRevision",
+      "bomVersion",
+      "position",
+      "componentCode",
+      "quantity",
+      "unitCode",
+      "componentRevision",
+      "childBomVersion",
+    ];
+    const csv = new File(
+      [
+        [
+          headers.join(";"),
+          "CAB-01;A;1;10;ENS-01;2,5;EA;A;1",
+          "CAB-01;A;1;20;CMP-01;1;EA;;",
+          "CAB-01;A;1;30;CMP-X;1;EA;;",
+          "CAB-01;A;1;40;CAB-01;1;EA;;",
+          "CAB-01;A;1;50;CMP-01;0;UNKNOWN;;",
+          "CAB-01;A;1;60;CMP-01;1;EA;;",
+          "CAB-01;A;1;60;CMP-01;2;EA;;",
+        ].join("\n"),
+      ],
+      "boms.csv",
+    );
+    const batch = await prepareIndustrialImport(db, author, csv, { category: "bom" });
+    expect(batch.preview.rows.map((row) => row.errors)).toEqual([
+      [],
+      [],
+      ["componentCode"],
+      ["bomCycle"],
+      ["unitCode", "quantity"],
+      ["duplicate"],
+      ["duplicate"],
+    ]);
+    await expect(
+      confirmIndustrialImport(db, author, { id: batch.id, numbers: [2, 4] }),
+    ).rejects.toMatchObject({ code: "industrial_import_conflict" });
+    await expect(
+      confirmIndustrialImport(db, { ...author, tenantId: otherId }, { id: batch.id, numbers: [2] }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect((await getIndustrialBom(db, author, parent))?.direct).toEqual([]);
+    expect(await confirmIndustrialImport(db, author, { id: batch.id, numbers: [2, 3] })).toBe(2);
+    expect(await confirmIndustrialImport(db, author, { id: batch.id, numbers: [2, 3] })).toBe(2);
+    const bytes = await writeIndustrialSpreadsheet(headers, [
+      ["CAB-01", "A", "1", "30", "CMP-01", "1", "EA"],
+    ]);
+    const spreadsheet = await prepareIndustrialImport(
+      db,
+      author,
+      new File([Uint8Array.from(bytes)], "boms.xlsx"),
+      { category: "bom" },
+    );
+    expect(spreadsheet.preview.rows[0]?.errors).toEqual([]);
+    await confirmIndustrialImport(db, author, { id: spreadsheet.id, numbers: [2] });
+    const exportBytes = await exportIndustrialCatalogue(db, author, "bom", "catalogue");
+    expect((await readIndustrialSpreadsheet("boms.xlsx", exportBytes)).rows[1]?.values).toEqual([
+      "CAB-01",
+      "A",
+      "1",
+      "10",
+      "ENS-01",
+      "2.500000",
+      "EA",
+      "A",
+      "1",
+    ]);
+    await sealIndustrialBom(db, author, { bomId: parent, expectedVersion: 3 });
     const result = await getIndustrialBom(db, author, parent);
     expect(result?.direct[0]?.line).toMatchObject({
       childBomVersionId: child,
@@ -102,6 +184,12 @@ it("pins multi-level bills, detects cycles, keeps frozen lines and rejects cross
       previousId: child,
       reason: "Évolution",
     });
+    const cycleFile = new File(
+      [[headers.join(","), "ENS-01,A,2,20,CAB-01,1,EA,A,1"].join("\n")],
+      "cycle.csv",
+    );
+    const cycleImport = await prepareIndustrialImport(db, author, cycleFile, { category: "bom" });
+    expect(cycleImport.preview.rows[0]?.errors).toEqual(["bomCycle"]);
     await expect(
       saveIndustrialBomLine(db, author, {
         ...line,

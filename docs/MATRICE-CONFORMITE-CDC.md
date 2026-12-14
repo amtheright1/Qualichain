@@ -1,0 +1,99 @@
+# Matrice de conformité du cahier des charges
+
+Les 56 exigences utilisent les identifiants et priorités du [cahier des charges](../cahier_des_charges_core_tools.md). Les scénarios CA sont détaillés dans les [critères d’acceptation](CRITERES-ACCEPTATION.md). Les preuves nomment les suites ou parcours disponibles. Les verdicts partiels conservent les conditions de clôture. Les états hors périmètre couvrent les chantiers reportés par décision de cadrage.
+
+## APQP
+
+| ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
+| --- | --- | --- | --- | --- | --- |
+| APQP-01 | M | Partiel | Édition de modèles versionnés et contenus client autorisés | Créer un projet depuis une version figée et conserver sa provenance | `apqp-services.test.ts`, création depuis un modèle et brouillon privé |
+| APQP-02 | M | Partiel | Dépendances de planning et contrôle des cycles | Afficher les phases et l’effet d’une échéance avec un chemin de dépendances valide | `apqp-services.test.ts`, phases, dates, livrables, responsables |
+| APQP-03 | M | Partiel | Checklist configurable et suivi des réserves | Décision signée et auditée avec checklist figée, blocage après Stop | CA-04/09, `apqp-services.test.ts` |
+| APQP-04 | M | Partiel | Propager la classe, le symbole et l’exigence client dans tous les usages | La même caractéristique exacte circule entre les modules | CA-02, `industrial-reference.test.ts`, recette Edge APQP au lot précédent |
+| APQP-05 | S | Opérationnel | Valider les grilles de risque de l’entreprise | Risques et métriques du seul périmètre accessible | `apqp-risk-services.test.ts` |
+| APQP-06 | S | Partiel | Compléter les formats et la recette graphique des plans | Relier nomenclature et plan à la révision exacte, avec accès protégé | `attachment-services.test.ts`, import XLSX/CSV et export multiniveau `industrial-bom.test.ts` |
+
+## AMDEC
+
+| ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
+| --- | --- | --- | --- | --- | --- |
+| AMD-01 | M | Partiel | Recette des sept étapes sur modèles autorisés | Relier structure, fonctions, défaillances et preuves en DFMEA et PFMEA | `fmea-services.test.ts`, chaîne et provenance |
+| AMD-02 | M | Partiel | Réutiliser les opérations de gamme et leurs références 4M | L’opération exacte du logigramme est réutilisée dans la PFMEA du bon site | `fmea-services.test.ts`, refus hors site |
+| AMD-03 | M | Partiel | Valider les matrices client autorisées | Les cotations produisent l’AP selon la matrice versionnée et le RPN selon la configuration | `fmea-services.test.ts`, calcul et chevauchement de règles |
+| AMD-04 | M | Opérationnel | Recette utilisateur | Attribuer une action, fournir sa preuve, recoter et retrouver l’historique | `fmea-services.test.ts` |
+| AMD-05 | M | Partiel | Lier les bibliothèques par famille de processus | Réutiliser un mode ou une cause de la bibliothèque autorisée dans une chaîne | `fmea-services.test.ts`, catalogue |
+| AMD-06 | S | Opérationnel sur saisie | Import de NC externes si requis | Une NC liée propose une évolution que valide un autre humain, avec nouveau brouillon | CA-04/09, `fmea-increment7.test.ts` |
+| AMD-07 | M | Dépendance client | Obtenir et configurer les modèles autorisés | Export XLSX/PDF de la version approuvée conforme au modèle autorisé | CA-04/09, `fmea-increment7.test.ts`, exports génériques D-12 |
+
+## Plan de surveillance
+
+| ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
+| --- | --- | --- | --- | --- | --- |
+| PDS-01 | M | Opérationnel | Recette utilisateur | Contrôles explicites d’une PFMEA approuvée repris avec leurs identifiants | CA-03, `control-plan-services.test.ts` |
+| PDS-02 | M | Opérationnel sur brouillon | Recette des critères client | Respecter les quatre phases et leur ordre configuré, avec preuve par critère | `control-plan-services.test.ts`, D-13 |
+| PDS-03 | M | Partiel | Workflow de libération avec contrôle exhaustif des champs | Signaler l’incomplétude et l’empêcher à la transition applicable | CA-03, `control-plan-services.test.ts` |
+| PDS-04 | M | Partiel | Capabilité par ligne et couverture des caractéristiques partagées | Prouver MSA et étalonnage exacts et détecter une preuve devenue invalide | CA-05, `control-plan-services.test.ts` |
+| PDS-05 | M | Verrou D-14 | Paquet serveur à terminer et validation intégrée sur appareil à obtenir | Publier les seuls contrôles validés au poste autorisé après contrôle de toutes les preuves | CA-06, test du contrat fermé `control-plan-services.test.ts` |
+
+## MSA
+
+| ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
+| --- | --- | --- | --- | --- | --- |
+| MSA-01 | M | Partiel | Alertes d’échéance et rapports | Tracer la résolution, le certificat et l’échéance d’un instrument, puis signaler la date limite | CA-05/09, `msa-services.test.ts` |
+| MSA-02 | M | Partiel | Graphiques et rapport, seuils client | Faire concorder ANOVA et moyenne-étendue avec des données de référence indépendantes | `msa-reference.test.ts`, `msa-services.test.ts` |
+| MSA-03 | M | Opérationnel | Seuil client et recette utilisateur | Reproduire la matrice de confusion, l’accord et le kappa, y compris le cas indéfini | `msa-reference.test.ts` |
+| MSA-04 | S | Partiel | Afficher graphiques et rapports exploratoires | Vérifier biais, pente et dérive sur résultats indépendants | `msa-reference.test.ts` |
+| MSA-05 | M | Opérationnel | Valider règles et dérogations du client | Refuser l’ingestion SPC si un instrument échoue à la règle applicable | CA-05, `spc-services.test.ts` |
+
+## SPC
+
+| ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
+| --- | --- | --- | --- | --- | --- |
+| SPC-01 | M | Partiel | Import web, parcours appareil du chantier 09 | Conserver la valeur brute et assurer l’idempotence | CA-05/06, `spc-services.test.ts`, `mobile-sync-http.test.ts` |
+| SPC-02 | M | Partiel | p, np, c, u et graphiques des séries | Reproduire les sept cartes avec limites, sous-groupes et cas limites | `spc-services.test.ts`, X̄/R, X̄/S et I-MR |
+| SPC-03 | M | Partiel | Compléter les règles nécessaires et appliquer les règles de dispersion | Des paramètres versionnés produisent les signaux attendus | CA-07, `spc-services.test.ts` |
+| SPC-04 | M | Partiel | Diffusion, réponse attribuée et validation explicite | Dédupliquer une alerte et tracer une réaction complète | CA-07/09, `spc-services.test.ts`, boîte d’envoi |
+| SPC-05 | M | Partiel | Histogramme, rapports et affichage des conditions d’interprétation | Vérifier les indices, le test de normalité et les résultats indéfinis | `spc-services.test.ts`, indices et Jarque-Bera |
+| SPC-06 | S | Opérationnel | Recette utilisateur | Relier une annotation à la mesure ou à l’horodatage en préservant la mesure | `spc-services.test.ts`, annotations immuables |
+
+## PPAP
+
+| ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
+| --- | --- | --- | --- | --- | --- |
+| PPAP-01 | M | Partiel | Preuves manuelles et exports | Les preuves automatiques et manuelles correspondent à la révision, au projet et au site | CA-08, `ppap-services.test.ts`, catalogue et preuves intersites |
+| PPAP-02 | M | Partiel | Exploiter les exigences exactes du client et valider ses matrices | Un niveau applique exclusivement la matrice versionnée choisie | CA-08, `ppap-services.test.ts` |
+| PPAP-03 | M | Opérationnel dans l’application | Modèle d’export client autorisé | Signer un dossier complet et figer le PSW et ses preuves | CA-04/08/09, `ppap-services.test.ts` |
+| PPAP-04 | S | Dépendance client | Obtenir les modèles EN9102 autorisés | Produire les trois formulaires avec la bonne caractéristique | `ppap-increment16.test.ts`, FAI générique |
+| PPAP-05 | S | Partiel | Identité client externe, décision et parcours de révocation | Autoriser le seul destinataire, tracer la décision et refuser après révocation | CA-10, `ppap-increment16.test.ts`, partage nominatif aux membres |
+| PPAP-06 | V2 | Hors clôture V1 | Exécuter les règles client versionnées et valider le déclenchement | Décision humaine indépendante avant resoumission | `v2-proposal-services.test.ts`, évènements manuels |
+
+## Fonctions transverses
+
+| ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
+| --- | --- | --- | --- | --- | --- |
+| TRA-01 | M | Partiel | Import des gammes et spécifications, annotation graphique PDF et intégrations métier | Partager chaque identité canonique et contrôler ses usages | CA-01/02, suites `industrial-*.test.ts` |
+| TRA-02 | M | Partiel | Couverture caractéristiques, preuves de capabilité et applicabilité dans la chaîne | Signaler un écart avant libération et recontrôler après correction | CA-03/05, `control-plan-services.test.ts` |
+| TRA-03 | M | Partiel | Étendre les usages couverts et l’aperçu de mise à jour | Identifier les documents exacts impactés et préserver l’historique | CA-02/04, `industrial-reference.test.ts` |
+| TRA-04 | M | Partiel | Workflows des documents restants et décision sur la signature de valeur juridique | Séparer rédacteur et approbateur, geler la version et auditer | CA-04/09, `product-revision-workflow.test.ts`, `fmea-increment7.test.ts`, `industrial-work.test.ts` |
+| TRA-05 | M | Partiel | Couvrir les nouveaux usages et frontières de module | Retrouver la version, l’auteur et le motif sans mutation historique | CA-04/09, migrations et suites de workflow |
+| TRA-06 | S | Partiel | Connecteur NC et couverture des sources périmètre 02 à 08 | Relier une NC identifiée à une chaîne et à sa proposition | `fmea-increment7.test.ts` |
+| TRA-07 | M | Hors clôture pour les tableaux transversaux | Chantier 10. Indicateurs propres aux modules inclus ici | Contrôler les portées avant agrégation | `dashboard-services.test.ts`, vue de lecture existante |
+| TRA-08 | M | Partiel | Gestion des modèles, versions et liaisons client dans les Core Tools | Une règle applicable pointe sur la version exacte autorisée | CA-02/09, `industrial-reference.test.ts` |
+| TRA-09 | M | Partiel | Recette FR/EN des parcours métier et ajustements manifestes | Réaliser les parcours des chantiers 02 à 08 dans les deux langues | Dictionnaires FR/EN et recette Edge précédente |
+| TRA-10 | V2 | Hors clôture V1 | Couverture future des suggestions et validation humaine | Conserver l’acceptation explicite et attribuée | `v2-proposal-services.test.ts` |
+| TRA-11 | V2 | Hors clôture V1 | Formation et cas fil rouge en V2 | Attribuer et isoler les tentatives | `v2-training-services.test.ts` |
+
+## Chantier mobile reporté
+
+| ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
+| --- | --- | --- | --- | --- | --- |
+| MOB-01 | M | Hors périmètre | Identification poste et OF sur appareil | Scanner dans le bon périmètre | Jeu serveur de poste |
+| MOB-02 | M | Hors périmètre | Publication, réception et rappels | Recevoir un paquet autorisé sur appareil | Contrat mobile de démonstration |
+| MOB-03 | M | Hors périmètre | Saisie attributaire et carte sur appareil | Synchroniser une mesure idempotente | CA-06, `mobile-sync-http.test.ts` |
+| MOB-04 | S | Hors périmètre | Acquisition réelle Bluetooth/USB | Conserver la mesure brute et l’identifiant de l’instrument | `instrument.test.ts`, adaptateur simulé |
+| MOB-05 | M | Hors périmètre | Guidage de la réaction sur appareil | Traiter le signal avant clôture | CA-07, réactions web SPC |
+| MOB-06 | M | Hors périmètre | NC avec photo, annotation et audio | Vérifier l’accès à la NC et aux médias | Saisie NC AMDEC existante |
+| MOB-07 | S | Hors périmètre | Publication et téléchargement des instructions au poste | Lire la seule version approuvée du poste | `document-cache.test.ts`, contrat |
+| MOB-08 | M | Hors périmètre | Validation réelle sur appareil | Synchroniser après coupure sans doublon ni perte | CA-06, `mobile-sync-http.test.ts` et outbox |
+| MOB-09 | M | Hors périmètre | Service push réel | Notifier le responsable du poste sans diffusion hors périmètre | Boîte d’envoi existante |
+| MOB-10 | M | Hors périmètre | Vérification sur terminal avec gants | Saisir et corriger une mesure sur le terrain | Interface Expo de démonstration |

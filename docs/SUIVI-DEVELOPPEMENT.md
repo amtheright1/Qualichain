@@ -76,4 +76,11 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 
 Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspaces et build Next.js de production réussis. La recette Edge sur une base fictive a ouvert les six modules et créé un PPAP à partir d’une révision partagée. [Rapport de reprise](CHANTIERS-02-08-RAPPORT-REPRISE.md)
 
-**Prochaine action** · Reprendre les imports spécialisés de nomenclatures, gammes et spécifications dans le référentiel. Les écarts de chaque module et les données client attendues sont dans le rapport.
+## Clôture web · Nomenclatures
+
+- L’onglet Échanges accepte les nomenclatures Excel et CSV. Chaque ligne cible un brouillon existant par code article, révision et version de nomenclature. Un sous-ensemble peut pointer sur une version figée exacte. La validation du brouillon et le gel suivent les actions existantes.
+- La migration 0042 ajoute la catégorie d’import. Le lot réutilise les modèles, le mappage, l’aperçu, la confirmation transactionnelle et l’historique. Le contrôle vérifie les positions, références, unités et cycles. Le catalogue est exportable en Excel et PDF.
+- Quatre tests ciblés réussis pour les échanges, les nomenclatures et les migrations historiques. Le contrôle TypeScript web a réussi.
+- La [matrice du CDC](MATRICE-CONFORMITE-CDC.md) couvre les 56 exigences et indique les preuves disponibles et les écarts par exigence.
+
+**Prochaine action** · Raccorder une version de gamme exacte à la PFMEA et transmettre cette provenance au plan de surveillance.

@@ -39,12 +39,14 @@ export async function confirmImport(previous: ImportState, data: FormData): Prom
       "/reference",
       "/reference/exchange",
       "/reference/articles",
+      "/reference/bom",
       "/reference/parties",
       "/reference/units",
       "/reference/resources",
     ]) {
       revalidatePath(path);
     }
+    revalidatePath("/reference/bom/[id]", "page");
     return { imported };
   } catch (error) {
     return {
