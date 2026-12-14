@@ -15,11 +15,13 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   activateApqpProjectDraft,
+  changeProjectDeliverableDependency,
   createProjectFromTemplate,
   getApqpProject,
   getApqpProjectDraft,
   listApqpProjects,
   listApqpTemplates,
+  listProjectDeliverableDependencies,
   recordProjectGateReview,
   saveApqpProjectDraft,
   setProjectPhaseStatus,
@@ -272,6 +274,51 @@ describe("APQP project lifecycle", () => {
     });
     await expect(getApqpProject(db, otherSite, project.id)).resolves.toBeNull();
     expect((await listApqpProjects(db, outsider)).map((item) => item.id)).not.toContain(project.id);
+  });
+
+  it("keeps deliverable dependencies in the project and prevents multi-edge and concurrent cycles", async () => {
+    const fixture = await createFixture("apqp-dependencies");
+    const other = await createFixture("apqp-dependency-foreign");
+    const manager = actor(fixture, fixture.managerId, "project_manager", fixture.siteId);
+    const outsider = actor(fixture, fixture.outsiderMethodsId, "methods", fixture.siteId);
+    const foreign = actor(other, other.managerId, "project_manager", other.siteId);
+    const project = await createDemoProject(fixture);
+    const foreignProject = await createDemoProject(other);
+    const [a, b, c, d, e] =
+      (await getApqpProject(db, manager, project.id))?.phases.flatMap(
+        (phase) => phase.deliverables,
+      ) ?? [];
+    const [foreignItem] =
+      (await getApqpProject(db, foreign, foreignProject.id))?.phases.flatMap(
+        (phase) => phase.deliverables,
+      ) ?? [];
+    if (!a || !b || !c || !d || !e || !foreignItem) throw new Error("Missing deliverable fixtures");
+    const change = (
+      predecessorId: string,
+      successorId: string,
+      operation = "add",
+      actorForChange = manager,
+    ) =>
+      changeProjectDeliverableDependency(db, actorForChange, {
+        projectId: project.id,
+        predecessorId,
+        successorId,
+        operation,
+      });
+    await change(a.id, b.id);
+    await change(b.id, c.id);
+    await expect(change(c.id, a.id)).rejects.toMatchObject({ code: "apqp_dependency_cycle" });
+    await expect(change(a.id, foreignItem.id)).rejects.toMatchObject({ status: 404 });
+    await expect(change(a.id, c.id, "add", outsider)).rejects.toMatchObject({ status: 403 });
+    const concurrent = await Promise.allSettled([change(d.id, e.id), change(e.id, d.id)]);
+    expect(concurrent.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = concurrent.find((result) => result.status === "rejected");
+    expect(rejected?.reason).toMatchObject({ code: "apqp_dependency_cycle" });
+    await change(a.id, b.id);
+    expect(await listProjectDeliverableDependencies(db, manager, project.id)).toHaveLength(3);
+    await change(a.id, b.id, "remove");
+    await change(c.id, a.id);
+    expect(await listProjectDeliverableDependencies(db, manager, project.id)).toHaveLength(3);
   });
 
   it("snapshots gate checklist, audits the decision, and blocks the next phase after stop", async () => {

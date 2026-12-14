@@ -7,7 +7,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
 | APQP-01 | M | Partiel | Édition de modèles versionnés et contenus client autorisés | Créer un projet depuis une version figée et conserver sa provenance | `apqp-services.test.ts`, création depuis un modèle et brouillon privé |
-| APQP-02 | M | Partiel | Dépendances de planning et contrôle des cycles | Afficher les phases et l’effet d’une échéance avec un chemin de dépendances valide | `apqp-services.test.ts`, phases, dates, livrables, responsables |
+| APQP-02 | M | Partiel | Inclure les tâches de l’espace « Mon travail » dans les dépendances | Afficher les phases et l’effet d’une échéance avec un chemin de dépendances valide | `apqp-services.test.ts`, phases, échéances, dépendances interlivrables, refus des cycles concurrents |
 | APQP-03 | M | Partiel | Checklist configurable et suivi des réserves | Décision signée et auditée avec checklist figée, blocage après Stop | CA-04/09, `apqp-services.test.ts` |
 | APQP-04 | M | Partiel | Propager la classe, le symbole et l’exigence client dans tous les usages | La même caractéristique exacte circule entre les modules | CA-02, `industrial-reference.test.ts`, recette Edge APQP au lot précédent |
 | APQP-05 | S | Opérationnel | Valider les grilles de risque de l’entreprise | Risques et métriques du seul périmètre accessible | `apqp-risk-services.test.ts` |

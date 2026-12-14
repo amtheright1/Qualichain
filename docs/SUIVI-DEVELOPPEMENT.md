@@ -94,4 +94,9 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Le graphique web et son tableau rendent les points et limites des sept familles. Pour les cartes attributaires, les règles évaluent les écarts standardisés et les alertes pointent sur les sous-groupes exacts.
 - Douze tests réussis pour SPC, valeurs indépendantes, documents et restauration historique. Les résultats de référence comprennent des limites binomiales et de Poisson calculées séparément. [NIST, cartes par attributs](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc33.htm)
 
-**Prochaine action** · Vérifier le placement des repères PDF en conditions réelles et compléter les dépendances du planning APQP.
+## Clôture web · Planning APQP
+
+- La migration 0045 ajoute les dépendances entre livrables du même projet. Le Gantt présente les préalables, les échéances dépassées et les livrables en attente. Le serveur sérialise les écritures par projet, refuse les cycles, contrôle les droits de gestion et trace l’ajout ou le retrait.
+- Huit tests APQP et restauration réussis. Ils couvrent les boucles transitives, les écritures concurrentes et les refus hors projet. Les tâches de l’espace « Mon travail » restent à raccorder au planning.
+
+**Prochaine action** · Vérifier le placement des repères PDF dans le navigateur, puis compléter le raccordement des justificatifs PPAP et la recette de production isolée.

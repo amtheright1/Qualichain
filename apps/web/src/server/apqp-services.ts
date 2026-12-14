@@ -6,6 +6,7 @@ import type {
   ProjectPhaseStatus,
 } from "@qualichain/db/schema";
 import {
+  apqpDeliverableDependencies,
   apqpProjectDrafts,
   apqpProjectTemplates,
   apqpTemplateDeliverables,
@@ -37,6 +38,7 @@ import type {
 import {
   activateApqpProjectDraftSchema,
   createApqpProjectSchema,
+  projectDeliverableDependencySchema,
   saveApqpProjectDraftSchema,
 } from "@qualichain/validation";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -1205,6 +1207,105 @@ export async function getApqpProject(
     })),
     characteristics: characteristicRows,
   };
+}
+
+export async function listProjectDeliverableDependencies(
+  db: DbExecutor,
+  actor: Actor,
+  projectId: string,
+) {
+  await assertProjectRead(db, actor, projectId);
+  return db
+    .select({
+      predecessorId: apqpDeliverableDependencies.predecessorId,
+      successorId: apqpDeliverableDependencies.successorId,
+    })
+    .from(apqpDeliverableDependencies)
+    .where(
+      and(
+        eq(apqpDeliverableDependencies.tenantId, actor.tenantId),
+        eq(apqpDeliverableDependencies.projectId, projectId),
+      ),
+    );
+}
+
+export async function changeProjectDeliverableDependency(
+  db: DbExecutor,
+  actor: Actor,
+  raw: unknown,
+) {
+  const { projectId, predecessorId, successorId, operation } =
+    projectDeliverableDependencySchema.parse(raw);
+  if (predecessorId === successorId) throw new ServiceError("apqp_dependency_cycle", 409);
+  await db.transaction(async (tx) => {
+    const project = await assertProjectManage(tx, actor, projectId);
+    const [locked] = await tx
+      .select({ status: projects.status })
+      .from(projects)
+      .where(and(eq(projects.tenantId, actor.tenantId), eq(projects.id, project.id)))
+      .for("update");
+    if (locked?.status !== "active") throw new ServiceError("invalid_project", 409);
+    const parts = await tx
+      .select({ id: projectDeliverables.id })
+      .from(projectDeliverables)
+      .where(
+        and(
+          eq(projectDeliverables.tenantId, actor.tenantId),
+          eq(projectDeliverables.projectId, project.id),
+          inArray(projectDeliverables.id, [predecessorId, successorId]),
+        ),
+      );
+    if (parts.length !== 2) throw new ServiceError("invalid_project_deliverable", 404);
+    const scope = and(
+      eq(apqpDeliverableDependencies.tenantId, actor.tenantId),
+      eq(apqpDeliverableDependencies.projectId, project.id),
+    );
+    const identity = {
+      tenantId: actor.tenantId,
+      projectId: project.id,
+      predecessorId,
+      successorId,
+    };
+    if (operation === "add") {
+      const links = await tx.select().from(apqpDeliverableDependencies).where(scope);
+      const successors = new Map<string, string[]>();
+      for (const edge of links) {
+        const children = successors.get(edge.predecessorId) ?? [];
+        children.push(edge.successorId);
+        successors.set(edge.predecessorId, children);
+      }
+      if (successors.get(predecessorId)?.includes(successorId)) return;
+      const frontier = [successorId],
+        visited = new Set<string>();
+      for (const next of frontier) {
+        if (next === predecessorId) throw new ServiceError("apqp_dependency_cycle", 409);
+        if (visited.has(next)) continue;
+        visited.add(next);
+        frontier.push(...(successors.get(next) ?? []));
+      }
+      await tx.insert(apqpDeliverableDependencies).values(identity);
+    } else {
+      const [removed] = await tx
+        .delete(apqpDeliverableDependencies)
+        .where(
+          and(
+            scope,
+            eq(apqpDeliverableDependencies.predecessorId, predecessorId),
+            eq(apqpDeliverableDependencies.successorId, successorId),
+          ),
+        )
+        .returning({ predecessorId: apqpDeliverableDependencies.predecessorId });
+      if (!removed) return;
+    }
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: `apqp.dependency.${operation}`,
+      entityType: "project_deliverable",
+      entityId: successorId,
+      metadata: identity,
+    });
+  });
 }
 
 export async function updateProjectDeliverable(

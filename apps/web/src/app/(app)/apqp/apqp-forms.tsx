@@ -12,6 +12,7 @@ import {
   assignApqpProjectMemberAction,
   createApqpProjectAction,
   initializeApqpProjectAction,
+  projectDeliverableDependencyAction,
   recordProjectGateReviewAction,
   setProjectPhaseStatusAction,
   updateProjectDeliverableAction,
@@ -23,6 +24,52 @@ import { EMPTY_FORM_STATE, type FormState } from "@/lib/form-state";
 import { type Locale, translate, translateDynamic } from "@/lib/i18n/dictionaries";
 
 type Option = { id: string; label: string };
+
+export function ProjectDependencyForm({
+  locale,
+  projectId,
+  deliverables,
+  link,
+}: {
+  locale: Locale;
+  projectId: string;
+  deliverables: Option[];
+  link?: { predecessorId: string; successorId: string };
+}) {
+  const [state, submit] = useActionState(projectDeliverableDependencyAction, EMPTY_FORM_STATE);
+  return (
+    <form action={submit} className={link ? "industrial-toolbar" : "form"}>
+      <input type="hidden" name="projectId" value={projectId} />
+      <input type="hidden" name="operation" value={link ? "remove" : "add"} />
+      {link ? (
+        <>
+          <input type="hidden" name="predecessorId" value={link.predecessorId} />
+          <input type="hidden" name="successorId" value={link.successorId} />
+        </>
+      ) : (
+        <div className="form-grid">
+          {(["predecessor", "successor"] as const).map((role) => (
+            <Field key={role} label={translate(locale, `apqp.dependency.${role}`)}>
+              <select name={`${role}Id`} required defaultValue="">
+                <option value="">{translate(locale, "common.none")}</option>
+                {deliverables.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ))}
+        </div>
+      )}
+      <ActionMessages state={state} locale={locale} />
+      <SubmitButton
+        label={translate(locale, link ? "apqp.dependency.remove" : "apqp.dependency.add")}
+        className={link ? "btn btn-secondary btn-sm" : "btn btn-primary"}
+      />
+    </form>
+  );
+}
 
 function ActionMessages({ state, locale }: { state: FormState; locale: Locale }) {
   return (

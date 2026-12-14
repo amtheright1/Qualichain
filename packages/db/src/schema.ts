@@ -406,6 +406,13 @@ export const projectDeliverables = pgTable(
   ],
 );
 
+export const apqpDeliverableDependencies = pgTable("apqp_deliverable_dependencies", {
+  tenantId: uuid("tenant_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  predecessorId: uuid("predecessor_id").notNull(),
+  successorId: uuid("successor_id").notNull(),
+});
+
 export const projectGateReviews = pgTable(
   "project_gate_reviews",
   {

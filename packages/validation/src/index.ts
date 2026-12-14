@@ -42,6 +42,7 @@ export {
   type ProjectGateReviewInput,
   type ProjectPhaseScheduleInput,
   type ProjectPhaseStatusInput,
+  projectDeliverableDependencySchema,
   projectDeliverableUpdateSchema,
   projectGateReviewSchema,
   projectPhaseScheduleSchema,

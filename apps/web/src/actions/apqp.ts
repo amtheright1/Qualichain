@@ -5,6 +5,7 @@ import {
   createApqpProjectSchema,
   firstValidationError,
   initializeApqpProjectSchema,
+  projectDeliverableDependencySchema,
   projectDeliverableUpdateSchema,
   projectGateReviewSchema,
   projectPhaseScheduleSchema,
@@ -15,6 +16,7 @@ import { redirect } from "next/navigation";
 import type { FormState } from "@/lib/form-state";
 import {
   assignProjectMember,
+  changeProjectDeliverableDependency,
   createProjectFromTemplate,
   initializeProjectFromTemplate,
   recordProjectGateReview,
@@ -71,6 +73,27 @@ export async function createApqpProjectAction(
   }
   revalidateApqp(project.id);
   redirect(`/apqp/projects/${project.id}`);
+}
+
+export async function projectDeliverableDependencyAction(
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const { db, actor } = await requireRequestContext();
+  const parsed = projectDeliverableDependencySchema.safeParse({
+    projectId: form.get("projectId"),
+    predecessorId: form.get("predecessorId"),
+    successorId: form.get("successorId"),
+    operation: form.get("operation"),
+  });
+  if (!parsed.success) return { error: firstValidationError(parsed.error) };
+  try {
+    await changeProjectDeliverableDependency(db, actor, parsed.data);
+  } catch (error) {
+    return { error: actionError(error) };
+  }
+  revalidateApqp(parsed.data.projectId);
+  return { success: "apqp.dependency.saved" };
 }
 
 export async function initializeApqpProjectAction(

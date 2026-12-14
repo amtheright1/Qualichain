@@ -57,6 +57,13 @@ export const projectPhaseScheduleSchema = z.object({
   comment,
 });
 
+export const projectDeliverableDependencySchema = z.object({
+  projectId: z.uuid("invalid_project"),
+  predecessorId: z.uuid("invalid_project_deliverable"),
+  successorId: z.uuid("invalid_project_deliverable"),
+  operation: z.enum(["add", "remove"]),
+});
+
 export const projectDeliverableUpdateSchema = z.object({
   projectId: z.string().uuid("invalid_project"),
   phaseId: z.string().uuid("invalid_project_phase"),

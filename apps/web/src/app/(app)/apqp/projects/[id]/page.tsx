@@ -9,6 +9,7 @@ import {
   getApqpProject,
   listApqpTemplates,
   listAssignableProjectMemberships,
+  listProjectDeliverableDependencies,
 } from "@/server/apqp-services";
 import { listCoreToolProjectReferences } from "@/server/core-tool-reference";
 import { listIndustrialScopes } from "@/server/industrial-reference";
@@ -18,6 +19,7 @@ import {
   AssignProjectMemberForm,
   InitializeApqpProjectForm,
   ProjectDeliverableForm,
+  ProjectDependencyForm,
   ProjectGateReviewForm,
   ProjectPhaseScheduleForm,
   ProjectPhaseStatusForm,
@@ -114,6 +116,9 @@ export default async function ApqpProjectDetailPage({
     .flatMap((phase) => [
       phase.plannedStartDate ? new Date(`${phase.plannedStartDate}T00:00:00Z`).getTime() : null,
       phase.dueDate ? new Date(`${phase.dueDate}T00:00:00Z`).getTime() : null,
+      ...phase.deliverables.map((item) =>
+        item.dueDate ? new Date(`${item.dueDate}T00:00:00Z`).getTime() : null,
+      ),
     ])
     .filter((value): value is number => value !== null && Number.isFinite(value));
   const rangeStart = timestamps.length > 0 ? Math.min(...timestamps) : null;
@@ -133,6 +138,16 @@ export default async function ApqpProjectDetailPage({
   const attachedRevisions = referenceScope
     ? await listCoreToolProjectReferences(context.db, context.actor, project.id, "apqp")
     : [];
+  const deliverables = project.phases.flatMap((phase) => phase.deliverables);
+  const deliverablesById = new Map(deliverables.map((item) => [item.id, item]));
+  const dependencies = project.templateCode
+    ? await listProjectDeliverableDependencies(context.db, context.actor, project.id)
+    : [];
+  const planOptions = deliverables.map((item) => ({
+    id: item.id,
+    label: `${item.code} · ${item.title}`,
+  }));
+  const today = new Date().toISOString().slice(0, 10);
   return (
     <>
       <PageHeader
@@ -282,6 +297,78 @@ export default async function ApqpProjectDetailPage({
                   );
                 })}
               </div>
+            )}
+            {deliverables.length > 0 && (
+              <section className="stack">
+                <h3>{t("apqp.dependency.title")}</h3>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>{t("apqp.phasesAndDeliverables")}</th>
+                        <th>{t("apqp.dependency.predecessor")}</th>
+                        <th>{t("apqp.dependency.due")}</th>
+                        <th>{t("apqp.dependency.state")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {deliverables.map((item) => {
+                        const predecessors = dependencies.filter(
+                          (edge) => edge.successorId === item.id,
+                        );
+                        const waiting = predecessors.some(
+                          (edge) => deliverablesById.get(edge.predecessorId)?.status !== "complete",
+                        );
+                        const overdue =
+                          item.dueDate && item.dueDate < today && item.status !== "complete";
+                        return (
+                          <tr key={item.id}>
+                            <td>
+                              <strong>{item.code}</strong> · {item.title}
+                            </td>
+                            <td>
+                              {predecessors.length
+                                ? predecessors.map((edge) => (
+                                    <div key={edge.predecessorId} className="industrial-toolbar">
+                                      {deliverablesById.get(edge.predecessorId)?.code}
+                                      {canManage && (
+                                        <ProjectDependencyForm
+                                          locale={locale}
+                                          projectId={project.id}
+                                          deliverables={[]}
+                                          link={edge}
+                                        />
+                                      )}
+                                    </div>
+                                  ))
+                                : "—"}
+                            </td>
+                            <td>{item.dueDate ? formatDate(locale, item.dueDate) : "—"}</td>
+                            <td>
+                              {waiting && (
+                                <Badge tone="tone-amber">{t("apqp.dependency.waiting")}</Badge>
+                              )}
+                              {overdue && (
+                                <Badge tone="tone-red">{t("apqp.dependency.overdue")}</Badge>
+                              )}
+                              {!waiting &&
+                                !overdue &&
+                                t(`apqp.deliverable.status.${item.status}` as MessageKey)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {canManage && deliverables.length > 1 && (
+                  <ProjectDependencyForm
+                    locale={locale}
+                    projectId={project.id}
+                    deliverables={planOptions}
+                  />
+                )}
+              </section>
             )}
           </Card>
 
