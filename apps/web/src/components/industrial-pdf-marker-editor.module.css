@@ -1,0 +1,43 @@
+.scroll {
+  max-height: 68vh;
+  overflow: auto;
+  background: var(--bg, #f3f6fa);
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 0.5rem;
+}
+
+.page {
+  position: relative;
+  display: inline-block;
+  vertical-align: top;
+  background-color: white;
+}
+
+.page canvas {
+  display: block;
+  cursor: crosshair;
+}
+
+.marker,
+.target {
+  position: absolute;
+  z-index: 1;
+  transform: translate(-50%, -50%);
+  width: 2rem;
+  height: 2rem;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #115e59;
+  color: white;
+  font-weight: 700;
+}
+
+.marker[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px #0f766e;
+}
+
+.target {
+  background: transparent;
+  border: 3px dashed #9a3412;
+  pointer-events: none;
+}

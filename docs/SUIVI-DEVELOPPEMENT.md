@@ -99,4 +99,9 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - La migration 0045 ajoute les dépendances entre livrables du même projet. Le Gantt présente les préalables, les échéances dépassées et les livrables en attente. Le serveur sérialise les écritures par projet, refuse les cycles, contrôle les droits de gestion et trace l’ajout ou le retrait.
 - Huit tests APQP et restauration réussis. Ils couvrent les boucles transitives, les écritures concurrentes et les refus hors projet. Les tâches de l’espace « Mon travail » restent à raccorder au planning.
 
-**Prochaine action** · Vérifier le placement des repères PDF dans le navigateur, puis compléter le raccordement des justificatifs PPAP et la recette de production isolée.
+## Clôture web · Éditeur PDF
+
+- Le repérage graphique affiche une page à la fois, avec un zoom et des coordonnées correctes pour les pages tournées. Les changements utilisent les actions auditées existantes et une version exacte de spécification. La version d’origine reste téléchargeable et le fond d’édition est réservé aux utilisateurs habilités sur un brouillon.
+- La base neuve `.data/mega-02-prod-cloture` contient un plan approuvé et un successeur brouillon. Le build de production a réussi. Edge a vérifié les connexions plateforme et entreprise, l’ajout sur la deuxième page tournée, le déplacement conservé après rechargement, le retrait du repère et la consultation de la version approuvée.
+
+**Prochaine action** · Rattacher les justificatifs manuels PPAP et vérifier leur conservation à la signature, puis préparer l’aperçu du paquet PDS au poste sous verrou D-14.

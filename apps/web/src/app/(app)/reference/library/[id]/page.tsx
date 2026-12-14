@@ -5,6 +5,7 @@ import {
   IndustrialForm,
   IndustrialPanel,
 } from "@/components/industrial-form";
+import { IndustrialPdfMarkerEditor } from "@/components/industrial-pdf-marker-editor";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 import { createTranslator, getLocale } from "@/lib/i18n";
@@ -79,6 +80,10 @@ export default async function DocumentPage({
     })),
   ];
   const preview = `/api/industrial-document/${version.id}?preview=1`;
+  const specificationOptions = specs.map((row) => ({
+    value: row.id,
+    label: `${row.code} · ${row.name} / V${row.specificationVersion}`,
+  }));
   const decisions = [
     ...(define && version.status === "draft"
       ? [{ value: "submit", label: tr("documentReview") }]
@@ -100,10 +105,7 @@ export default async function DocumentPage({
         type: "select",
         required: true,
         initial: marker?.specificationId,
-        options: specs.map((row) => ({
-          value: row.id,
-          label: `${row.code} · ${row.name} / V${row.specificationVersion}`,
-        })),
+        options: specificationOptions,
       },
       {
         name: "number",
@@ -221,11 +223,22 @@ export default async function DocumentPage({
               </Link>
             }
           >
-            <iframe
-              title={tr("preview")}
-              src={preview}
-              style={{ width: "100%", height: "min(70vh, 700px)", border: 0 }}
-            />
+            {editableMarker ? (
+              <IndustrialPdfMarkerEditor
+                key={version.id}
+                locale={locale}
+                versionId={version.id}
+                url={`${preview}&background=1`}
+                markers={currentMarkers.map((row) => row.marker)}
+                specifications={specificationOptions}
+              />
+            ) : (
+              <iframe
+                title={tr("preview")}
+                src={preview}
+                style={{ width: "100%", height: "min(70vh, 700px)", border: 0 }}
+              />
+            )}
           </Card>
         )}
         <Card

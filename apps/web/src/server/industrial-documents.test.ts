@@ -11,7 +11,7 @@ import {
   users,
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
-import { PDFDocument } from "pdf-lib";
+import { degrees, PDFDocument } from "pdf-lib";
 import { expect, it } from "vitest";
 import {
   decideIndustrialDocument,
@@ -81,6 +81,9 @@ it("keeps original document evidence and PDF markers isolated, versioned and pro
     });
     const pdf = await PDFDocument.create();
     pdf.addPage();
+    const rotated = pdf.addPage([550, 720]);
+    rotated.setCropBox(10, 20, 500, 650);
+    rotated.setRotation(degrees(90));
     const bytes = Buffer.from(await pdf.save());
     const file = { name: "plan.pdf", mimeType: "application/pdf", bytes };
     const input = { code: "PLAN-01", title: "Plan produit", category: "drawing", reason: "Dépôt" };
@@ -118,7 +121,20 @@ it("keeps original document evidence and PDF markers isolated, versioned and pro
     await saveIndustrialDocumentMarker(db, author, marker);
     const annotated = await readIndustrialDocument(db, author, version.id, true);
     expect(annotated.inline).toBe(true);
-    expect((await PDFDocument.load(annotated.bytes)).getPageCount()).toBe(1);
+    const background = await readIndustrialDocument(db, author, version.id, true, undefined, true);
+    const backgroundPdf = await PDFDocument.load(background.bytes);
+    expect(backgroundPdf.getPageCount()).toBe(2);
+    expect(backgroundPdf.getPage(1).getCropBox()).toEqual({
+      x: 10,
+      y: 20,
+      width: 500,
+      height: 650,
+    });
+    expect(backgroundPdf.getPage(1).getRotation().angle).toBe(90);
+    expect(annotated.bytes).not.toEqual(background.bytes);
+    await expect(
+      readIndustrialDocument(db, quality, version.id, true, undefined, true),
+    ).rejects.toMatchObject({ code: "forbidden" });
     expect((await readIndustrialDocument(db, author, version.id, false)).bytes).toEqual(bytes);
     await decideIndustrialDocument(db, author, {
       versionId: version.id,
@@ -139,6 +155,9 @@ it("keeps original document evidence and PDF markers isolated, versioned and pro
     });
     await expect(
       saveIndustrialDocumentMarker(db, author, { ...marker, number: 2 }),
+    ).rejects.toMatchObject({ code: "industrial_document_immutable" });
+    await expect(
+      readIndustrialDocument(db, author, version.id, true, undefined, true),
     ).rejects.toMatchObject({ code: "industrial_document_immutable" });
     await storeIndustrialDocument(
       db,

@@ -15,7 +15,7 @@ import {
   users,
 } from "@qualichain/db/schema";
 import type { Permission, Role } from "@qualichain/domain";
-import { PDFDocument } from "pdf-lib";
+import { degrees, PDFDocument } from "pdf-lib";
 import {
   createIndustrialBom,
   saveIndustrialBomLine,
@@ -59,8 +59,11 @@ import {
 import { type Actor, ServiceError } from "../src/server/services";
 
 const name = process.argv[2] ?? "mega-02-recette";
+const productionFixture = process.argv[3] === "--production-fixture";
 if (!/^mega-02-[a-z0-9-]{2,36}$/.test(name))
   throw new Error("Utilisez un nom de recette commençant par mega-02-.");
+if (productionFixture && !name.startsWith("mega-02-prod-"))
+  throw new Error("La recette du build requiert un nom commençant par mega-02-prod-.");
 const root = process.cwd();
 if (
   !existsSync(path.join(root, "pnpm-workspace.yaml")) ||
@@ -86,6 +89,22 @@ async function recipe() {
   process.env.ATTACHMENT_STORAGE_DIR = path.join(local, "fichiers");
   process.env.MAIL_PROVIDER = "local";
   process.env.MAIL_LOCAL_DIR = path.join(local, "mail");
+  if (productionFixture) {
+    await writeFile(
+      path.join(local, "recette.env"),
+      [
+        `AUTH_SECRET=${randomBytes(48).toString("base64url")}`,
+        `PGLITE_DATA_DIR=.data/${name}/pglite`,
+        `ATTACHMENT_STORAGE_DIR=.data/${name}/fichiers`,
+        `MAIL_LOCAL_DIR=.data/${name}/mail`,
+        "MAIL_PROVIDER=local",
+        "APP_PUBLIC_URL=http://localhost:3122",
+        "NEXT_ISOLATED_BUILD=1",
+        "",
+      ].join("\n"),
+      { flag: "wx", mode: 0o600 },
+    );
+  }
   const { db } = await getDatabase();
   const main = randomUUID(),
     other = randomUUID(),
@@ -144,7 +163,7 @@ async function recipe() {
         email,
         displayName,
         passwordHash: await hashPassword(password),
-        isDemo: true,
+        isDemo: !productionFixture,
         profile: { jobTitle: displayName },
       });
       const permission = tenantId === main && role === "admin_client";
@@ -163,6 +182,20 @@ async function recipe() {
       return { userId, tenantId, siteId, role, organizationPermissions: permission ? scopes : [] };
     }
     const admin = await user("mega-admin", "Administration MEGA", "admin_client", main, null);
+    if (productionFixture) {
+      const email = "mega-plateforme@qualichain.example.test";
+      const password = randomBytes(18).toString("base64url");
+      passwords[email] = password;
+      await tx.insert(users).values({
+        id: randomUUID(),
+        email,
+        passwordHash: await hashPassword(password),
+        displayName: "Administration plateforme de recette",
+        platformAdmin: true,
+        isDemo: false,
+        emailVerified: true,
+      });
+    }
     await user("mega-projet", "Chef de projet Kénitra", "project_manager", main, kenitra, first);
     const quality = await user(
       "mega-qualite",
@@ -297,6 +330,15 @@ async function recipe() {
     await sealIndustrialBom(tx, admin, { bomId: bom, expectedVersion: 1 });
     const pdf = await PDFDocument.create();
     pdf.addPage([595, 842]).drawText("MEGA INDUSTRIES - Plan de recette fictif", { x: 76, y: 780 });
+    const rotatedPage = pdf.addPage([595, 842]);
+    rotatedPage.setCropBox(25, 32, 540, 780);
+    rotatedPage.setRotation(degrees(90));
+    rotatedPage.drawText("MEGA - Vue complementaire", { x: 80, y: 750 });
+    const drawingFile = {
+      name: "mega-plan.pdf",
+      mimeType: "application/pdf",
+      bytes: Buffer.from(await pdf.save()),
+    };
     const documentId = await storeIndustrialDocument(
       tx,
       admin,
@@ -306,7 +348,7 @@ async function recipe() {
         category: "drawing",
         reason: "Fichier fictif",
       },
-      { name: "mega-plan.pdf", mimeType: "application/pdf", bytes: Buffer.from(await pdf.save()) },
+      drawingFile,
     );
     const version = (await getIndustrialDocument(tx, admin, documentId))?.versions[0];
     if (!version) throw new Error("Version du document manquante");
@@ -338,6 +380,25 @@ async function recipe() {
       decision: "approve",
       reason: "Plan de démonstration",
     });
+    if (productionFixture) {
+      await storeIndustrialDocument(
+        tx,
+        admin,
+        {
+          documentId,
+          expectedVersion: version.version,
+          reason: "Brouillon pour la recette des repères",
+        },
+        drawingFile,
+      );
+      const draft = (await getIndustrialDocument(tx, admin, documentId))?.versions[0];
+      if (!draft || draft.id === version.id) throw new Error("Brouillon du plan manquant");
+      await linkIndustrialDocument(tx, admin, {
+        versionId: draft.id,
+        targetId: a.id,
+        type: "revision",
+      });
+    }
     const workshop = await createIndustrialLocation(tx, admin, {
       siteId: kenitra,
       kind: "workshop",

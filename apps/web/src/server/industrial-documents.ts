@@ -375,6 +375,7 @@ export async function readIndustrialDocument(
   versionId: string,
   preview: boolean,
   projectId?: string,
+  backgroundOnly = false,
 ) {
   const global = hasOrganizationReferencePermission(actor, "reference:read");
   if (!global) {
@@ -396,6 +397,11 @@ export async function readIndustrialDocument(
   const [version] = await versionById(db, actor, versionId);
   if (!version || (!global && version.status !== "approved"))
     throw new ServiceError("industrial_catalogue_reference", 404);
+  if (backgroundOnly) {
+    assertOrganizationReferencePermission(actor, "reference:define");
+    if (!preview || version.status !== "draft")
+      throw new ServiceError("industrial_document_immutable", 409);
+  }
   const bytes = await readVerifiedDocument(actor, version);
   if (!preview) return { bytes, name: version.originalName, inline: false };
   if (version.extension !== "pdf") throw new ServiceError("attachment_type_not_allowed", 400);
@@ -403,15 +409,17 @@ export async function readIndustrialDocument(
   const output = await PDFDocument.create();
   const pages = await output.copyPages(source, source.getPageIndices());
   const font = await output.embedFont(StandardFonts.HelveticaBold);
-  const markers = await db
-    .select()
-    .from(industrialDocumentMarkers)
-    .where(
-      and(
-        eq(industrialDocumentMarkers.tenantId, actor.tenantId),
-        eq(industrialDocumentMarkers.versionId, versionId),
-      ),
-    );
+  const markers = backgroundOnly
+    ? []
+    : await db
+        .select()
+        .from(industrialDocumentMarkers)
+        .where(
+          and(
+            eq(industrialDocumentMarkers.tenantId, actor.tenantId),
+            eq(industrialDocumentMarkers.versionId, versionId),
+          ),
+        );
   for (const [index, page] of pages.entries()) {
     page.node.delete(PDFName.of("Annots"));
     page.node.delete(PDFName.of("AA"));

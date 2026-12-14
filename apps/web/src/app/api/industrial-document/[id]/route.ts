@@ -16,6 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       id,
       query.get("preview") === "1",
       query.get("project") ?? undefined,
+      query.get("background") === "1",
     );
     const fileName = encodeURIComponent(file.name).replace(
       /['()]/g,

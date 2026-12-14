@@ -11,7 +11,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | APQP-03 | M | Partiel | Checklist configurable et suivi des réserves | Décision signée et auditée avec checklist figée, blocage après Stop | CA-04/09, `apqp-services.test.ts` |
 | APQP-04 | M | Partiel | Propager la classe, le symbole et l’exigence client dans tous les usages | La même caractéristique exacte circule entre les modules | CA-02, `industrial-reference.test.ts`, recette Edge APQP au lot précédent |
 | APQP-05 | S | Opérationnel | Valider les grilles de risque de l’entreprise | Risques et métriques du seul périmètre accessible | `apqp-risk-services.test.ts` |
-| APQP-06 | S | Partiel | Compléter les formats et la recette graphique des plans | Relier nomenclature et plan à la révision exacte, avec accès protégé | `attachment-services.test.ts`, import XLSX/CSV et export multiniveau `industrial-bom.test.ts` |
+| APQP-06 | S | Opérationnel pour les formats prévus | Valider les documents métier en recette | Relier nomenclature et plan à la révision exacte, avec accès protégé | `attachment-services.test.ts`, import XLSX/CSV et export multiniveau `industrial-bom.test.ts`, annotation PDF dans Edge en production |
 
 ## AMDEC
 
@@ -71,7 +71,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
-| TRA-01 | M | Partiel | Import des gammes et spécifications, annotation graphique PDF et intégrations métier | Partager chaque identité canonique et contrôler ses usages | CA-01/02, suites `industrial-*.test.ts` |
+| TRA-01 | M | Partiel | Import des gammes et spécifications, intégrations métier | Partager chaque identité canonique et contrôler ses usages | CA-01/02, suites `industrial-*.test.ts`, édition PDF et conservation de la version approuvée vérifiées dans Edge en production |
 | TRA-02 | M | Partiel | Couverture caractéristiques, preuves de capabilité et applicabilité dans la chaîne | Signaler un écart avant libération et recontrôler après correction | CA-03/05, `control-plan-services.test.ts` |
 | TRA-03 | M | Partiel | Étendre les usages couverts et l’aperçu de mise à jour | Identifier les documents exacts impactés et préserver l’historique | CA-02/04, `industrial-reference.test.ts` |
 | TRA-04 | M | Partiel | Workflows des documents restants et décision sur la signature de valeur juridique | Séparer rédacteur et approbateur, geler la version et auditer | CA-04/09, `product-revision-workflow.test.ts`, `fmea-increment7.test.ts`, `industrial-work.test.ts` |
