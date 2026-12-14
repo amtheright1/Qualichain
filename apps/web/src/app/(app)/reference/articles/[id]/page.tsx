@@ -23,6 +23,7 @@ import {
 import { listProductRevisions } from "@/server/reference-services";
 import { actorHasPermission } from "@/server/services";
 import { ReferenceBreadcrumb } from "../../industrial-ui";
+import { CatalogueDetails } from "../catalogue-details";
 
 export default async function ArticlePage({
   params,
@@ -171,6 +172,9 @@ export default async function ArticlePage({
       />
       {query.saved && <Alert tone="success">{tr("saved")}</Alert>}
       <div className="stack">
+        {!work.scope && (
+          <CatalogueDetails db={work.db} actor={work.actor} article={article} locale={locale} />
+        )}
         <div className="revision-list">
           <Badge>{tr(article.itemType)}</Badge>
           <Badge>{tr(article.status)}</Badge>

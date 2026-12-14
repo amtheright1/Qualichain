@@ -13,6 +13,14 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { FormState } from "../lib/form-state";
 import {
+  archiveIndustrialParty,
+  createIndustrialFamily,
+  linkIndustrialArticleReference,
+  saveIndustrialArticleDetails,
+  saveIndustrialParty,
+  versionIndustrialCustomerRequirement,
+} from "../server/industrial-catalogue";
+import {
   archiveIndustrialArticle,
   attachIndustrialRevision,
   closeIndustrialApplicability,
@@ -35,7 +43,13 @@ export type IndustrialOperation =
   | "specification"
   | "attach"
   | "schedule"
-  | "close";
+  | "close"
+  | "party"
+  | "partyArchive"
+  | "family"
+  | "articleDetails"
+  | "articleReference"
+  | "customerRequirement";
 
 export async function industrialAction(
   operation: IndustrialOperation,
@@ -52,6 +66,24 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "party":
+        await saveIndustrialParty(db, actor, values);
+        break;
+      case "partyArchive":
+        await archiveIndustrialParty(db, actor, values);
+        break;
+      case "family":
+        await createIndustrialFamily(db, actor, values);
+        break;
+      case "articleDetails":
+        await saveIndustrialArticleDetails(db, actor, values);
+        break;
+      case "articleReference":
+        await linkIndustrialArticleReference(db, actor, values);
+        break;
+      case "customerRequirement":
+        await versionIndustrialCustomerRequirement(db, actor, values);
+        break;
       case "product": {
         if (actor.siteId) return { error: "forbidden" };
         const article = await createProduct(db, actor, createProductSchema.parse(values));
@@ -138,6 +170,8 @@ export async function industrialAction(
   revalidatePath("/reference/articles/[id]", "page");
   revalidatePath("/reference/revisions/[id]", "page");
   revalidatePath("/reference/characteristics");
+  revalidatePath("/reference/parties");
+  revalidatePath("/reference/parties/[id]", "page");
   if (destination) redirect(destination);
   return { success: "saved" };
 }

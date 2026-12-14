@@ -443,6 +443,9 @@ export const products = pgTable(
     name: text("name").notNull(),
     description: text("description"),
     itemType: text("item_type").$type<ItemType>().notNull().default("unclassified"),
+    familyId: uuid("family_id"),
+    sourcing: text("sourcing").$type<"make" | "buy" | "both">(),
+    unitCode: text("unit_code"),
     status: text("status").$type<"active" | "archived">().notNull().default("active"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -452,6 +455,107 @@ export const products = pgTable(
     uniqueIndex("products_tenant_code_unique").on(table.tenantId, table.code),
     unique("products_tenant_id_id_unique").on(table.tenantId, table.id),
     index("products_tenant_idx").on(table.tenantId),
+  ],
+);
+
+export const industrialParties = pgTable(
+  "industrial_parties",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "restrict" }),
+    kind: text("kind").$type<"customer" | "supplier">().notNull(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    sector: text("sector"),
+    country: text("country"),
+    address: text("address"),
+    qualityContact: text("quality_contact"),
+    qualityEmail: text("quality_email"),
+    externalReference: text("external_reference"),
+    status: text("status").$type<"active" | "archived">().notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.id),
+    unique().on(row.tenantId, row.id, row.kind),
+    unique().on(row.tenantId, row.kind, row.code),
+  ],
+);
+
+export const industrialFamilies = pgTable(
+  "industrial_families",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "restrict" }),
+    parentId: uuid("parent_id"),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.id),
+    unique().on(row.tenantId, row.code),
+    foreignKey({
+      columns: [row.tenantId, row.parentId],
+      foreignColumns: [row.tenantId, row.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const industrialCustomerRequirements = pgTable(
+  "industrial_customer_requirements",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    partyKind: text("party_kind").$type<"customer">().notNull().default("customer"),
+    code: text("code").notNull(),
+    version: integer("version").notNull(),
+    module: text("module")
+      .$type<"general" | "special" | "apqp" | "fmea" | "control_plan" | "msa" | "spc" | "ppap">()
+      .notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    sourceReference: text("source_reference"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.customerId, row.code, row.version),
+    foreignKey({
+      columns: [row.tenantId, row.customerId, row.partyKind],
+      foreignColumns: [industrialParties.tenantId, industrialParties.id, industrialParties.kind],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const industrialArticleReferences = pgTable(
+  "industrial_article_references",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    partyId: uuid("party_id").notNull(),
+    reference: text("reference").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.productId, row.partyId, row.reference),
+    unique().on(row.tenantId, row.partyId, row.reference),
+    foreignKey({
+      columns: [row.tenantId, row.productId],
+      foreignColumns: [products.tenantId, products.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [row.tenantId, row.partyId],
+      foreignColumns: [industrialParties.tenantId, industrialParties.id],
+    }).onDelete("restrict"),
   ],
 );
 

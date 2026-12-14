@@ -69,7 +69,12 @@ export default async function ReferenceHome({
       href: !work.scope && actorHasPermission(work.actor, "msa:read") ? "/msa" : undefined,
       text: !work.scope && actorHasPermission(work.actor, "msa:read") ? t("nav.msa") : undefined,
     },
-    ...(["clients", "exchange"] as const).map((key) => ({
+    {
+      label: tr("parties"),
+      href: !work.scope && work.legacy && !work.actor.siteId ? "/reference/parties" : undefined,
+      text: undefined,
+    },
+    ...(["exchange"] as const).map((key) => ({
       label: tr(key),
       href: undefined,
       text: undefined,
