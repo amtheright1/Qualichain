@@ -72,4 +72,8 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 - Huit tests PPAP et compléments réussis. Ils couvrent le rattachement requis, l’autorisation de réutilisation, le refus interentreprises, la provenance et le PSW sur la révision partagée.
 - La matrice de soumission et les modèles officiels dépendent des règles et des droits client. Le partage reste nominatif et interne.
 
-**Prochaine action** · Terminer la vérification de production isolée, puis traiter les écarts restants listés dans le rapport de reprise.
+## Vérification générale
+
+Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspaces et build Next.js de production réussis. La recette Edge sur une base fictive a ouvert les six modules et créé un PPAP à partir d’une révision partagée. [Rapport de reprise](CHANTIERS-02-08-RAPPORT-REPRISE.md)
+
+**Prochaine action** · Reprendre les imports spécialisés de nomenclatures, gammes et spécifications dans le référentiel. Les écarts de chaque module et les données client attendues sont dans le rapport.

@@ -713,9 +713,12 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
 
   it("uses an explicitly attached approved revision and scope-specific sources", async () => {
     const f = await fixture("ppap-shared-revision");
-    const siteId = f.quality.siteId;
     const template = (await listApqpTemplates(db, f.admin))[0];
-    if (!siteId || !template) throw new Error("Missing project fixture");
+    if (!template) throw new Error("Missing project template");
+    const siteId = randomUUID();
+    await db
+      .insert(sites)
+      .values({ id: siteId, tenantId: f.tenantId, code: "SECOND", name: "Second site" });
     const project = await createProjectFromTemplate(db, f.admin, {
       code: "DESTINATION",
       name: "Project reusing a revision",
@@ -751,6 +754,10 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     expect(detail.revision).toMatchObject({ id: f.revisionId, revision: "A" });
     expect(detail.items.find((item) => item.sourceKind === "fmea_pfmea")?.status).toBe("missing");
     expect(detail.items.find((item) => item.sourceKind === "control_plan")?.status).toBe("missing");
+    expect(detail.items.find((item) => item.sourceKind === "msa_study")?.status).toBe("missing");
+    expect(detail.items.find((item) => item.sourceKind === "spc_capability")?.status).toBe(
+      "missing",
+    );
     expect(await listPpapSubmissions(db, f.admin, project.id)).toMatchObject([
       { id: created.id, productCode: "PPAP-PRODUCT", revision: "A" },
     ]);
