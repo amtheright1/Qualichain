@@ -44,14 +44,12 @@ it("builds versioned routings with relational transitions, site-bound means and 
       { id: siteId, tenantId, code: "KN-01", name: "Kénitra 1" },
       { id: otherSite, tenantId, code: "KN-02", name: "Kénitra 2" },
     ]);
-    await db
-      .insert(users)
-      .values({
-        id: userId,
-        email: "methodes@example.test",
-        displayName: "Méthodes",
-        passwordHash: "fixture-only",
-      });
+    await db.insert(users).values({
+      id: userId,
+      email: "methodes@example.test",
+      displayName: "Méthodes",
+      passwordHash: "fixture-only",
+    });
     await db.insert(products).values({ id: productId, tenantId, code: "CAB-01", name: "Faisceau" });
     const workshop = await createIndustrialLocation(db, actor, {
       siteId,
@@ -88,18 +86,16 @@ it("builds versioned routings with relational transitions, site-bound means and 
       code: "OUT-01",
       name: "Pince",
     });
-    await db
-      .insert(msaInstruments)
-      .values({
-        id: instrumentId,
-        tenantId,
-        siteId,
-        code: "INS-01",
-        name: "Pied à coulisse",
-        unit: "mm",
-        resolution: 0.01,
-        createdByUserId: userId,
-      });
+    await db.insert(msaInstruments).values({
+      id: instrumentId,
+      tenantId,
+      siteId,
+      code: "INS-01",
+      name: "Pied à coulisse",
+      unit: "mm",
+      resolution: 0.01,
+      createdByUserId: userId,
+    });
     const id = await createIndustrialRouting(db, actor, {
       siteId,
       productId,

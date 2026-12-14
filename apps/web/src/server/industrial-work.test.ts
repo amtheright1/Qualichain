@@ -43,14 +43,12 @@ it("restricts task assignment, prevents self-approval and records a staged revie
     async function teamUser(role: Actor["role"], index: number, target?: string): Promise<Actor> {
       const userId = randomUUID(),
         membershipId = randomUUID();
-      await db
-        .insert(users)
-        .values({
-          id: userId,
-          email: `work-${index}@example.test`,
-          displayName: `Membre ${index}`,
-          passwordHash: "fixture-only",
-        });
+      await db.insert(users).values({
+        id: userId,
+        email: `work-${index}@example.test`,
+        displayName: `Membre ${index}`,
+        passwordHash: "fixture-only",
+      });
       await db.insert(memberships).values({ id: membershipId, tenantId, userId, siteId, role });
       if (target)
         await db

@@ -78,7 +78,7 @@ export async function prepareIndustrialImport(
   const buffer = Buffer.from(await file.arrayBuffer());
   const parsed = await readIndustrialSpreadsheet(file.name, buffer, sheet);
   const [header, ...incoming] = parsed.rows;
-  if (!header || header.number !== 1 || header.unsupported || !incoming.length)
+  if (header?.number !== 1 || header.unsupported || !incoming.length)
     throw new ServiceError("industrial_import_file", 400);
   const columns = fields[category];
   const detected = columns.map((field) =>

@@ -10,12 +10,12 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 | 02-D | Partiel | `ad965d2`. Clients et fournisseurs, références tiers, familles, provenance d’achat/fabrication, exigences client versionnées. Les conventions sont consultables comme exigences, avec intégration aux modèles Core Tools à poursuivre. |
 | 02-E | Livré pour la nomenclature canonique | `73ba442`. Versions figées, lignes éditables en brouillon, sous-ensembles figés, arborescence et remontée des usages. Le rapprochement des imports CSV historiques reste à traiter dans 02-I. |
 | 02-F | Partiel | `c42d4e9`. Bibliothèque privée, versions, revue, liens et repères normalisés. Recette visuelle, analyse documentaire et accès contextuel depuis les fiches projet à compléter. |
-| 02-G | Partiel | Hiérarchie industrielle, catalogues de moyens, opérations, transitions relationnelles et duplication des versions figées. Éditeur graphique, QR Code et qualification assistée à poursuivre. |
+| 02-G | Partiel | `b72b063`. Hiérarchie industrielle, catalogues de moyens, opérations, transitions relationnelles et duplication des versions figées. Éditeur graphique, QR Code et qualification assistée à poursuivre. |
 | 02-H | Partiel | Modes de spécification, unités, sources versionnées et influences produit/processus. La version indépendante liée à une gamme et le classement par client restent à compléter. |
 | 02-I | Partiel | Échange XLSX/CSV clients, fournisseurs et articles. Les imports des autres catégories et les exports PDF sont à compléter. |
 | 02-J | Partiel | Mon travail, affectation projet, vérification facultative, approbation et historique. Notifications par e-mail et workflows multiniveaux à poursuivre. |
 | 02-K | Partiel | Passeport article, usages par UUID, contrôles consultatifs, décisions et tâches. Réutilisation explicite d’une révision approuvée dans une AMDEC. Le traitement des autres types de changement reste à étendre. |
-| 02-L | À faire | Recette générale, documentation et vérification de la copie migrée. |
+| 02-L | Recette locale exécutée | Jeu MEGA et organisation témoin, Playwright/Edge en développement et production isolée, contrôles généraux et rapports. Les fonctionnalités encore partielles sont détaillées dans le rapport final. |
 
 ## Sauvegarde et migration 0027
 
@@ -61,3 +61,11 @@ Branche `feature/industrial-referential`. Point de départ `c628893`, avec les f
 - L’analyse compare deux spécifications successives et retrouve les références de l’ancienne version, dont les contextes APQP, causes AMDEC, lignes PDS, études MSA, mesures SPC, dossiers PPAP/FAI et paquets mobiles selon les accès effectifs. Les liens aux opérations et aux documents sont consultables depuis le passeport article.
 - Les règles consultatives couvrent caractéristiques spéciales sans opération, contrôles PFMEA absents du PDS et état des moyens et études vérifiables. Les décisions de projet exigent un motif et peuvent créer une tâche, en une transaction auditée.
 - Douze tests ciblés référentiel, migration historique, AMDEC et PDS réussis. Migration 0034 et relance validées sur la copie, empreintes inchangées. Les centres métier conservent leur porte de publication et leurs contrôles propres.
+
+## Recette 02-L
+
+- Jeu fictif reproductible dans `.data/mega-02-validation`. Serveur de développement sur `localhost:3117`. Comptes de recette, classeurs et pièces dans le dossier ignoré. L’instance `localhost:3001` utilise `.data/chantier-02-final-recette` et répond sur `/login`.
+- Playwright avec Edge a vérifié les sept profils, l’isolement site/organisation, la soumission et l’approbation d’une tâche, l’import XLSX, l’anglais et le français et la conversion. Le PDF annoté a été servi par l’application et son repère a été vérifié sur l’image produite par Poppler.
+- Pour la production, compte fictif créé par les services d’inscription, vérification, activation et configuration sur une base indépendante. L’application compilée a été testée dans Edge sur `localhost:3118` avec ce compte hors démo. Connexion, référentiel, espace de travail, export XLSX et refus anonyme vérifiés.
+- Suite complète Vitest 43 fichiers et 174 tests. Six tests ciblés après les corrections de recette. TypeScript tous workspaces, Biome sur 339 fichiers et `pnpm build` réussis. Les 1 568 empreintes SHA-256 de la sauvegarde correspondent de nouveau à la source.
+- Voir [le rapport final](CHANTIER-02-RAPPORT-FINAL.md) et [les étapes de recette](CHANTIER-02-RECETTE-UTILISATEUR.md).

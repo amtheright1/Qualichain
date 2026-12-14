@@ -42,14 +42,12 @@ describe("industrial catalogue", () => {
         organizationPermissions: ["reference:define", "reference:archive"],
       };
       const other = { ...actor, tenantId: otherId };
-      await db
-        .insert(users)
-        .values({
-          id: userId,
-          email: "catalogue@example.test",
-          displayName: "Recette",
-          passwordHash: "fixture-only",
-        });
+      await db.insert(users).values({
+        id: userId,
+        email: "catalogue@example.test",
+        displayName: "Recette",
+        passwordHash: "fixture-only",
+      });
       await db.insert(tenants).values([
         { id: tenantId, slug: "mega", name: "MEGA INDUSTRIES" },
         { id: otherId, slug: "second", name: "Autre industrie" },

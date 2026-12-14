@@ -240,6 +240,7 @@ describe("industrial reference foundations on a fresh database", () => {
       type: "pfmea" as const,
       code: "PFMEA-REF",
       name: "Révision réutilisée",
+      description: null,
     };
     await expect(createFmea(db, org.admin, fmeaInput)).rejects.toMatchObject({
       code: "invalid_product_revision",

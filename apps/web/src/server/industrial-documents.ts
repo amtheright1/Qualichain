@@ -234,29 +234,25 @@ export async function storeIndustrialDocument(
         version = latest.version + 1;
       } else {
         documentId = randomUUID();
-        await tx
-          .insert(industrialDocuments)
-          .values({
-            id: documentId,
-            tenantId: actor.tenantId,
-            code: input.code,
-            title: input.title,
-            category: input.category,
-          });
-      }
-      await tx
-        .insert(industrialDocumentVersions)
-        .values({
-          id,
+        await tx.insert(industrialDocuments).values({
+          id: documentId,
           tenantId: actor.tenantId,
-          documentId,
-          version,
-          createdBy: actor.userId,
-          ...metadata,
-          ...storage,
-          sizeBytes: file.bytes.length,
-          reason: input.reason,
+          code: input.code,
+          title: input.title,
+          category: input.category,
         });
+      }
+      await tx.insert(industrialDocumentVersions).values({
+        id,
+        tenantId: actor.tenantId,
+        documentId,
+        version,
+        createdBy: actor.userId,
+        ...metadata,
+        ...storage,
+        sizeBytes: file.bytes.length,
+        reason: input.reason,
+      });
       await documentAudit(tx, actor, "reference.document_version_created", id, {
         documentId,
         version,
@@ -339,15 +335,13 @@ export async function linkIndustrialDocument(db: DbExecutor, actor: Actor, raw: 
     if (!version || version.status === "withdrawn")
       throw new ServiceError("industrial_catalogue_reference", 404);
     try {
-      await tx
-        .insert(industrialDocumentLinks)
-        .values({
-          id: randomUUID(),
-          tenantId: actor.tenantId,
-          versionId: version.id,
-          createdBy: actor.userId,
-          [columns[input.type]]: input.targetId,
-        });
+      await tx.insert(industrialDocumentLinks).values({
+        id: randomUUID(),
+        tenantId: actor.tenantId,
+        versionId: version.id,
+        createdBy: actor.userId,
+        [columns[input.type]]: input.targetId,
+      });
     } catch (error) {
       if (isUniqueViolation(error)) throw new ServiceError("industrial_catalogue_duplicate", 409);
       const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
@@ -458,7 +452,7 @@ export async function saveIndustrialDocumentMarker(db: DbExecutor, actor: Actor,
   const { markerId, ...input } = industrialMarkerSchema.parse(raw);
   return db.transaction(async (tx) => {
     const [version] = await versionById(tx, actor, input.versionId).for("update");
-    if (!version || version.status !== "draft" || version.extension !== "pdf")
+    if (version?.status !== "draft" || version.extension !== "pdf")
       throw new ServiceError("industrial_document_immutable", 409);
     const [specification] = await tx
       .select({ id: characteristics.id })
@@ -507,8 +501,7 @@ export async function removeIndustrialDocumentMarker(db: DbExecutor, actor: Acto
   const { versionId, markerId } = industrialMarkerRemoveSchema.parse(raw);
   return db.transaction(async (tx) => {
     const [version] = await versionById(tx, actor, versionId).for("update");
-    if (!version || version.status !== "draft")
-      throw new ServiceError("industrial_document_immutable", 409);
+    if (version?.status !== "draft") throw new ServiceError("industrial_document_immutable", 409);
     const [marker] = await tx
       .delete(industrialDocumentMarkers)
       .where(

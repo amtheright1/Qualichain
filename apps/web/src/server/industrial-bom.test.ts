@@ -30,14 +30,12 @@ it("pins multi-level bills, detects cycles, keeps frozen lines and rejects cross
       { id: tenantId, slug: "mega", name: "MEGA INDUSTRIES" },
       { id: otherId, slug: "other", name: "Autre" },
     ]);
-    await db
-      .insert(users)
-      .values({
-        id: userId,
-        email: "author@example.test",
-        displayName: "Méthodes",
-        passwordHash: "fixture-only",
-      });
+    await db.insert(users).values({
+      id: userId,
+      email: "author@example.test",
+      displayName: "Méthodes",
+      passwordHash: "fixture-only",
+    });
     const [root, sub, leaf, foreign] = ["CAB-01", "ENS-01", "CMP-01", "CMP-X"].map((code) => ({
       id: randomUUID(),
       tenantId: code === "CMP-X" ? otherId : tenantId,

@@ -96,15 +96,13 @@ it("keeps original document evidence and PDF markers isolated, versioned and pro
       type: "product",
     });
     await expect(
-      db
-        .insert(industrialDocumentLinks)
-        .values({
-          id: randomUUID(),
-          tenantId: foreignTenant,
-          versionId: version.id,
-          productId,
-          createdBy: userId,
-        }),
+      db.insert(industrialDocumentLinks).values({
+        id: randomUUID(),
+        tenantId: foreignTenant,
+        versionId: version.id,
+        productId,
+        createdBy: userId,
+      }),
     ).rejects.toThrow();
     await expect(readIndustrialDocument(db, foreign, version.id, false)).rejects.toMatchObject({
       code: "industrial_catalogue_reference",
