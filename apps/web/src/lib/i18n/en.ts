@@ -83,6 +83,7 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "controlPlan.issue.source_text_changed": "Source control text changed",
   "controlPlan.issue.routing_operation_changed": "Operation differs from the source PFMEA",
   "controlPlan.routingOperation": "Routing operation",
+  "controlPlan.draftPackages": "Draft control packages by workstation",
   "errors.fmea_routing_version_invalid":
     "Select a sealed routing at the site for this PFMEA's product revision.",
   "fmea.routing": "Sealed routing for PFMEA",

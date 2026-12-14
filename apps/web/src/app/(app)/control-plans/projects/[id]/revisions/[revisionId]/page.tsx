@@ -14,6 +14,7 @@ import { canUseProjectModule } from "@/server/apqp-services";
 import {
   analyzeControlPlanImpact,
   getControlPlanRevision,
+  getDraftControlPlanWorkstations,
   listControlPlanIssues,
   listControlPlanVerificationOptions,
   listPlanExitCriteria,
@@ -126,6 +127,7 @@ export default async function ControlPlanRevisionPage({
   const editable =
     detail.revision.status === "draft" &&
     (await canUseProjectModule(db, actor, id, "control_plan:manage"));
+  const { stations } = await getDraftControlPlanWorkstations(db, actor, revisionId);
   const verification = editable
     ? await listControlPlanVerificationOptions(db, actor, revisionId)
     : { instruments: [], workstations: [] };
@@ -159,6 +161,23 @@ export default async function ControlPlanRevisionPage({
           {t("controlPlan.phaseProfile")}: {detail.phase?.profileId}
         </p>
         <p>{t("controlPlan.publishBlocked")}</p>
+        {stations.length > 0 && (
+          <section className="stack">
+            <h3>{t("controlPlan.draftPackages")}</h3>
+            <ul className="reference-list">
+              {stations.map((station) => (
+                <li key={station.id}>
+                  <a
+                    className="link"
+                    href={`/api/control-plan-package/${revisionId}?workstation=${station.id}`}
+                  >
+                    {station.code} · {station.name} · JSON
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </Card>
       <Card title={t("controlPlan.lines")} description={t("controlPlan.linesHelp")}>
         {detail.lines.length ? (

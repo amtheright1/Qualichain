@@ -32,8 +32,8 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | PDS-01 | M | Opérationnel | Recette utilisateur | Contrôles explicites d’une PFMEA approuvée repris avec leurs identifiants | CA-03, `control-plan-services.test.ts` |
 | PDS-02 | M | Opérationnel sur brouillon | Recette des critères client | Respecter les quatre phases et leur ordre configuré, avec preuve par critère | `control-plan-services.test.ts`, D-13 |
 | PDS-03 | M | Partiel | Workflow de libération avec contrôle exhaustif des champs | Signaler l’incomplétude et l’empêcher à la transition applicable | CA-03, `control-plan-services.test.ts` |
-| PDS-04 | M | Partiel | Capabilité par ligne et couverture des caractéristiques partagées | Prouver MSA et étalonnage exacts et détecter une preuve devenue invalide | CA-05, `control-plan-services.test.ts` |
-| PDS-05 | M | Verrou D-14 | Paquet serveur à terminer et validation intégrée sur appareil à obtenir | Publier les seuls contrôles validés au poste autorisé après contrôle de toutes les preuves | CA-06, test du contrat fermé `control-plan-services.test.ts` |
+| PDS-04 | M | Partiel | Valider les règles d’interprétation client et couvrir les caractéristiques des projets réutilisateurs | Prouver MSA et étalonnage exacts et rendre la capabilité exploratoire à limites exactes | CA-05, `control-plan-services.test.ts` |
+| PDS-05 | M | Verrou D-14 | Validation intégrée sur appareil | Publier les seuls contrôles validés au poste autorisé après contrôle de toutes les preuves | CA-06, `control-plan-services.test.ts`, paquet JSON de travail par poste et contrat de publication fermé |
 
 ## MSA
 

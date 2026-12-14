@@ -85,6 +85,7 @@ export const fr = {
   "controlPlan.issue.source_text_changed": "Texte du contrôle source modifié",
   "controlPlan.issue.routing_operation_changed": "Opération différente de celle de la PFMEA source",
   "controlPlan.routingOperation": "Opération de la gamme",
+  "controlPlan.draftPackages": "Paquets de contrôle en préparation par poste",
   "errors.fmea_routing_version_invalid":
     "Choisissez une gamme figée du site et de la révision produit de cette PFMEA.",
   "fmea.routing": "Gamme figée pour la PFMEA",

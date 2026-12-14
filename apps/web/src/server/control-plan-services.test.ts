@@ -30,6 +30,7 @@ import {
   listControlPlanIssues,
   listPfmeaControls,
   listPlanExitCriteria,
+  prepareDraftControlPlanPackage,
   proposeControlPlanUpdate,
   publishControlPlanRevision,
   recordPlanExitCriterion,
@@ -58,6 +59,7 @@ import {
 import { addCalibration, createInstrument, createMsaRuleSet, recordMsaStudy } from "./msa-services";
 import { ensureReferenceCatalog } from "./reference-services";
 import type { Actor } from "./services";
+import { ingestMeasurement, recordCapabilityStudy } from "./spc-services";
 
 let db: Database, close: () => Promise<void>, passwordHash: string;
 type Fixture = {
@@ -135,6 +137,8 @@ async function fixture(slug: string): Promise<Fixture> {
     classId: characteristicClass.id,
     code: "CC-01",
     name: "Stable characteristic",
+    lowerLimit: 9,
+    upperLimit: 11,
   });
   const referenceAdmin = {
     ...admin,
@@ -445,6 +449,49 @@ describe("incrément 8 — PDS-01 à PDS-05, TRA-02/03 (backend)", () => {
         .filter((issue) => issue.lineId === line.id)
         .map((issue) => issue.code),
     ).not.toContain("instrument_msa_unverified");
+    const baseTime = Date.now() + 60_000;
+    for (const [index, value] of [9.9, 10, 10.2, 10.1].entries()) {
+      await ingestMeasurement(db, f.quality, {
+        characteristicId: f.characteristicId,
+        instrumentId: instrument.id,
+        value,
+        unit: "mm",
+        lot: "FIXTURE",
+        precision: 0.01,
+        measuredAt: new Date(baseTime + index * 1000),
+        clientMutationId: `pds-capability-${index}`,
+      });
+    }
+    const capability = await recordCapabilityStudy(db, f.quality, {
+      characteristicId: f.characteristicId,
+      instrumentId: instrument.id,
+      d2: 1.128,
+    });
+    const packageDraft = await prepareDraftControlPlanPackage(
+      db,
+      f.quality,
+      plan.revisionId,
+      station,
+    );
+    expect(packageDraft).toMatchObject({
+      draft: true,
+      publishable: false,
+      workstation: { id: station },
+      controls: [
+        {
+          lineId: line.id,
+          operationId: f.routingOperationId,
+          specification: { id: f.characteristicId, lowerSpec: 9, upperSpec: 11 },
+          capability: { studyId: capability.id, exploratory: true },
+        },
+      ],
+    });
+    await expect(
+      prepareDraftControlPlanPackage(db, f.quality, plan.revisionId, foreignStation),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      prepareDraftControlPlanPackage(db, f.outsider, plan.revisionId, station),
+    ).rejects.toMatchObject({ status: 403 });
     await addCalibration(db, f.admin, {
       instrumentId: instrument.id,
       performedAt: date(-1),

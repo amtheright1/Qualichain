@@ -109,4 +109,9 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Les éléments manuels du dossier peuvent recevoir une pièce déjà déposée dans le projet, sur la révision exacte du dossier. L’ajout, le remplacement et le retrait sont motivés et audités. Le réassemblage conserve la version sélectionnée. Le dossier signé est protégé au niveau du service et de la base.
 - Huit tests PPAP et FAI réussis. Un justificatif d’une autre révision est refusé et le retrait d’un justificatif obligatoire ramène le dossier en brouillon avant signature.
 
-**Prochaine action** · Préparer le paquet de contrôle pour le poste et afficher la preuve SPC disponible par ligne, tout en conservant le verrou de publication D-14.
+## Clôture web · Paquets par poste
+
+- Le plan exporte un paquet JSON de préparation pour chaque poste du projet concerné. Il contient les identifiants exacts de la PFMEA, de l’opération, de la caractéristique et des preuves de mesure. Il expose ses écarts. Une capabilité apparaît comme exploratoire quand les limites et l’instrument correspondent exactement et que l’utilisateur a accès au SPC.
+- Dix tests PDS et SPC réussis. Le scénario calcule le Ppk à partir de mesures réelles du jeu fictif et vérifie les refus d’un poste extérieur et d’un compte hors projet. D-14 reste fermé en attendant la validation sur appareil.
+
+**Prochaine action** · Compléter les imports et exports des spécifications et gammes, puis rejouer le parcours intermodules et les contrôles généraux.

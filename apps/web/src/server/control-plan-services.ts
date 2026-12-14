@@ -20,8 +20,9 @@ import {
   industrialLocations,
   industrialRoutingOperations,
   msaInstruments,
+  spcCapabilityStudies,
 } from "@qualichain/db/schema";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { assertProjectModulePermission, canUseProjectModule } from "./apqp-services";
 import { accessibleFmea } from "./fmea-workflow";
 import { assessInstrumentForSpc } from "./msa-services";
@@ -262,7 +263,8 @@ export async function listPfmeaControls(
       prevention: cause.preventionControl,
       detection: cause.detectionControl,
       characteristicId: cause.characteristicId,
-      processStepId: operationsByMode.get(cause.failureModeId)?.processStepId ?? cause.processStepId,
+      processStepId:
+        operationsByMode.get(cause.failureModeId)?.processStepId ?? cause.processStepId,
       routingOperationId: operationsByMode.get(cause.failureModeId)?.routingOperationId ?? null,
     })),
   ]) {
@@ -631,18 +633,25 @@ export async function listControlPlanIssues(
   const { revision, lines, project } = await getControlPlanRevision(db, actor, revisionId);
   const controls = await listPfmeaControls(db, actor, revision.sourceFmeaId);
   const issues: PlanIssue[] = [];
+  const characteristicIds = [...new Set(lines.flatMap((line) => line.characteristicId ?? []))];
   const special = await db
-    .select({ id: characteristics.id })
+    .select({
+      id: characteristics.id,
+      lowerSpec: characteristics.lowerLimit,
+      upperSpec: characteristics.upperLimit,
+    })
     .from(characteristics)
     .innerJoin(characteristicClasses, eq(characteristics.classId, characteristicClasses.id))
     .where(
       and(
         eq(characteristics.tenantId, actor.tenantId),
         eq(characteristicClasses.tenantId, actor.tenantId),
+        inArray(characteristics.id, characteristicIds),
         inArray(characteristicClasses.code, ["CC", "SC", "KC"]),
       ),
     );
   const specialIds = new Set(special.map((row) => row.id));
+  const capability = await findControlPlanCapability(db, actor, project, lines, special);
   for (const source of controls) {
     const line = lines.find(
       (item) =>
@@ -691,10 +700,186 @@ export async function listControlPlanIssues(
       issues.push({ code: "instrument_msa_unverified", lineId: line.id });
     if (!line.workstationId || !workstations.has(line.workstationId))
       issues.push({ code: "workstation_unverified", lineId: line.id });
-    if (line.characteristicId && specialIds.has(line.characteristicId))
+    if (line.characteristicId && specialIds.has(line.characteristicId) && !capability.has(line.id))
       issues.push({ code: "ppk_unavailable", lineId: line.id });
   }
   return issues;
+}
+
+type ControlLine = typeof controlPlanLines.$inferSelect;
+type CapabilitySpec = { id: string; lowerSpec: number | null; upperSpec: number | null };
+
+async function findControlPlanCapability(
+  db: DbExecutor,
+  actor: Actor,
+  project: { id: string; siteId: string | null },
+  lines: ControlLine[],
+  specs: CapabilitySpec[],
+) {
+  const evidence = new Map<string, { studyId: string; ppk: number; exploratory: true }>();
+  if (
+    !project.siteId ||
+    !specs.length ||
+    !(await canUseProjectModule(db, actor, project.id, "quality:read"))
+  )
+    return evidence;
+  const rows = await db
+    .select({
+      id: spcCapabilityStudies.id,
+      characteristicId: spcCapabilityStudies.characteristicId,
+      instrumentId: spcCapabilityStudies.instrumentId,
+      inputs: spcCapabilityStudies.inputs,
+      result: spcCapabilityStudies.result,
+    })
+    .from(spcCapabilityStudies)
+    .innerJoin(
+      msaInstruments,
+      and(
+        eq(msaInstruments.id, spcCapabilityStudies.instrumentId),
+        eq(msaInstruments.tenantId, actor.tenantId),
+        eq(msaInstruments.siteId, project.siteId),
+      ),
+    )
+    .where(
+      and(
+        eq(spcCapabilityStudies.tenantId, actor.tenantId),
+        inArray(
+          spcCapabilityStudies.characteristicId,
+          specs.map((spec) => spec.id),
+        ),
+        inArray(spcCapabilityStudies.instrumentId, [
+          ...new Set(lines.flatMap((line) => line.instrumentId ?? [])),
+        ]),
+      ),
+    )
+    .orderBy(desc(spcCapabilityStudies.createdAt), desc(spcCapabilityStudies.id));
+  for (const line of lines) {
+    const spec = specs.find((item) => item.id === line.characteristicId);
+    if (!spec || !line.instrumentId || (spec.lowerSpec === null && spec.upperSpec === null))
+      continue;
+    const row = rows.find((study) => {
+      if (study.characteristicId !== spec.id || study.instrumentId !== line.instrumentId)
+        return false;
+      const inputs = study.inputs as { lowerSpec?: unknown; upperSpec?: unknown } | null;
+      return inputs?.lowerSpec === spec.lowerSpec && inputs?.upperSpec === spec.upperSpec;
+    });
+    const result = row?.result as { capability?: { ppk?: unknown } } | null;
+    const ppk = result?.capability?.ppk;
+    if (row && typeof ppk === "number" && Number.isFinite(ppk))
+      evidence.set(line.id, { studyId: row.id, ppk, exploratory: true });
+  }
+  return evidence;
+}
+
+export async function getDraftControlPlanWorkstations(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+) {
+  const detail = await getControlPlanRevision(db, actor, revisionId);
+  if (!detail.project.siteId) return { detail, stations: [], assigned: new Map<string, string>() };
+  const operations = await db
+    .select({
+      id: industrialRoutingOperations.id,
+      stationId: industrialRoutingOperations.workstationId,
+    })
+    .from(industrialRoutingOperations)
+    .where(
+      and(
+        eq(industrialRoutingOperations.tenantId, actor.tenantId),
+        eq(industrialRoutingOperations.siteId, detail.project.siteId),
+        inArray(
+          industrialRoutingOperations.id,
+          detail.lines.flatMap((line) => line.routingOperationId ?? []),
+        ),
+      ),
+    );
+  const routed = new Map(operations.map((operation) => [operation.id, operation.stationId]));
+  const assigned = new Map<string, string>();
+  for (const line of detail.lines) {
+    const stationId =
+      line.workstationId ??
+      (line.routingOperationId ? routed.get(line.routingOperationId) : undefined);
+    if (stationId) assigned.set(line.id, stationId);
+  }
+  const ids = new Set(assigned.values());
+  const stations = (await planWorkstations(db, actor, detail.project.siteId)).filter((row) =>
+    ids.has(row.id),
+  );
+  return { detail, stations, assigned };
+}
+
+export async function prepareDraftControlPlanPackage(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+  stationId: string,
+) {
+  const { detail, stations, assigned } = await getDraftControlPlanWorkstations(
+    db,
+    actor,
+    revisionId,
+  );
+  const station = stations.find((item) => item.id === stationId);
+  if (!station) throw new ServiceError("control_plan_workstation_invalid", 404);
+  const lines = detail.lines.filter((line) => assigned.get(line.id) === station.id);
+  const specs = await db
+    .select({
+      id: characteristics.id,
+      code: characteristics.code,
+      name: characteristics.name,
+      version: characteristics.specificationVersion,
+      unit: characteristics.unit,
+      nominal: characteristics.nominalValue,
+      lowerSpec: characteristics.lowerLimit,
+      upperSpec: characteristics.upperLimit,
+    })
+    .from(characteristics)
+    .where(
+      and(
+        eq(characteristics.tenantId, actor.tenantId),
+        inArray(
+          characteristics.id,
+          lines.flatMap((line) => line.characteristicId ?? []),
+        ),
+      ),
+    );
+  const byId = new Map(specs.map((spec) => [spec.id, spec]));
+  const [issues, capability] = await Promise.all([
+    listControlPlanIssues(db, actor, revisionId),
+    findControlPlanCapability(db, actor, detail.project, lines, specs),
+  ]);
+  const lineIds = new Set(lines.map((line) => line.id));
+  return {
+    schemaVersion: 1,
+    publishable: false,
+    draft: true,
+    projectId: detail.project.id,
+    siteId: detail.project.siteId,
+    workstation: station,
+    revisionId,
+    version: detail.revision.version,
+    sourceFmeaId: detail.revision.sourceFmeaId,
+    issues: issues.filter((issue) => !issue.lineId || lineIds.has(issue.lineId)),
+    controls: lines.map((line) => ({
+      lineId: line.id,
+      operationId: line.routingOperationId,
+      stepId: line.processStepId,
+      specification: line.characteristicId ? (byId.get(line.characteristicId) ?? null) : null,
+      sourceEntityId: line.sourceEntityId,
+      control: line.sourceControlText,
+      kind: line.controlKind,
+      method: line.measurementMethod,
+      means: line.measurementMeans,
+      sample: line.sample,
+      frequency: line.frequency,
+      reactionPlan: line.reactionPlan,
+      instrumentId: line.instrumentId,
+      studyId: line.msaStudyId,
+      calibrationId: line.calibrationId,
+      capability: capability.get(line.id) ?? null,
+    })),
+  };
 }
 
 export async function listPlanExitCriteria(db: DbExecutor, actor: Actor, revisionId: string) {
