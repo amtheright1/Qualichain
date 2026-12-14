@@ -5,7 +5,7 @@ import { AccessDenied, Alert, Badge, Card, PageHeader, StatCard } from "@/compon
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { canUseProjectModule } from "@/server/apqp-services";
-import { getPpapSubmission } from "@/server/ppap-services";
+import { getPpapSubmission, listPpapManualAttachments } from "@/server/ppap-services";
 import { requireRequestContext } from "@/server/session";
 import { type PpapField, PpapForm } from "../../../../ppap-form";
 
@@ -54,6 +54,10 @@ export default async function PpapSubmissionPage({
     (item) => item.required && item.status === "rejected",
   );
 
+  const manualItems = submission.items.filter((item) => item.sourceKind === "manual");
+  const canSetManual =
+    canManage && submission.submission.status !== "psw_signed" && manualItems.length > 0;
+  const manualFiles = canSetManual ? await listPpapManualAttachments(db, actor, submissionId) : [];
   const fields: PpapField[] = [
     {
       name: "statement",
@@ -178,6 +182,44 @@ export default async function PpapSubmissionPage({
         </div>
       </Card>
       <Card title={t("ppap.elements")} description={t("ppap.elementsHelp")}>
+        {canSetManual && (
+          <details className="stack">
+            <summary>{t("ppap.manualEvidence")}</summary>
+            <p className="muted">{t("ppap.manualHelp")}</p>
+            <PpapForm
+              kind="manual_attachment"
+              locale={locale}
+              label={t("ppap.manualSave")}
+              hidden={{ projectId, submissionId }}
+              fields={[
+                {
+                  name: "itemId",
+                  label: t("ppap.elementLabel"),
+                  type: "select",
+                  required: true,
+                  options: manualItems.map((item) => ({
+                    id: item.id,
+                    label: elementLabel(item.requirementCode, item.requirementLabel),
+                  })),
+                },
+                {
+                  name: "attachmentId",
+                  label: t("ppap.manualEvidence"),
+                  type: "select",
+                  required: true,
+                  options: [
+                    ...manualFiles.map((file) => ({
+                      id: file.id,
+                      label: `${file.name} / V${file.version}`,
+                    })),
+                    { id: "remove", label: t("ppap.manualRemove") },
+                  ],
+                },
+                { name: "reason", label: t("ppap.manualReason"), type: "textarea", required: true },
+              ]}
+            />
+          </details>
+        )}
         <div className="table-wrap">
           <table className="table">
             <thead>

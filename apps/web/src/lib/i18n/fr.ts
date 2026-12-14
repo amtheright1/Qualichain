@@ -1697,6 +1697,17 @@ export const fr = {
   "ppap.profileSaved": "Profil créé.",
   "ppap.submissionSaved": "Soumission créée.",
   "ppap.reassembled": "Dossier réassemblé.",
+  "ppap.manualEvidence": "Justificatif manuel",
+  "ppap.manualHelp":
+    "Sélectionnez une pièce déjà déposée dans les fichiers de ce projet, sur la révision du dossier.",
+  "ppap.manualSave": "Enregistrer le justificatif",
+  "ppap.manualRemove": "Retirer le justificatif associé",
+  "ppap.manualReason": "Motif",
+  "ppap.manualSaved": "Modification du justificatif enregistrée.",
+  "errors.ppap_manual_reason_required": "Indiquez le motif de la modification.",
+  "errors.ppap_invalid_manual_element": "Sélectionnez un élément manuel de ce dossier.",
+  "errors.ppap_invalid_manual_attachment":
+    "Sélectionnez une pièce de ce projet et de la révision du dossier.",
   "ppap.pswSignedSave": "PSW signé et dossier gelé.",
   "errors.invalid_ppap_input": "Données PPAP invalides.",
   "errors.ppap_profile_exists": "Ce code et cette version de profil existent déjà.",

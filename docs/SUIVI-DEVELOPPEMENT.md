@@ -104,4 +104,9 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Le repérage graphique affiche une page à la fois, avec un zoom et des coordonnées correctes pour les pages tournées. Les changements utilisent les actions auditées existantes et une version exacte de spécification. La version d’origine reste téléchargeable et le fond d’édition est réservé aux utilisateurs habilités sur un brouillon.
 - La base neuve `.data/mega-02-prod-cloture` contient un plan approuvé et un successeur brouillon. Le build de production a réussi. Edge a vérifié les connexions plateforme et entreprise, l’ajout sur la deuxième page tournée, le déplacement conservé après rechargement, le retrait du repère et la consultation de la version approuvée.
 
-**Prochaine action** · Rattacher les justificatifs manuels PPAP et vérifier leur conservation à la signature, puis préparer l’aperçu du paquet PDS au poste sous verrou D-14.
+## Clôture web · Justificatifs PPAP
+
+- Les éléments manuels du dossier peuvent recevoir une pièce déjà déposée dans le projet, sur la révision exacte du dossier. L’ajout, le remplacement et le retrait sont motivés et audités. Le réassemblage conserve la version sélectionnée. Le dossier signé est protégé au niveau du service et de la base.
+- Huit tests PPAP et FAI réussis. Un justificatif d’une autre révision est refusé et le retrait d’un justificatif obligatoire ramène le dossier en brouillon avant signature.
+
+**Prochaine action** · Préparer le paquet de contrôle pour le poste et afficher la preuve SPC disponible par ligne, tout en conservant le verrou de publication D-14.

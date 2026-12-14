@@ -7,6 +7,7 @@ import {
   assemblePpapSubmission,
   createPpapProfile,
   createPpapSubmission,
+  setPpapManualAttachment,
   signPpapPsw,
 } from "@/server/ppap-services";
 import { ServiceError } from "@/server/services";
@@ -77,6 +78,16 @@ export async function ppapAction(_previous: FormState, form: FormData): Promise<
       case "assemble":
         await assemblePpapSubmission(db, actor, uuid(form, "submissionId"));
         break;
+      case "manual_attachment": {
+        const selected = field(form, "attachmentId");
+        await setPpapManualAttachment(db, actor, {
+          submissionId: uuid(form, "submissionId"),
+          itemId: uuid(form, "itemId"),
+          attachmentId: selected === "remove" ? null : uuidValue(selected),
+          reason: field(form, "reason"),
+        });
+        break;
+      }
       case "sign":
         await signPpapPsw(db, actor, {
           submissionId: uuid(form, "submissionId"),
@@ -100,6 +111,7 @@ export async function ppapAction(_previous: FormState, form: FormData): Promise<
     profile: "ppap.profileSaved",
     submission: "ppap.submissionSaved",
     assemble: "ppap.reassembled",
+    manual_attachment: "ppap.manualSaved",
     sign: "ppap.pswSignedSave",
   };
   return { success: success[kind] ?? "ppap.saved" };

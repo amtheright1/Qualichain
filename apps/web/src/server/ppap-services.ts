@@ -328,8 +328,9 @@ async function submissionAccess(
   actor: Actor,
   submissionId: string,
   permission: Permission,
+  lock = false,
 ) {
-  const [row] = await db
+  const query = db
     .select({
       submission: ppapSubmissions,
       profile: ppapClientProfiles,
@@ -359,6 +360,7 @@ async function submissionAccess(
       ),
     )
     .limit(1);
+  const [row] = await (lock ? query.for("update", { of: ppapSubmissions }) : query);
   if (!row) throw new ServiceError("invalid_ppap_submission", 404);
   const project = await assertProjectModulePermission(
     db,
@@ -448,6 +450,7 @@ async function resolveSource(
   submissionId: string,
   context: RevisionContext,
   element: ElementRow,
+  previousSourceId?: string | null,
 ): Promise<SourceResolution> {
   const selector = element.sourceSelector?.trim() || null;
   switch (element.sourceKind) {
@@ -691,7 +694,13 @@ async function resolveSource(
       };
     }
 
-    case "attachment": {
+    case "attachment":
+    case "manual": {
+      if (element.sourceKind === "manual" && !previousSourceId)
+        return missing(
+          element.sourceKind,
+          "Sélectionnez un justificatif exact du projet et de la révision.",
+        );
       const [attachment] = await db
         .select()
         .from(attachments)
@@ -700,7 +709,11 @@ async function resolveSource(
             eq(attachments.tenantId, actor.tenantId),
             eq(attachments.projectId, context.projectId),
             eq(attachments.productRevisionId, context.revisionId),
-            selector ? eq(attachments.logicalName, selector) : undefined,
+            element.sourceKind === "manual" && previousSourceId
+              ? eq(attachments.id, previousSourceId)
+              : selector
+                ? eq(attachments.logicalName, selector)
+                : undefined,
           ),
         )
         .orderBy(desc(attachments.version), desc(attachments.createdAt))
@@ -738,12 +751,6 @@ async function resolveSource(
       };
     }
 
-    case "manual":
-      return missing(
-        element.sourceKind,
-        "Aucune référence module liée ; une source réelle doit être configurée.",
-      );
-
     default:
       return missing("manual", "Source PPAP non prise en charge.");
   }
@@ -777,7 +784,15 @@ async function assembleInTx(
   };
 
   for (const element of elements) {
-    const resolution = await resolveSource(db, actor, submission.id, context, element);
+    const item = itemsByRequirement.get(element.id);
+    const resolution = await resolveSource(
+      db,
+      actor,
+      submission.id,
+      context,
+      element,
+      item?.sourceEntityId,
+    );
     const values = {
       required: requiredIds.has(element.id),
       status: resolution.status,
@@ -788,7 +803,6 @@ async function assembleInTx(
       note: resolution.note,
       updatedAt: new Date(),
     };
-    const item = itemsByRequirement.get(element.id);
     if (item) {
       await db
         .update(ppapSubmissionItems)
@@ -909,7 +923,7 @@ export async function createPpapSubmission(
 
 export async function assemblePpapSubmission(db: DbExecutor, actor: Actor, submissionId: string) {
   await db.transaction(async (tx) => {
-    const access = await submissionAccess(tx, actor, submissionId, "ppap:manage");
+    const access = await submissionAccess(tx, actor, submissionId, "ppap:manage", true);
     if (access.submission.status === "psw_signed")
       throw new ServiceError("ppap_submission_signed_immutable", 409);
     const revision = await loadApprovedRevision(
@@ -943,6 +957,88 @@ export async function assemblePpapSubmission(db: DbExecutor, actor: Actor, submi
     });
   });
   return getPpapSubmission(db, actor, submissionId);
+}
+
+function manualAttachmentScope(actor: Actor, submission: SubmissionRow) {
+  return and(
+    eq(attachments.tenantId, actor.tenantId),
+    eq(attachments.projectId, submission.projectId),
+    eq(attachments.productRevisionId, submission.productRevisionId),
+  );
+}
+
+export async function listPpapManualAttachments(
+  db: DbExecutor,
+  actor: Actor,
+  submissionId: string,
+) {
+  const { submission } = await submissionAccess(db, actor, submissionId, "ppap:manage");
+  if (submission.status === "psw_signed") return [];
+  return db
+    .select({ id: attachments.id, name: attachments.originalName, version: attachments.version })
+    .from(attachments)
+    .where(manualAttachmentScope(actor, submission))
+    .orderBy(asc(attachments.originalName), desc(attachments.version));
+}
+
+export async function setPpapManualAttachment(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    submissionId: string;
+    itemId: string;
+    attachmentId: string | null;
+    reason: string;
+  },
+) {
+  const reason = input.reason.trim();
+  if (!reason || reason.length > 2000) throw new ServiceError("ppap_manual_reason_required", 400);
+  await db.transaction(async (tx) => {
+    const { submission, project } = await submissionAccess(
+      tx,
+      actor,
+      input.submissionId,
+      "ppap:manage",
+      true,
+    );
+    if (submission.status === "psw_signed")
+      throw new ServiceError("ppap_submission_signed_immutable", 409);
+    const itemScope = and(
+      eq(ppapSubmissionItems.tenantId, actor.tenantId),
+      eq(ppapSubmissionItems.submissionId, submission.id),
+      eq(ppapSubmissionItems.id, input.itemId),
+      eq(ppapSubmissionItems.sourceKind, "manual"),
+    );
+    const [item] = await tx.select().from(ppapSubmissionItems).where(itemScope);
+    if (!item) throw new ServiceError("ppap_invalid_manual_element", 404);
+    const attachmentId = input.attachmentId;
+    if (attachmentId) {
+      const [file] = await tx
+        .select({ id: attachments.id })
+        .from(attachments)
+        .where(and(manualAttachmentScope(actor, submission), eq(attachments.id, attachmentId)));
+      if (!file) throw new ServiceError("ppap_invalid_manual_attachment", 404);
+    }
+    if (item.sourceEntityId === attachmentId) return;
+    await tx.update(ppapSubmissionItems).set({ sourceEntityId: attachmentId }).where(itemScope);
+    const revision = await loadApprovedRevision(tx, actor, project, submission.productRevisionId);
+    const { elements } = await loadProfileElements(tx, actor, submission.profileId);
+    const requiredIds = await loadRequiredRequirementIds(tx, actor, submission.levelRuleId);
+    await assembleInTx(tx, actor, submission, revision, elements, requiredIds);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "ppap.manual_attachment.changed",
+      entityType: "ppap_submission_item",
+      entityId: item.id,
+      metadata: {
+        submissionId: submission.id,
+        previousAttachmentId: item.sourceEntityId,
+        attachmentId,
+        reason,
+      },
+    });
+  });
 }
 
 export async function getPpapSubmission(db: DbExecutor, actor: Actor, submissionId: string) {
@@ -1067,7 +1163,7 @@ export async function signPpapPsw(
   const signatureIntent = text(input.signatureIntent, "psw_signature_intent");
 
   return db.transaction(async (tx) => {
-    const access = await submissionAccess(tx, actor, input.submissionId, "ppap:sign");
+    const access = await submissionAccess(tx, actor, input.submissionId, "ppap:sign", true);
     if (access.submission.status === "psw_signed")
       throw new ServiceError("ppap_psw_already_signed", 409);
     const revision = await loadApprovedRevision(

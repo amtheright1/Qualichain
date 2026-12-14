@@ -43,7 +43,9 @@ import {
   createPpapProfile,
   createPpapSubmission,
   getPpapSubmission,
+  listPpapManualAttachments,
   listPpapSubmissions,
+  setPpapManualAttachment,
   signPpapPsw,
 } from "./ppap-services";
 import { ensureReferenceCatalog } from "./reference-services";
@@ -843,7 +845,7 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     const missingItem = detail.items.find((item) => item.requirementCode === "manual_evidence");
     expect(missingItem?.status).toBe("missing");
     expect(missingItem?.sourceEntityId).toBeNull();
-    expect(missingItem?.note).toContain("Aucune référence module liée");
+    expect(missingItem?.note).toContain("Sélectionnez un justificatif");
 
     await expect(
       signPpapPsw(db, f.quality, {
@@ -855,5 +857,49 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     ).rejects.toThrow("ppap_required_items_incomplete");
     const afterAttempt = await getPpapSubmission(db, f.quality, created.id);
     expect(afterAttempt.psw).toBeNull();
+    if (!missingItem) throw new Error("Missing manual evidence fixture");
+    const [file] = await db.select().from(attachments).where(eq(attachments.id, f.attachmentId));
+    if (!file) throw new Error("Missing attachment fixture");
+    const foreignRevisionFile = randomUUID();
+    await db.insert(attachments).values({
+      ...file,
+      id: foreignRevisionFile,
+      productRevisionId: f.draftRevisionId,
+      storageKey: "other-revision-file",
+    });
+    const input = {
+      submissionId: created.id,
+      itemId: missingItem.id,
+      attachmentId: file.id,
+      reason: "Vérification fictive",
+    };
+    expect(
+      (await listPpapManualAttachments(db, f.quality, created.id)).map((row) => row.id),
+    ).not.toContain(foreignRevisionFile);
+    await expect(
+      setPpapManualAttachment(db, f.quality, { ...input, attachmentId: foreignRevisionFile }),
+    ).rejects.toMatchObject({ code: "ppap_invalid_manual_attachment" });
+    await expect(setPpapManualAttachment(db, f.otherTenant, input)).rejects.toMatchObject({
+      status: 404,
+    });
+    await setPpapManualAttachment(db, f.quality, input);
+    await assemblePpapSubmission(db, f.quality, created.id);
+    expect(
+      (await getPpapSubmission(db, f.quality, created.id)).items.find(
+        (item) => item.id === missingItem.id,
+      ),
+    ).toMatchObject({ status: "available", sourceEntityId: file.id, sourceVersion: "v1" });
+    await setPpapManualAttachment(db, f.quality, { ...input, attachmentId: null });
+    expect((await getPpapSubmission(db, f.quality, created.id)).submission.status).toBe("draft");
+    await setPpapManualAttachment(db, f.quality, input);
+    await signPpapPsw(db, f.quality, {
+      submissionId: created.id,
+      statement: "DÉMO",
+      signatureIntent: "DÉMO",
+      confirmed: true,
+    });
+    await expect(
+      setPpapManualAttachment(db, f.quality, { ...input, attachmentId: null }),
+    ).rejects.toMatchObject({ code: "ppap_submission_signed_immutable" });
   }, 30_000);
 });
