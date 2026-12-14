@@ -37,6 +37,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createProjectFromTemplate, listApqpTemplates } from "./apqp-services";
 import { createPlanPhaseProfile } from "./control-plan-services";
+import { attachIndustrialRevision } from "./industrial-reference";
 import {
   assemblePpapSubmission,
   createPpapProfile,
@@ -709,6 +710,61 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     expect(detail.submission.demo).toBe(true);
     expect(detail.notice).toContain("non normatifs");
   }, 30_000);
+
+  it("uses an explicitly attached approved revision and scope-specific sources", async () => {
+    const f = await fixture("ppap-shared-revision");
+    const siteId = f.quality.siteId;
+    const template = (await listApqpTemplates(db, f.admin))[0];
+    if (!siteId || !template) throw new Error("Missing project fixture");
+    const project = await createProjectFromTemplate(db, f.admin, {
+      code: "DESTINATION",
+      name: "Project reusing a revision",
+      siteId,
+      templateId: template.id,
+      teamMembershipIds: [],
+    });
+    const admin = { ...f.admin, organizationPermissions: ["reference:reuse"] } satisfies Actor;
+    const input = {
+      projectId: project.id,
+      productRevisionId: f.revisionId,
+      profileId: f.profileId,
+      level: 1,
+      code: "PPAP-ATTACHED",
+    };
+    await expect(createPpapSubmission(db, admin, input)).rejects.toMatchObject({
+      code: "invalid_ppap_product_revision",
+    });
+    await attachIndustrialRevision(db, admin, {
+      siteId,
+      projectId: project.id,
+      revisionId: f.revisionId,
+    });
+    await expect(createPpapSubmission(db, f.admin, input)).rejects.toMatchObject({
+      code: "invalid_ppap_product_revision",
+    });
+    await expect(createPpapSubmission(db, f.otherTenant, input)).rejects.toMatchObject({
+      status: 404,
+    });
+
+    const created = await createPpapSubmission(db, admin, input);
+    const detail = await getPpapSubmission(db, f.admin, created.id);
+    expect(detail.revision).toMatchObject({ id: f.revisionId, revision: "A" });
+    expect(detail.items.find((item) => item.sourceKind === "fmea_pfmea")?.status).toBe("missing");
+    expect(detail.items.find((item) => item.sourceKind === "control_plan")?.status).toBe("missing");
+    expect(await listPpapSubmissions(db, f.admin, project.id)).toMatchObject([
+      { id: created.id, productCode: "PPAP-PRODUCT", revision: "A" },
+    ]);
+    await assemblePpapSubmission(db, f.admin, created.id);
+    await signPpapPsw(db, f.admin, {
+      submissionId: created.id,
+      statement: "Fictitious file reviewed",
+      signatureIntent: "Record test decision",
+      confirmed: true,
+    });
+    const signed = await getPpapSubmission(db, f.admin, created.id);
+    expect(signed.submission.status).toBe("psw_signed");
+    expect(signed.psw?.productRevisionId).toBe(f.revisionId);
+  });
 
   it("installe le catalogue DÉMO de 18 éléments sans matrice normative, de façon idempotente", async () => {
     const tenantId = randomUUID(),

@@ -6,12 +6,12 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 | --- | --- | --- |
 | 01 · Gouvernance | Livré | Organisation, sites, habilitations et délégation auditée. Voir le rapport du chantier 01. |
 | 02 · Référentiel | En cours | Compléments livrés au fil des lots. Voir le journal ci-dessous et le rapport 02. |
-| 03 · APQP | Socle existant | Création depuis un modèle, phases, livrables, jalons et risques. La clôture dépend du traitement des écarts APQP-01 à APQP-04. |
-| 04 · AMDEC | Socle existant | Chaînes, actions, versions et exports génériques. Modèles officiels soumis aux droits d’usage et aux modèles fournis. |
-| 05 · Plan de surveillance | Socle existant | Brouillons dérivés de PFMEA approuvées. L’intégration MSA/étalonnage/poste doit satisfaire D-14 avant toute publication. |
-| 06 · MSA | Socle existant | Parc, étalonnage et calculateurs. Vérification sur jeux de référence indépendants à consigner. |
-| 07 · SPC | Socle existant | Mesures, cartes et alertes. Familles de cartes et calculs restant à couvrir selon SPC-02 à SPC-05. |
-| 08 · PPAP | Socle existant | Checklist configurable, dossier et PSW applicatif. Données et modèles client à obtenir pour la recette normative. |
+| 03 · APQP | Partiel | Projet, phases, livrables, jalons et références exactes. Dépendances du Gantt et modèles autorisés à compléter. |
+| 04 · AMDEC | Partiel | Chaînes, actions, export et spécifications du contexte projet. Gammes versionnées, bibliothèques et modèles autorisés à compléter. |
+| 05 · Plan de surveillance | Partiel | Brouillons dérivés de PFMEA approuvées et preuves de mesure vérifiables. La publication exige la validation du paquet au poste selon D-14. |
+| 06 · MSA | Partiel | Parc, étalonnage et calculateurs vérifiés sur jeux indépendants. Seuils et jeux client à valider avant usage qualité. |
+| 07 · SPC | Partiel | Mesures, cartes X̄/R, X̄/S et individus, alertes. Cartes attributaires et diffusion externe à compléter. |
+| 08 · PPAP | Partiel | Dossier, provenance et PSW applicatif pour révisions approuvées rattachées. Modèles et règles client à obtenir. |
 
 ## Reprise 02 · Accueil et échanges
 
@@ -65,4 +65,11 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 - Huit tests réussis dans les suites SPC et migration historique. Les tests vérifient les limites à la main, la taille versionnée, la provenance des alertes et leur déduplication.
 - Les cartes attributaires, les alarmes spécifiques à la carte des écarts-types, l’envoi externe et les règles client validées restent à traiter.
 
-**Prochaine action** · Permettre au dossier PPAP de réutiliser une révision exacte approuvée et rattachée à son projet.
+## 08 · PPAP
+
+- La création accepte une révision exacte approuvée et explicitement rattachée au projet, avec le droit de réutilisation du référentiel. L’assemblage et le PSW conservent la révision déjà sélectionnée et contrôlent les droits PPAP.
+- Les plans de surveillance repris proviennent de la PFMEA de la révision et du projet. Les preuves MSA et SPC sont limitées aux instruments du site du projet. Le dossier signé reste figé.
+- Huit tests PPAP et compléments réussis. Ils couvrent le rattachement requis, l’autorisation de réutilisation, le refus interentreprises, la provenance et le PSW sur la révision partagée.
+- La matrice de soumission et les modèles officiels dépendent des règles et des droits client. Le partage reste nominatif et interne.
+
+**Prochaine action** · Terminer la vérification de production isolée, puis traiter les écarts restants listés dans le rapport de reprise.

@@ -6,6 +6,7 @@ import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/comp
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { canUseProjectModule, listApqpProjects } from "@/server/apqp-services";
+import { listApprovedProjectReferenceRevisions } from "@/server/industrial-reference";
 import { listPpapProfiles, listPpapSubmissions } from "@/server/ppap-services";
 import { requireRequestContext } from "@/server/session";
 import { type PpapField, PpapForm } from "../../ppap-form";
@@ -28,29 +29,34 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
   const project = projects.find((row) => row.id === id);
   if (!project) notFound();
 
-  const [submissions, revisions, profiles, levelRules] = await Promise.all([
+  const canManage = await canUseProjectModule(db, actor, id, "ppap:manage");
+  const [submissions, revisions, attached, profiles, levelRules] = await Promise.all([
     listPpapSubmissions(db, actor, id),
-    db
-      .select({
-        id: productRevisions.id,
-        revision: productRevisions.revision,
-        status: productRevisions.status,
-        productCode: products.code,
-        productName: products.name,
-      })
-      .from(productRevisions)
-      .innerJoin(
-        products,
-        and(eq(productRevisions.productId, products.id), eq(products.tenantId, actor.tenantId)),
-      )
-      .where(
-        and(
-          eq(productRevisions.tenantId, actor.tenantId),
-          eq(productRevisions.projectId, id),
-          eq(products.tenantId, actor.tenantId),
-        ),
-      )
-      .orderBy(asc(products.code), asc(productRevisions.revision)),
+    canManage
+      ? db
+          .select({
+            id: productRevisions.id,
+            revision: productRevisions.revision,
+            productCode: products.code,
+          })
+          .from(productRevisions)
+          .innerJoin(
+            products,
+            and(eq(productRevisions.productId, products.id), eq(products.tenantId, actor.tenantId)),
+          )
+          .where(
+            and(
+              eq(productRevisions.tenantId, actor.tenantId),
+              eq(productRevisions.projectId, id),
+              eq(productRevisions.status, "approved"),
+              eq(products.tenantId, actor.tenantId),
+            ),
+          )
+          .orderBy(asc(products.code), asc(productRevisions.revision))
+      : [],
+    canManage
+      ? listApprovedProjectReferenceRevisions(db, actor, { projectId: id, siteId: project.siteId })
+      : [],
     listPpapProfiles(db, actor, id),
     db
       .select()
@@ -59,9 +65,9 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
       .orderBy(asc(ppapLevelRules.level)),
   ]);
 
-  const revisionById = new Map(revisions.map((revision) => [revision.id, revision]));
-  const approvedRevisions = revisions.filter((revision) => revision.status === "approved");
-  const canManage = await canUseProjectModule(db, actor, id, "ppap:manage");
+  const approvedRevisions = [
+    ...new Map([...revisions, ...attached].map((revision) => [revision.id, revision])).values(),
+  ];
   const levelOptions = profiles.flatMap((profile) =>
     levelRules
       .filter((level) => level.profileId === profile.id)
@@ -135,36 +141,33 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
                 </tr>
               </thead>
               <tbody>
-                {submissions.map((submission) => {
-                  const revision = revisionById.get(submission.productRevisionId);
-                  return (
-                    <tr key={submission.id}>
-                      <td>{submission.code}</td>
-                      <td>
-                        {revision
-                          ? `${revision.productCode} · ${revision.revision}`
-                          : translateDynamic(locale, "ppap.none")}
-                      </td>
-                      <td>{submission.level}</td>
-                      <td>
-                        <Badge
-                          tone={submission.status === "psw_signed" ? "tone-indigo" : "tone-slate"}
-                        >
-                          {translateDynamic(locale, `ppap.status.${submission.status}`)}
-                        </Badge>
-                      </td>
-                      <td>{submission.createdAt.toISOString().slice(0, 10)}</td>
-                      <td>
-                        <Link
-                          href={`/ppap/projects/${id}/submissions/${submission.id}`}
-                          className="btn btn-secondary btn-sm"
-                        >
-                          {translateDynamic(locale, "ppap.open")}
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {submissions.map((submission) => (
+                  <tr key={submission.id}>
+                    <td>{submission.code}</td>
+                    <td>
+                      {submission.productCode && submission.revision
+                        ? `${submission.productCode} · ${submission.revision}`
+                        : translateDynamic(locale, "ppap.none")}
+                    </td>
+                    <td>{submission.level}</td>
+                    <td>
+                      <Badge
+                        tone={submission.status === "psw_signed" ? "tone-indigo" : "tone-slate"}
+                      >
+                        {translateDynamic(locale, `ppap.status.${submission.status}`)}
+                      </Badge>
+                    </td>
+                    <td>{submission.createdAt.toISOString().slice(0, 10)}</td>
+                    <td>
+                      <Link
+                        href={`/ppap/projects/${id}/submissions/${submission.id}`}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        {translateDynamic(locale, "ppap.open")}
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
