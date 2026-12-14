@@ -14,6 +14,7 @@ import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
+import { getCoreToolReference, listCoreToolProjectReferences } from "@/server/core-tool-reference";
 import { listFmeaExports, listFmeaExportTemplates } from "@/server/fmea-export";
 import {
   FMEA_STEPS,
@@ -57,6 +58,11 @@ export default async function FmeaDetailPage({
   if (!project) notFound();
   const document = (await listFmeas(db, actor, id)).find((row) => row.id === fmeaId);
   if (!document) notFound();
+  const reference = document.productRevisionId
+    ? (await listCoreToolProjectReferences(db, actor, id, "fmea")).find(
+        (row) => row.revisionId === document.productRevisionId,
+      )
+    : undefined;
   const actionOwners = canManage ? await listFmeaActionOwners(db, actor, fmeaId) : [];
   const [
     structure,
@@ -80,24 +86,30 @@ export default async function FmeaDetailPage({
     listFmeaSteps(db, actor, fmeaId),
     listFmeaRatingProfiles(db, actor, id),
     hasPermission(actor.role, "fmea:read") ? listFmeaLibraries(db, actor) : Promise.resolve([]),
-    document.productRevisionId
-      ? db
-          .select({
-            id: characteristics.id,
-            code: characteristics.code,
-            name: characteristics.name,
-          })
-          .from(characteristics)
-          .innerJoin(productRevisions, eq(characteristics.productRevisionId, productRevisions.id))
-          .where(
-            and(
-              eq(characteristics.tenantId, actor.tenantId),
-              eq(productRevisions.tenantId, actor.tenantId),
-              eq(productRevisions.projectId, id),
-              eq(characteristics.productRevisionId, document.productRevisionId),
-            ),
-          )
-      : Promise.resolve([]),
+    reference
+      ? getCoreToolReference(db, actor, {
+          module: "fmea",
+          projectId: id,
+          contextId: reference.contextId,
+        }).then((snapshot) => snapshot.specifications)
+      : document.productRevisionId
+        ? db
+            .select({
+              id: characteristics.id,
+              code: characteristics.code,
+              name: characteristics.name,
+            })
+            .from(characteristics)
+            .innerJoin(productRevisions, eq(characteristics.productRevisionId, productRevisions.id))
+            .where(
+              and(
+                eq(characteristics.tenantId, actor.tenantId),
+                eq(productRevisions.tenantId, actor.tenantId),
+                eq(productRevisions.projectId, id),
+                eq(characteristics.productRevisionId, document.productRevisionId),
+              ),
+            )
+        : Promise.resolve([]),
     document.productRevisionId
       ? db
           .select({ id: attachments.id, name: attachments.originalName })

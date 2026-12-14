@@ -39,4 +39,11 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 - Douze tests réussis dans les suites APQP et référentiel. Le test de raccordement couvre un rattachement exact, un autre projet sans rattachement et le refus interentreprises.
 - Les modèles de référence soumis à autorisation, le Gantt avec dépendances et la gestion de checklists propres à chaque standard restent à traiter.
 
-**Prochaine action** · Exploiter les références partagées dans les fiches AMDEC et vérifier le filtrage des étapes par site.
+## 04 · AMDEC
+
+- La fiche exploite les caractéristiques exactes du contexte de référence rattaché au projet. Les dossiers hérités restent accessibles selon leurs droits actuels.
+- Les étapes proposées et acceptées par les services sont limitées au site du projet et aux processus sans site de la même révision.
+- Six tests réussis sur les suites AMDEC, revue et export. Le scénario de référence contient deux sites de la même entreprise et vérifie aussi le refus d’un membre hors projet.
+- Le raccordement des opérations des gammes versionnées, les modèles autorisés et l’import des bibliothèques métier attendent leur livraison.
+
+**Prochaine action** · Rattacher des preuves MSA, d’étalonnage et de poste aux lignes du plan de surveillance.

@@ -338,6 +338,7 @@ export async function listFmeas(db: DbExecutor, actor: Actor, projectId: string)
 export async function listFmeaSteps(db: DbExecutor, actor: Actor, fmeaId: string) {
   const fmea = await fmeaAccess(db, actor, fmeaId);
   if (!fmea.productRevisionId) return [];
+  const project = await projectAccess(db, actor, fmea.projectId);
   return db
     .select({
       id: processSteps.id,
@@ -353,6 +354,9 @@ export async function listFmeaSteps(db: DbExecutor, actor: Actor, fmeaId: string
         eq(processSteps.tenantId, actor.tenantId),
         eq(processes.tenantId, actor.tenantId),
         eq(processes.productRevisionId, fmea.productRevisionId),
+        project.siteId
+          ? or(isNull(processes.siteId), eq(processes.siteId, project.siteId))
+          : isNull(processes.siteId),
       ),
     )
     .orderBy(asc(processSteps.sequence));

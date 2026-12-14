@@ -13,6 +13,8 @@ import {
   fmeaStructureNodes,
   fmeas,
   memberships,
+  processes,
+  processSteps,
   productRevisions,
   products,
   sites,
@@ -38,6 +40,7 @@ import {
   createFmeaRatingProfile,
   listFmeaChains,
   listFmeaLibraryItems,
+  listFmeaSteps,
   listFmeaStructure,
   listFmeas,
   rateFmeaCause,
@@ -269,6 +272,32 @@ describe("AMDEC cœur — AMD-01 à AMD-05", () => {
       description: null,
       ratingProfileId: profile.id,
     });
+    const otherSite = randomUUID();
+    await db
+      .insert(sites)
+      .values({ id: otherSite, tenantId: f.tenantId, code: "OTHER", name: "Autre site" });
+    for (const [index, siteId] of [f.siteId, otherSite].entries()) {
+      const processId = randomUUID();
+      await db.insert(processes).values({
+        id: processId,
+        tenantId: f.tenantId,
+        productRevisionId: f.revisionId,
+        siteId,
+        code: `P${index}`,
+        name: `Processus ${index}`,
+      });
+      await db.insert(processSteps).values({
+        id: randomUUID(),
+        tenantId: f.tenantId,
+        processId,
+        sequence: 1,
+        code: `O${index}`,
+        name: `Opération ${index}`,
+      });
+    }
+    const availableSteps = await listFmeaSteps(db, f.quality, document.id);
+    expect(availableSteps.map((operation) => operation.code)).toEqual(["O0"]);
+    await expect(listFmeaSteps(db, f.outsider, document.id)).rejects.toMatchObject({ status: 403 });
     const node = await addFmeaStructureNode(db, f.quality, {
       fmeaId: document.id,
       name: "Processus",
