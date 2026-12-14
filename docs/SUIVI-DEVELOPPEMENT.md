@@ -53,4 +53,10 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 - Trois tests réussis dans la suite PDS. Ils couvrent notamment le poste hors site, le compte hors projet, l’absence de preuve, la preuve valide et l’invalidation ultérieure.
 - D-14 maintient la publication fermée jusqu’à la validation du paquet mobile au poste. Le calcul Ppk et sa réutilisation dans le plan restent à relier.
 
-**Prochaine action** · Vérifier les calculateurs MSA sur des jeux indépendants aux résultats connus, puis intégrer une nouvelle famille de cartes SPC.
+## 06 · MSA
+
+- Les jeux synthétiques calculés à la main vérifient les composantes R&R ANOVA et moyenne-étendue, un kappa de 0,6, un biais de 1, une pente de linéarité de 0,2 et une dérive de 1 unité par jour. Les entrées incomplètes et les statistiques indéfinies sont aussi couvertes. [NIST, études du système de mesure](https://www.itl.nist.gov/div898/handbook/mpc/section4/mpc4.htm)
+- Sept tests réussis sur les valeurs indépendantes et le serveur MSA. Le calcul de dispersion réutilise une seule moyenne pour chaque série.
+- Les seuils d’acceptation et règles validées restent fournis par le client. Les résultats du biais, de la linéarité et de la stabilité sont exploratoires.
+
+**Prochaine action** · Ajouter une carte X̄/S avec des paramètres versionnés et vérifier les limites sur un jeu à résultat connu.

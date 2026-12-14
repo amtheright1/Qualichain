@@ -9,8 +9,10 @@ export type VariableRrInput = {
 
 const nonnegative = (value: number) => Math.max(0, value);
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-const variance = (values: number[]) =>
-  values.reduce((sum, value) => sum + (value - mean(values)) ** 2, 0);
+const variance = (values: number[]) => {
+  const center = mean(values);
+  return values.reduce((sum, value) => sum + (value - center) ** 2, 0);
+};
 
 /** Deterministic balanced crossed study. No acceptability threshold or standard constants are bundled. */
 export function calculateVariableRr(input: VariableRrInput) {
