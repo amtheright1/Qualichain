@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
-import { listFmeaRatingProfiles, listFmeas } from "@/server/fmea-services";
+import { listFmeaRatingProfiles, listFmeaRoutingChoices, listFmeas } from "@/server/fmea-services";
 import { listApprovedProjectReferenceRevisions } from "@/server/industrial-reference";
 import { requireRequestContext } from "@/server/session";
 import { FmeaForm } from "../../forms";
@@ -26,7 +26,7 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
   const project = await assertProjectModulePermission(db, actor, id, "fmea:read", true);
   const canManage = await canUseProjectModule(db, actor, id, "fmea:manage");
   if (!project) notFound();
-  const [documents, profiles, revisions, attached] = await Promise.all([
+  const [documents, profiles, revisions, attached, routings] = await Promise.all([
     listFmeas(db, actor, id),
     listFmeaRatingProfiles(db, actor, id),
     db
@@ -47,6 +47,7 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
     canManage
       ? listApprovedProjectReferenceRevisions(db, actor, { projectId: id, siteId: project.siteId })
       : [],
+    canManage ? listFmeaRoutingChoices(db, actor, id) : [],
   ]);
   const choices = [...new Map([...revisions, ...attached].map((row) => [row.id, row])).values()];
   return (
@@ -100,6 +101,15 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
                 options: choices.map((revision) => ({
                   id: revision.id,
                   label: `${revision.productCode} — ${revision.revision}`,
+                })),
+              },
+              {
+                name: "routingVersionId",
+                label: t("fmea.routing"),
+                type: "select",
+                options: routings.map((routing) => ({
+                  id: routing.id,
+                  label: `${routing.productCode} · ${routing.revision} / ${routing.code} · ${routing.name} v${routing.version}`,
                 })),
               },
               {

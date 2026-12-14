@@ -18,7 +18,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
 | AMD-01 | M | Partiel | Recette des sept étapes sur modèles autorisés | Relier structure, fonctions, défaillances et preuves en DFMEA et PFMEA | `fmea-services.test.ts`, chaîne et provenance |
-| AMD-02 | M | Partiel | Réutiliser les opérations de gamme et leurs références 4M | L’opération exacte du logigramme est réutilisée dans la PFMEA du bon site | `fmea-services.test.ts`, refus hors site |
+| AMD-02 | M | Opérationnel sur gamme figée | Recette utilisateur sur les chaînes 4M du site | L’opération exacte du logigramme est réutilisée dans la PFMEA et le PDS du bon site | `fmea-services.test.ts`, `control-plan-services.test.ts`, héritage d’une opération par un nœud enfant |
 | AMD-03 | M | Partiel | Valider les matrices client autorisées | Les cotations produisent l’AP selon la matrice versionnée et le RPN selon la configuration | `fmea-services.test.ts`, calcul et chevauchement de règles |
 | AMD-04 | M | Opérationnel | Recette utilisateur | Attribuer une action, fournir sa preuve, recoter et retrouver l’historique | `fmea-services.test.ts` |
 | AMD-05 | M | Partiel | Lier les bibliothèques par famille de processus | Réutiliser un mode ou une cause de la bibliothèque autorisée dans une chaîne | `fmea-services.test.ts`, catalogue |

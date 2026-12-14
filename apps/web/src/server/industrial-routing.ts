@@ -209,7 +209,7 @@ export async function listIndustrialRoutings(db: DbExecutor, actor: Actor, produ
     );
 }
 
-async function routingChildren(db: DbExecutor, actor: Actor, id: string) {
+export async function routingChildren(db: DbExecutor, actor: Actor, id: string) {
   const [operations, edges, uses] = await Promise.all([
     db
       .select()

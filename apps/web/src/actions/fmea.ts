@@ -59,6 +59,7 @@ export async function fmeaAction(_previous: FormState, data: FormData): Promise<
         const parsed = createFmeaSchema.safeParse({
           projectId,
           productRevisionId: optional(data, "productRevisionId") ?? null,
+          routingVersionId: optional(data, "routingVersionId") ?? null,
           type: text(data, "type"),
           code: text(data, "code"),
           name: text(data, "name"),

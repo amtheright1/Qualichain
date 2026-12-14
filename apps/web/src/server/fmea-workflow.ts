@@ -252,6 +252,7 @@ async function cloneFmea(
     projectId: source.projectId,
     parentFmeaId: parentId,
     productRevisionId: source.productRevisionId,
+    routingVersionId: source.routingVersionId,
     version,
     code: `${source.code}-V${version}`,
     name: source.name,

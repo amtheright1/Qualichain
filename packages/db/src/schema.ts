@@ -1482,6 +1482,7 @@ export const fmeas = pgTable(
     productRevisionId: uuid("product_revision_id").references(() => productRevisions.id, {
       onDelete: "restrict",
     }),
+    routingVersionId: uuid("routing_version_id"),
     type: text("type").notNull().default("pfmea"),
     code: text("code").notNull(),
     name: text("name").notNull(),
@@ -1619,6 +1620,7 @@ export const fmeaStructureNodes = pgTable(
     processStepId: uuid("process_step_id").references(() => processSteps.id, {
       onDelete: "restrict",
     }),
+    routingOperationId: uuid("routing_operation_id"),
     sequence: integer("sequence").notNull(),
     name: text("name").notNull(),
     description: text("description"),
@@ -2065,6 +2067,7 @@ export const controlPlanLines = pgTable("control_plan_lines", {
   processStepId: uuid("process_step_id").references(() => processSteps.id, {
     onDelete: "restrict",
   }),
+  routingOperationId: uuid("routing_operation_id"),
   measurementMethod: text("measurement_method"),
   measurementMeans: text("measurement_means"),
   sample: text("sample"),

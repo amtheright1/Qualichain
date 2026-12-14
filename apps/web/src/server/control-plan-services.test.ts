@@ -44,9 +44,17 @@ import {
   addFmeaStructureNode,
   createFmea,
   createFmeaRatingProfile,
+  getFmeaRouting,
+  listFmeaStructure,
   setPfmeaControl,
 } from "./fmea-services";
 import { createFmeaProposal, reviewFmeaProposal, transitionFmea } from "./fmea-workflow";
+import {
+  createIndustrialRouting,
+  getIndustrialRouting,
+  saveIndustrialRoutingOperation,
+  sealIndustrialRouting,
+} from "./industrial-routing";
 import { addCalibration, createInstrument, createMsaRuleSet, recordMsaStudy } from "./msa-services";
 import { ensureReferenceCatalog } from "./reference-services";
 import type { Actor } from "./services";
@@ -62,6 +70,7 @@ type Fixture = {
   chainId: string;
   characteristicId: string;
   tenantId: string;
+  routingOperationId: string;
 };
 async function fixture(slug: string): Promise<Fixture> {
   const tenantId = randomUUID(),
@@ -127,6 +136,29 @@ async function fixture(slug: string): Promise<Fixture> {
     code: "CC-01",
     name: "Stable characteristic",
   });
+  const referenceAdmin = {
+    ...admin,
+    organizationPermissions: ["reference:define"],
+  } satisfies Actor;
+  const routingVersionId = await createIndustrialRouting(db, referenceAdmin, {
+    productId,
+    productRevisionId: revisionId,
+    siteId,
+    code: "ROUTE",
+    name: "Test route",
+    reason: "Fixture",
+  });
+  await saveIndustrialRoutingOperation(db, referenceAdmin, {
+    routingVersionId,
+    expectedLock: 0,
+    sequence: 10,
+    code: "OP-10",
+    name: "Inspect",
+  });
+  await sealIndustrialRouting(db, referenceAdmin, { routingVersionId, expectedLock: 1 });
+  const operation = (await getIndustrialRouting(db, referenceAdmin, routingVersionId))
+    ?.operations[0];
+  if (!operation) throw new Error("Missing sealed operation");
   const profile = await createFmeaRatingProfile(db, admin, {
     code: "PDS-RATING",
     name: "Client supplied empty scale",
@@ -141,17 +173,23 @@ async function fixture(slug: string): Promise<Fixture> {
     name: "Source PFMEA",
     projectId: project.id,
     productRevisionId: revisionId,
+    routingVersionId,
     type: "pfmea",
     description: null,
     ratingProfileId: profile.id,
   });
-  const node = await addFmeaStructureNode(db, manager, {
+  const [node] = await listFmeaStructure(db, manager, document.id);
+  if (!node) throw new Error("Missing generated routing node");
+  expect(node.routingOperationId).toBe(operation.id);
+  expect((await getFmeaRouting(db, manager, document.id))?.operations[0]?.id).toBe(operation.id);
+  const workItem = await addFmeaStructureNode(db, manager, {
     fmeaId: document.id,
-    name: "Process",
+    name: "Work item",
+    parentId: node.id,
   });
   const fn = await addFmeaFunction(db, manager, {
     fmeaId: document.id,
-    structureNodeId: node.id,
+    structureNodeId: workItem.id,
     functionText: "Function",
   });
   const chain = await addFmeaFailureChain(db, manager, {
@@ -188,6 +226,7 @@ async function fixture(slug: string): Promise<Fixture> {
     text: "Cause detection control",
   });
   return {
+    routingOperationId: operation.id,
     admin,
     manager,
     quality,
@@ -263,8 +302,12 @@ describe("incrément 8 — PDS-01 à PDS-05, TRA-02/03 (backend)", () => {
     if (!firstLine || !causeControl) throw new Error("missing generated controls");
     expect(result.lines.find((line) => line.sourceKind === "cause")).toMatchObject({
       characteristicId: f.characteristicId,
+      routingOperationId: f.routingOperationId,
       sourceControlText: "Cause detection control",
     });
+    expect(result.lines.find((line) => line.sourceKind === "mode")?.routingOperationId).toBe(
+      f.routingOperationId,
+    );
     await expect(
       setPfmeaControl(db, f.manager, {
         fmeaId: f.fmeaId,

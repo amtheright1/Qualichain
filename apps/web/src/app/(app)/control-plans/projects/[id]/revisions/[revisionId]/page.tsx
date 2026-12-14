@@ -18,7 +18,7 @@ import {
   listControlPlanVerificationOptions,
   listPlanExitCriteria,
 } from "@/server/control-plan-services";
-import { listFmeas } from "@/server/fmea-services";
+import { getFmeaRouting, listFmeas } from "@/server/fmea-services";
 import { requireRequestContext } from "@/server/session";
 import { PlanForm } from "../../../../plan-form";
 
@@ -41,64 +41,69 @@ export default async function ControlPlanRevisionPage({
     );
   const detail = await getControlPlanRevision(db, actor, revisionId);
   if (detail.plan.projectId !== id) notFound();
-  const [issues, criteria, checks, fmeas, approvals, canonical, steps] = await Promise.all([
-    listControlPlanIssues(db, actor, revisionId),
-    listPlanExitCriteria(db, actor, revisionId),
-    db
-      .select()
-      .from(controlPlanCriterionChecks)
-      .where(
-        and(
-          eq(controlPlanCriterionChecks.tenantId, actor.tenantId),
-          eq(controlPlanCriterionChecks.revisionId, revisionId),
+  const [issues, criteria, checks, fmeas, approvals, canonical, steps, routing] = await Promise.all(
+    [
+      listControlPlanIssues(db, actor, revisionId),
+      listPlanExitCriteria(db, actor, revisionId),
+      db
+        .select()
+        .from(controlPlanCriterionChecks)
+        .where(
+          and(
+            eq(controlPlanCriterionChecks.tenantId, actor.tenantId),
+            eq(controlPlanCriterionChecks.revisionId, revisionId),
+          ),
+        )
+        .orderBy(asc(controlPlanCriterionChecks.occurredAt), asc(controlPlanCriterionChecks.id)),
+      listFmeas(db, actor, id),
+      db
+        .select({ fmeaId: fmeaWorkflowEvents.fmeaId })
+        .from(fmeaWorkflowEvents)
+        .where(
+          and(
+            eq(fmeaWorkflowEvents.tenantId, actor.tenantId),
+            eq(fmeaWorkflowEvents.action, "approved"),
+          ),
         ),
-      )
-      .orderBy(asc(controlPlanCriterionChecks.occurredAt), asc(controlPlanCriterionChecks.id)),
-    listFmeas(db, actor, id),
-    db
-      .select({ fmeaId: fmeaWorkflowEvents.fmeaId })
-      .from(fmeaWorkflowEvents)
-      .where(
-        and(
-          eq(fmeaWorkflowEvents.tenantId, actor.tenantId),
-          eq(fmeaWorkflowEvents.action, "approved"),
-        ),
-      ),
-    detail.lines.some((line) => line.characteristicId)
-      ? db
-          .select({
-            id: characteristics.id,
-            code: characteristics.code,
-            name: characteristics.name,
-          })
-          .from(characteristics)
-          .where(
-            and(
-              eq(characteristics.tenantId, actor.tenantId),
-              inArray(
-                characteristics.id,
-                detail.lines.flatMap((line) =>
-                  line.characteristicId ? [line.characteristicId] : [],
+      detail.lines.some((line) => line.characteristicId)
+        ? db
+            .select({
+              id: characteristics.id,
+              code: characteristics.code,
+              name: characteristics.name,
+            })
+            .from(characteristics)
+            .where(
+              and(
+                eq(characteristics.tenantId, actor.tenantId),
+                inArray(
+                  characteristics.id,
+                  detail.lines.flatMap((line) =>
+                    line.characteristicId ? [line.characteristicId] : [],
+                  ),
                 ),
               ),
-            ),
-          )
-      : Promise.resolve([]),
-    detail.lines.some((line) => line.processStepId)
-      ? db
-          .select({ id: processSteps.id, code: processSteps.code, name: processSteps.name })
-          .from(processSteps)
-          .where(
-            and(
-              eq(processSteps.tenantId, actor.tenantId),
-              inArray(
-                processSteps.id,
-                detail.lines.flatMap((line) => (line.processStepId ? [line.processStepId] : [])),
+            )
+        : Promise.resolve([]),
+      detail.lines.some((line) => line.processStepId)
+        ? db
+            .select({ id: processSteps.id, code: processSteps.code, name: processSteps.name })
+            .from(processSteps)
+            .where(
+              and(
+                eq(processSteps.tenantId, actor.tenantId),
+                inArray(
+                  processSteps.id,
+                  detail.lines.flatMap((line) => (line.processStepId ? [line.processStepId] : [])),
+                ),
               ),
-            ),
-          )
-      : Promise.resolve([]),
-  ]);
+            )
+        : Promise.resolve([]),
+      detail.lines.some((line) => line.routingOperationId)
+        ? getFmeaRouting(db, actor, detail.revision.sourceFmeaId)
+        : null,
+    ],
+  );
   const source = fmeas.find((item) => item.id === detail.revision.sourceFmeaId);
   const family = source?.parentFmeaId ?? source?.id;
   const approvedIds = new Set(approvals.map((item) => item.fmeaId));
@@ -160,6 +165,7 @@ export default async function ControlPlanRevisionPage({
           detail.lines.map((line, index) => {
             const characteristic = canonical.find((row) => row.id === line.characteristicId);
             const step = steps.find((row) => row.id === line.processStepId);
+            const operation = routing?.operations.find((row) => row.id === line.routingOperationId);
             return (
               <div key={line.id} className="card">
                 <h3>
@@ -184,6 +190,11 @@ export default async function ControlPlanRevisionPage({
                   {t("controlPlan.processStep")}:{" "}
                   {step ? `${step.code} — ${step.name}` : t("controlPlan.none")}
                 </p>
+                {operation && (
+                  <p>
+                    {t("controlPlan.routingOperation")} · {operation.code} · {operation.name}
+                  </p>
+                )}
                 {editable &&
                   line.characteristicId &&
                   verification.instruments.length > 0 &&

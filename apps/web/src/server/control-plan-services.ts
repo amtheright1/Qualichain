@@ -11,10 +11,14 @@ import {
   controlPlans,
   controlPlanTransitions,
   fmeaCauses,
+  fmeaFailureChains,
   fmeaFailureModes,
+  fmeaFunctions,
+  fmeaStructureNodes,
   fmeas,
   fmeaWorkflowEvents,
   industrialLocations,
+  industrialRoutingOperations,
   msaInstruments,
 } from "@qualichain/db/schema";
 import { and, asc, eq, inArray } from "drizzle-orm";
@@ -38,11 +42,13 @@ export type SourceControl = {
   sourceControlText: string;
   characteristicId: string | null;
   processStepId: string | null;
+  routingOperationId: string | null;
 };
 export type PlanIssue = {
   code:
     | "missing_pfmea_control"
     | "source_text_changed"
+    | "routing_operation_changed"
     | "missing_required_field"
     | "instrument_msa_unverified"
     | "workstation_unverified"
@@ -183,10 +189,29 @@ export async function listPfmeaControls(
   fmeaId: string,
 ): Promise<SourceControl[]> {
   await approvedPfmea(db, actor, fmeaId);
-  const [modes, causes] = await Promise.all([
+  const [modes, causes, nodes] = await Promise.all([
     db
-      .select()
+      .select({
+        mode: fmeaFailureModes,
+        structureNodeId: fmeaFunctions.structureNodeId,
+      })
       .from(fmeaFailureModes)
+      .leftJoin(
+        fmeaFailureChains,
+        and(
+          eq(fmeaFailureChains.id, fmeaFailureModes.failureChainId),
+          eq(fmeaFailureChains.tenantId, actor.tenantId),
+          eq(fmeaFailureChains.fmeaId, fmeaId),
+        ),
+      )
+      .leftJoin(
+        fmeaFunctions,
+        and(
+          eq(fmeaFunctions.id, fmeaFailureChains.functionId),
+          eq(fmeaFunctions.tenantId, actor.tenantId),
+          eq(fmeaFunctions.fmeaId, fmeaId),
+        ),
+      )
       .where(
         and(eq(fmeaFailureModes.tenantId, actor.tenantId), eq(fmeaFailureModes.fmeaId, fmeaId)),
       ),
@@ -194,16 +219,42 @@ export async function listPfmeaControls(
       .select()
       .from(fmeaCauses)
       .where(and(eq(fmeaCauses.tenantId, actor.tenantId), eq(fmeaCauses.fmeaId, fmeaId))),
+    db
+      .select({
+        id: fmeaStructureNodes.id,
+        parentId: fmeaStructureNodes.parentId,
+        routingOperationId: fmeaStructureNodes.routingOperationId,
+        processStepId: fmeaStructureNodes.processStepId,
+      })
+      .from(fmeaStructureNodes)
+      .where(
+        and(eq(fmeaStructureNodes.tenantId, actor.tenantId), eq(fmeaStructureNodes.fmeaId, fmeaId)),
+      ),
   ]);
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const operationsByMode = new Map(
+    modes.map(({ mode, structureNodeId }) => {
+      const visited = new Set<string>();
+      let id = structureNodeId;
+      while (id && !visited.has(id)) {
+        visited.add(id);
+        const node = nodesById.get(id);
+        if (node?.routingOperationId) return [mode.id, node] as const;
+        id = node?.parentId ?? null;
+      }
+      return [mode.id, null] as const;
+    }),
+  );
   const result: SourceControl[] = [];
   for (const row of [
-    ...modes.map((mode) => ({
+    ...modes.map(({ mode }) => ({
       sourceKind: "mode" as const,
       id: mode.id,
       prevention: mode.preventionControl,
       detection: mode.detectionControl,
       characteristicId: null,
-      processStepId: null,
+      processStepId: operationsByMode.get(mode.id)?.processStepId ?? null,
+      routingOperationId: operationsByMode.get(mode.id)?.routingOperationId ?? null,
     })),
     ...causes.map((cause) => ({
       sourceKind: "cause" as const,
@@ -211,7 +262,8 @@ export async function listPfmeaControls(
       prevention: cause.preventionControl,
       detection: cause.detectionControl,
       characteristicId: cause.characteristicId,
-      processStepId: cause.processStepId,
+      processStepId: operationsByMode.get(cause.failureModeId)?.processStepId ?? cause.processStepId,
+      routingOperationId: operationsByMode.get(cause.failureModeId)?.routingOperationId ?? null,
     })),
   ]) {
     for (const controlKind of ["prevention", "detection"] as const) {
@@ -224,6 +276,7 @@ export async function listPfmeaControls(
           sourceControlText: value,
           characteristicId: row.characteristicId,
           processStepId: row.processStepId,
+          routingOperationId: row.routingOperationId,
         });
     }
   }
@@ -524,6 +577,23 @@ export async function verifyControlPlanLine(
     const workstations = await planWorkstations(tx, actor, project.siteId);
     if (!workstations.some((station) => station.id === input.workstationId))
       throw new ServiceError("control_plan_workstation_invalid", 400);
+    if (line.routingOperationId) {
+      const [operation] = await tx
+        .select({ workstationId: industrialRoutingOperations.workstationId })
+        .from(industrialRoutingOperations)
+        .where(
+          and(
+            eq(industrialRoutingOperations.id, line.routingOperationId),
+            eq(industrialRoutingOperations.tenantId, actor.tenantId),
+            eq(industrialRoutingOperations.siteId, project.siteId),
+          ),
+        );
+      if (
+        !operation ||
+        (operation.workstationId && operation.workstationId !== input.workstationId)
+      )
+        throw new ServiceError("control_plan_workstation_invalid", 400);
+    }
     const at = new Date();
     const evidence = line.characteristicId
       ? await verifyPlanInstrument(
@@ -583,6 +653,8 @@ export async function listControlPlanIssues(
     if (!line) issues.push({ code: "missing_pfmea_control", ...source });
     else if (line.sourceControlText !== source.sourceControlText)
       issues.push({ code: "source_text_changed", lineId: line.id, ...source });
+    else if (line.routingOperationId !== source.routingOperationId)
+      issues.push({ code: "routing_operation_changed", lineId: line.id, ...source });
   }
   const at = new Date();
   const workstations = new Set(
@@ -839,9 +911,12 @@ export async function advanceControlPlanPhase(
     const issues = await listControlPlanIssues(tx, actor, fresh.id);
     if (
       issues.some((issue) =>
-        ["missing_pfmea_control", "source_text_changed", "missing_required_field"].includes(
-          issue.code,
-        ),
+        [
+          "missing_pfmea_control",
+          "source_text_changed",
+          "routing_operation_changed",
+          "missing_required_field",
+        ].includes(issue.code),
       )
     )
       throw new ServiceError("control_plan_coherence_unresolved", 409);

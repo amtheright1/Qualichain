@@ -83,6 +83,11 @@ export const fr = {
   "controlPlan.noIssues": "Aucun écart calculé.",
   "controlPlan.issue.missing_pfmea_control": "Contrôle PFMEA absent du plan",
   "controlPlan.issue.source_text_changed": "Texte du contrôle source modifié",
+  "controlPlan.issue.routing_operation_changed": "Opération différente de celle de la PFMEA source",
+  "controlPlan.routingOperation": "Opération de la gamme",
+  "errors.fmea_routing_version_invalid":
+    "Choisissez une gamme figée du site et de la révision produit de cette PFMEA.",
+  "fmea.routing": "Gamme figée pour la PFMEA",
   "controlPlan.issue.missing_required_field": "Champ de ligne obligatoire manquant",
   "controlPlan.issue.instrument_msa_unverified": "Instrument, étalonnage et MSA non vérifiés",
   "controlPlan.issue.workstation_unverified": "Poste de travail non vérifié",

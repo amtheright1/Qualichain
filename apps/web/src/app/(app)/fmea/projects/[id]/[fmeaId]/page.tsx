@@ -10,6 +10,7 @@ import { hasPermission } from "@qualichain/domain";
 import { and, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { IndustrialRoutingDiagram } from "@/components/industrial-routing-diagram";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
@@ -18,6 +19,7 @@ import { getCoreToolReference, listCoreToolProjectReferences } from "@/server/co
 import { listFmeaExports, listFmeaExportTemplates } from "@/server/fmea-export";
 import {
   FMEA_STEPS,
+  getFmeaRouting,
   listFmeaActionOwners,
   listFmeaActions,
   listFmeaChains,
@@ -75,6 +77,7 @@ export default async function FmeaDetailPage({
     canonical,
     files,
     evidence,
+    routing,
   ] = await Promise.all([
     listFmeaStructure(db, actor, fmeaId),
     db
@@ -137,6 +140,7 @@ export default async function FmeaDetailPage({
           eq(fmeaActions.fmeaId, fmeaId),
         ),
       ),
+    step === 2 ? getFmeaRouting(db, actor, fmeaId) : null,
   ]);
   const libraryItems = (
     await Promise.all(libraries.map((lib) => listFmeaLibraryItems(db, actor, lib.id)))
@@ -217,12 +221,39 @@ export default async function FmeaDetailPage({
       ) : null}
       {step === 2 ? (
         <Card title={t("fmea.step2")}>
-          {structure.map((node) => (
-            <p key={node.id}>
-              {node.name}{" "}
-              {node.currentStepCode ? `— ${node.currentStepCode} ${node.currentStepName}` : ""}
-            </p>
-          ))}
+          {routing && (
+            <IndustrialRoutingDiagram
+              locale={locale}
+              operations={routing.operations}
+              edges={routing.edges}
+              editable={false}
+              version={{ routingVersionId: routing.id, expectedLock: "0" }}
+            />
+          )}
+          <ul className="reference-list">
+            {structure.map((node) => {
+              const operation = routing?.operations.find(
+                (row) => row.id === node.routingOperationId,
+              );
+              const elements =
+                routing?.elements.filter((row) => row.stepId === node.processStepId) ?? [];
+              return (
+                <li key={node.id}>
+                  {operation ? `${operation.code} · ${operation.name}` : node.name}
+                  {node.currentStepCode ? ` · ${node.currentStepCode} ${node.currentStepName}` : ""}
+                  {elements.length > 0 && (
+                    <ul>
+                      {elements.map((element) => (
+                        <li key={element.id}>
+                          {element.category} · {element.name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
           {!structure.length ? <EmptyState title={t("fmea.empty")} /> : null}
           {form("node", [
             { name: "name", label: t("fmea.name"), required: true },

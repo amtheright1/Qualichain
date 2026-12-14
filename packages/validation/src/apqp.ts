@@ -208,6 +208,7 @@ export const createFmeaRatingProfileSchema = z.object({
 export const createFmeaSchema = z.object({
   projectId: z.string().uuid("invalid_project"),
   productRevisionId: z.string().uuid("invalid_product_revision").nullable().optional(),
+  routingVersionId: z.uuid("fmea_routing_version_invalid").nullable().optional(),
   type: z.enum(["dfmea", "pfmea"], { error: "fmea_invalid_type" }).default("pfmea"),
   code: fmeaCode,
   name: z.string().trim().min(3).max(200),

@@ -83,4 +83,9 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Quatre tests ciblés réussis pour les échanges, les nomenclatures et les migrations historiques. Le contrôle TypeScript web a réussi.
 - La [matrice du CDC](MATRICE-CONFORMITE-CDC.md) couvre les 56 exigences et indique les preuves disponibles et les écarts par exigence.
 
-**Prochaine action** · Raccorder une version de gamme exacte à la PFMEA et transmettre cette provenance au plan de surveillance.
+## Clôture web · Gamme, PFMEA et plan de surveillance
+
+- 0043 ajoute la provenance d’une gamme figée du site et de la révision exacte. La PFMEA créée depuis cette gamme reçoit ses opérations dans la structure, le logigramme partagé et les éléments 4M des étapes de référence. Les contrôles reprennent l’opération portée par le nœud de structure ou son ancêtre. Le plan de surveillance conserve cette référence et vérifie le poste assigné par la gamme.
+- Neuf tests AMDEC, révision et PDS réussis. Ils couvrent un contrôle défini sur un nœud enfant, la reprise de l’opération et la préservation du parcours d’approbation.
+
+**Prochaine action** · Vérifier la navigation et le placement des repères de plans techniques dans le navigateur, puis traiter les cartes SPC attributaires et les autres écarts de la matrice.

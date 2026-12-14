@@ -81,6 +81,11 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "controlPlan.noIssues": "No calculated issues.",
   "controlPlan.issue.missing_pfmea_control": "PFMEA control missing from plan",
   "controlPlan.issue.source_text_changed": "Source control text changed",
+  "controlPlan.issue.routing_operation_changed": "Operation differs from the source PFMEA",
+  "controlPlan.routingOperation": "Routing operation",
+  "errors.fmea_routing_version_invalid":
+    "Select a sealed routing at the site for this PFMEA's product revision.",
+  "fmea.routing": "Sealed routing for PFMEA",
   "controlPlan.issue.missing_required_field": "Required line field missing",
   "controlPlan.issue.instrument_msa_unverified": "Instrument, calibration and MSA unverified",
   "controlPlan.issue.workstation_unverified": "Workstation unverified",
