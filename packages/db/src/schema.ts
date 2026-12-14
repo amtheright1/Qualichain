@@ -562,6 +562,82 @@ export const industrialArticleReferences = pgTable(
 
 export type ProductRevisionStatus = "draft" | "in_review" | "approved" | "superseded" | "withdrawn";
 
+export const industrialLocations = pgTable("industrial_locations", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  parentId: uuid("parent_id"),
+  kind: text("kind").$type<"workshop" | "line" | "station">().notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+});
+export const industrialResources = pgTable("industrial_resources", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  locationId: uuid("location_id"),
+  kind: text("kind").$type<"machine" | "equipment" | "tool">().notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  details: text("details"),
+  status: text("status").$type<"active" | "unavailable" | "archived">().notNull().default("active"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const industrialRoutings = pgTable("industrial_routings", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+});
+export const industrialRoutingVersions = pgTable("industrial_routing_versions", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  routingId: uuid("routing_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  productRevisionId: uuid("product_revision_id"),
+  siteId: uuid("site_id").notNull(),
+  version: integer("version").notNull(),
+  reason: text("reason").notNull(),
+  createdBy: uuid("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  sealedAt: timestamp("sealed_at", { withTimezone: true }),
+  lockVersion: integer("lock_version").notNull().default(0),
+});
+export const industrialRoutingOperations = pgTable("industrial_routing_operations", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  routingVersionId: uuid("routing_version_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  workstationId: uuid("workstation_id"),
+  sequence: integer("sequence").notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  cycleSeconds: integer("cycle_seconds"),
+  sourceStepId: uuid("source_step_id"),
+});
+export const industrialRoutingEdges = pgTable("industrial_routing_edges", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  routingVersionId: uuid("routing_version_id").notNull(),
+  fromId: uuid("from_id").notNull(),
+  toId: uuid("to_id").notNull(),
+  kind: text("kind").$type<"sequence" | "decision" | "parallel" | "rework">().notNull(),
+  label: text("label"),
+});
+export const industrialOperationUses = pgTable("industrial_operation_uses", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  routingVersionId: uuid("routing_version_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  operationId: uuid("operation_id").notNull(),
+  resourceId: uuid("resource_id"),
+  instrumentId: uuid("instrument_id"),
+  specificationId: uuid("specification_id"),
+  documentVersionId: uuid("document_version_id"),
+  bomLineId: uuid("bom_line_id"),
+});
+
 export const industrialDocuments = pgTable(
   "industrial_documents",
   {

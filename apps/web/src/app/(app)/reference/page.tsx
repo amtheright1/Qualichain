@@ -64,13 +64,18 @@ export default async function ReferenceHome({
     },
     {
       label: tr("structure"),
-      href: !work.scope && actorHasPermission(work.actor, "site:read") ? "/sites" : undefined,
+      href: !work.scope && work.legacy && !work.actor.siteId ? "/reference/resources" : undefined,
       text: !work.scope && actorHasPermission(work.actor, "site:read") ? t("nav.sites") : undefined,
     },
     {
       label: tr("means"),
-      href: !work.scope && actorHasPermission(work.actor, "msa:read") ? "/msa" : undefined,
+      href: !work.scope && work.legacy && !work.actor.siteId ? "/reference/resources" : undefined,
       text: !work.scope && actorHasPermission(work.actor, "msa:read") ? t("nav.msa") : undefined,
+    },
+    {
+      label: tr("routings"),
+      href: !work.scope && work.legacy && !work.actor.siteId ? "/reference/routings" : undefined,
+      text: undefined,
     },
     {
       label: tr("parties"),

@@ -42,6 +42,16 @@ import {
   updateIndustrialArticle,
 } from "../server/industrial-reference";
 import {
+  addIndustrialOperationUse,
+  changeIndustrialResourceStatus,
+  createIndustrialLocation,
+  createIndustrialResource,
+  createIndustrialRouting,
+  linkIndustrialRoutingEdge,
+  saveIndustrialRoutingOperation,
+  sealIndustrialRouting,
+} from "../server/industrial-routing";
+import {
   createCharacteristic,
   createProduct,
   createProductRevision,
@@ -72,7 +82,15 @@ export type IndustrialOperation =
   | "documentDecision"
   | "documentLink"
   | "documentMarker"
-  | "documentMarkerRemove";
+  | "documentMarkerRemove"
+  | "industrialLocation"
+  | "industrialResource"
+  | "industrialResourceStatus"
+  | "routingCreate"
+  | "routingOperation"
+  | "routingEdge"
+  | "routingUse"
+  | "routingSeal";
 
 export async function industrialAction(
   operation: IndustrialOperation,
@@ -89,6 +107,34 @@ export async function industrialAction(
   let destination: string | undefined;
   try {
     switch (operation) {
+      case "industrialLocation":
+        await createIndustrialLocation(db, actor, values);
+        break;
+      case "industrialResource":
+        await createIndustrialResource(db, actor, values);
+        break;
+      case "industrialResourceStatus":
+        await changeIndustrialResourceStatus(db, actor, values);
+        break;
+      case "routingCreate": {
+        const id = await createIndustrialRouting(db, actor, values);
+        destination = `/reference/routings/${id}`;
+        break;
+      }
+      case "routingOperation":
+        await saveIndustrialRoutingOperation(db, actor, values);
+        break;
+      case "routingEdge":
+        await linkIndustrialRoutingEdge(db, actor, values);
+        break;
+      case "routingUse": {
+        const [type, targetId] = values.target?.split(":") ?? [];
+        await addIndustrialOperationUse(db, actor, { ...values, type, targetId });
+        break;
+      }
+      case "routingSeal":
+        await sealIndustrialRouting(db, actor, values);
+        break;
       case "documentUpload": {
         const file = data.get("file");
         if (!(file instanceof File) || !file.size || file.size > MAX_ATTACHMENT_BYTES)
@@ -239,6 +285,9 @@ export async function industrialAction(
   revalidatePath("/reference/bom/[id]", "page");
   revalidatePath("/reference/library");
   revalidatePath("/reference/library/[id]", "page");
+  revalidatePath("/reference/resources");
+  revalidatePath("/reference/routings");
+  revalidatePath("/reference/routings/[id]", "page");
   if (destination) redirect(destination);
   return { success: "saved" };
 }
