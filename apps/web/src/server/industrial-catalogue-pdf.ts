@@ -149,10 +149,13 @@ export async function writeRecordPdf(
     y = 523;
   for (const record of records) {
     const fields = record.fields.map(([label, value]) => ({
-      label,
+      labels: cellLines(label, bold, labelWidth - 20),
       lines: cellLines(value, normal, 842 - margin * 2 - labelWidth),
     }));
-    const height = fields.reduce((sum, field) => sum + field.lines.length, 0) * lineHeight + 25;
+    const height =
+      fields.reduce((sum, field) => sum + Math.max(field.labels.length, field.lines.length), 0) *
+        lineHeight +
+      25;
     if (height < 480 && y - height < 43) {
       page = newPage();
       y = 523;
@@ -164,17 +167,28 @@ export async function writeRecordPdf(
     };
     heading();
     for (const field of fields) {
-      field.lines.forEach((line, lineIndex) => {
+      for (let index = 0; index < Math.max(field.labels.length, field.lines.length); index++) {
         if (y < 43) {
           page = newPage();
           y = 523;
           heading();
         }
-        if (lineIndex === 0)
-          page.drawText(field.label, { x: margin + 10, y, font: bold, size: 9, color: ink });
-        page.drawText(line, { x: margin + labelWidth, y, font: normal, size: 9, color: ink });
+        page.drawText(field.labels[index] ?? "", {
+          x: margin + 10,
+          y,
+          font: bold,
+          size: 9,
+          color: ink,
+        });
+        page.drawText(field.lines[index] ?? "", {
+          x: margin + labelWidth,
+          y,
+          font: normal,
+          size: 9,
+          color: ink,
+        });
         y -= lineHeight;
-      });
+      }
     }
     y -= 9;
   }

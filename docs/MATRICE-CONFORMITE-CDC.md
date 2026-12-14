@@ -6,9 +6,9 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
-| APQP-01 | M | Partiel | Édition de modèles versionnés et contenus client autorisés | Créer un projet depuis une version figée et conserver sa provenance | `apqp-services.test.ts`, création depuis un modèle et brouillon privé |
+| APQP-01 | M | Opérationnel sur le web | Charger et recetter les contenus client autorisés | Créer un projet depuis une version figée et conserver sa provenance | `apqp-services.test.ts`, création concurrente d’une version et projet conservant son modèle initial |
 | APQP-02 | M | Partiel | Inclure les tâches de l’espace « Mon travail » dans les dépendances | Afficher les phases et l’effet d’une échéance avec un chemin de dépendances valide | `apqp-services.test.ts`, phases, échéances, dépendances interlivrables, refus des cycles concurrents |
-| APQP-03 | M | Partiel | Checklist configurable et suivi des réserves | Décision signée et auditée avec checklist figée, blocage après Stop | CA-04/09, `apqp-services.test.ts` |
+| APQP-03 | M | Partiel | Affecter et suivre séparément les réserves après une décision conditionnelle | Décision signée et auditée avec checklist figée, blocage après Stop | CA-04/09, `apqp-services.test.ts`, checklist issue des livrables configurés dans le modèle |
 | APQP-04 | M | Partiel | Propager la classe, le symbole et l’exigence client dans tous les usages | La même caractéristique exacte circule entre les modules | CA-02, `industrial-reference.test.ts`, recette Edge APQP au lot précédent |
 | APQP-05 | S | Opérationnel | Valider les grilles de risque de l’entreprise | Risques et métriques du seul périmètre accessible | `apqp-risk-services.test.ts` |
 | APQP-06 | S | Opérationnel pour les formats prévus | Valider les documents métier en recette | Relier nomenclature et plan à la révision exacte, avec accès protégé | `attachment-services.test.ts`, import XLSX/CSV et export multiniveau `industrial-bom.test.ts`, annotation PDF dans Edge en production |
@@ -49,11 +49,11 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
-| SPC-01 | M | Partiel | Import web, parcours appareil du chantier 09 | Conserver la valeur brute et assurer l’idempotence | CA-05/06, `spc-services.test.ts`, `mobile-sync-http.test.ts` |
+| SPC-01 | M | Opérationnel sur le web | Parcours appareil au chantier 09 | Conserver la valeur brute et assurer l’idempotence | CA-05/06, `spc-services.test.ts`, import atomique des CSV, rejet métrologique et isolation |
 | SPC-02 | M | Opérationnel sur le web | Recette sur séries client représentatives | Reproduire les sept cartes avec limites, sous-groupes et cas limites | `spc-services.test.ts`, `spc-attributes.test.ts`, sept familles rendues par la page SPC |
-| SPC-03 | M | Partiel | Compléter les règles nécessaires et appliquer les règles de dispersion | Des paramètres versionnés produisent les signaux attendus | CA-07, `spc-services.test.ts` |
+| SPC-03 | M | Partiel | Valider les règles complémentaires souhaitées par le client | Des paramètres versionnés produisent les signaux attendus | CA-07, `spc-services.test.ts`, règles de limites sur cartes de dispersion et sous-groupes sources exacts |
 | SPC-04 | M | Partiel | Diffusion, réponse attribuée et validation explicite | Dédupliquer une alerte et tracer une réaction complète | CA-07/09, `spc-services.test.ts`, boîte d’envoi |
-| SPC-05 | M | Partiel | Histogramme, rapports et affichage des conditions d’interprétation | Vérifier les indices, le test de normalité et les résultats indéfinis | `spc-services.test.ts`, indices et Jarque-Bera |
+| SPC-05 | M | Opérationnel en exploration | Valider la stabilité du processus et les paramètres sur des mesures client | Vérifier les indices, le test de normalité et les résultats indéfinis | `spc-services.test.ts`, indices, Jarque-Bera, histogramme et rapports PDF/XLSX |
 | SPC-06 | S | Opérationnel | Recette utilisateur | Relier une annotation à la mesure ou à l’horodatage en préservant la mesure | `spc-services.test.ts`, annotations immuables |
 
 ## PPAP

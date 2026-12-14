@@ -4,6 +4,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SpcChartPlot } from "@/components/spc-chart-plot";
+import { SpcImportForm } from "@/components/spc-import-form";
 import { Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
@@ -11,6 +12,7 @@ import { canUseProjectModule } from "@/server/apqp-services";
 import { assessInstrumentForSpc, listInstruments } from "@/server/msa-services";
 import { requireRequestContext } from "@/server/session";
 import { listAnnotations } from "@/server/spc-annotation-services";
+import { studyHistogram } from "@/server/spc-capability-report";
 import {
   listAlerts,
   listAttributeSubgroups,
@@ -117,6 +119,8 @@ export default async function SpcCharacteristicPage({
   const unitDefault = characteristic.unit ?? defaultInstrument?.unit ?? "";
   const precisionDefault = defaultInstrument ? String(defaultInstrument.resolution) : "";
   const latestEvaluation = evaluationRows[0];
+  const recentStudy = capabilityStudies[0];
+  const histogram = recentStudy ? await studyHistogram(db, actor, recentStudy) : [];
   const evaluationResult = object(latestEvaluation?.result);
   const chart = object(evaluationResult?.chart);
   const signals = Array.isArray(evaluationResult?.signals)
@@ -218,6 +222,9 @@ export default async function SpcCharacteristicPage({
         <p>{t("spc.refusalDefault")}</p>
       </Card>
       <Card title={t("spc.measurements")} description={t("spc.measurementsHelp")}>
+        {canWrite && siteInstruments.length > 0 && (
+          <SpcImportForm locale={locale} characteristicId={id} instruments={siteInstruments} />
+        )}
         {measurements.length ? (
           <div className="table-wrap">
             <table className="table">
@@ -627,12 +634,15 @@ export default async function SpcCharacteristicPage({
                     {signals.map((signal) => {
                       const indices = Array.isArray(signal.indices) ? signal.indices : [];
                       return (
-                        <tr key={`${String(signal.ruleId)}:${indices.join(",")}`}>
+                        <tr
+                          key={`${String(signal.component ?? "primary")}:${String(signal.ruleId)}:${indices.join(",")}`}
+                        >
                           <td>{String(signal.ruleId ?? "")}</td>
                           <td>
                             {typeof signal.kind === "string"
                               ? translateDynamic(locale, `spc.rule.${signal.kind}`)
                               : ""}
+                            {signal.component === "dispersion" ? " · Dispersion" : ""}
                           </td>
                           <td>{indices.map((value) => String(value)).join(", ")}</td>
                         </tr>
@@ -720,6 +730,7 @@ export default async function SpcCharacteristicPage({
                   <th>Pp / Ppk</th>
                   <th>{t("spc.normality")}</th>
                   <th>{t("spc.status")}</th>
+                  <th>{locale === "fr" ? "Rapport" : "Report"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -746,6 +757,12 @@ export default async function SpcCharacteristicPage({
                         <Badge tone="tone-amber">{t("spc.unvalidated")}</Badge>{" "}
                         <span>{t("spc.noThreshold")}</span>
                       </td>
+                      <td>
+                        <div className="inline-actions">
+                          <a href={`/api/spc/capability/${study.id}?format=pdf`}>PDF</a>
+                          <a href={`/api/spc/capability/${study.id}?format=xlsx`}>Excel</a>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -754,6 +771,43 @@ export default async function SpcCharacteristicPage({
           </div>
         ) : (
           <EmptyState title={t("spc.noCapability")} body={t("spc.noCapabilityHelp")} />
+        )}
+        {histogram.length > 0 && (
+          <details>
+            <summary>
+              {locale === "fr" ? "Histogramme de la dernière étude" : "Latest study histogram"}
+            </summary>
+            <p className="muted">
+              {locale === "fr"
+                ? "Fréquences mesurées par intervalle. Les limites de spécification figurent dans le rapport."
+                : "Measured frequencies by interval. Specification limits are included in the report."}
+            </p>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>{locale === "fr" ? "Intervalle" : "Interval"}</th>
+                    <th>{locale === "fr" ? "Effectif" : "Count"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {histogram.map((bin, index) => (
+                    <tr key={bin.lower}>
+                      <td>{`[${bin.lower}, ${bin.upper}${index === histogram.length - 1 ? "]" : ")"} ${characteristic.unit ?? ""}`}</td>
+                      <td>
+                        <meter
+                          aria-label={locale === "fr" ? "Effectif" : "Count"}
+                          max={Math.max(...histogram.map((item) => item.count))}
+                          value={bin.count}
+                        />{" "}
+                        {bin.count}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
         )}
       </Card>
     </>

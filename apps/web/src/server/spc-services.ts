@@ -20,6 +20,7 @@ import {
   attributeCountKind,
   calculateAttributeChart,
   calculateCapability,
+  calculateHistogram,
   calculateIndividuals,
   calculateNormality,
   calculateXbarR,
@@ -680,9 +681,12 @@ export async function evaluateChart(
       throw new ServiceError("spc_invalid_chart", 400);
     }
   }
-  let evaluation: ReturnType<typeof evaluateSpcRules>;
+  type ChartSignal = ReturnType<typeof evaluateSpcRules>["signals"][number] & {
+    component: "primary" | "dispersion";
+  };
+  let signals: ChartSignal[];
   try {
-    evaluation =
+    const evaluation =
       "pooledRate" in chart
         ? evaluateSpcRules({
             values: chart.points.map((point) => point.standardized),
@@ -700,6 +704,38 @@ export async function evaluateChart(
             lcl: chart.lcl,
             rules: ruleSet.rules as SpcRule[],
           });
+    signals = evaluation.signals.map((signal) => ({ ...signal, component: "primary" }));
+    if ("secondary" in chart) {
+      const points = chart.points.flatMap((point) => {
+        const value =
+          "range" in point
+            ? point.range
+            : "standardDeviation" in point
+              ? point.standardDeviation
+              : point.movingRange;
+        return value == null ? [] : [{ index: point.index, value }];
+      });
+      const { ucl, lcl, centerline } = chart.secondary;
+      if (points.length && ucl != null && lcl != null) {
+        const secondary = evaluateSpcRules({
+          values: points.map((point) => point.value),
+          centerline,
+          sigma: 0,
+          ucl,
+          lcl,
+          rules: ruleSet.rules.filter((rule) => rule.kind === "beyond_limits"),
+        });
+        signals.push(
+          ...secondary.signals.map(
+            (signal): ChartSignal => ({
+              ...signal,
+              indices: signal.indices.flatMap((index) => points[index]?.index ?? []),
+              component: "dispersion",
+            }),
+          ),
+        );
+      }
+    }
   } catch {
     throw new ServiceError("spc_invalid_rules", 400);
   }
@@ -720,18 +756,22 @@ export async function evaluateChart(
         to: input.to ? asDate(input.to).toISOString() : null,
         subgroupSize: subgroupSize ?? null,
       },
-      result: { chart, signals: evaluation.signals },
+      result: { chart, signals },
       ruleValidated: ruleSet.validated,
       createdByUserId: actor.userId,
     });
     if (input.createAlerts !== false) {
-      for (const signal of evaluation.signals) {
-        const groupSize = chart.method === "xbar_s" ? chart.constants.subgroupSize : 1;
-        const signalKey = `${signal.ruleId}:${signal.indices
-          .flatMap((index) =>
-            rawRows.slice(index * groupSize, (index + 1) * groupSize).map((row) => row.id),
-          )
-          .join(",")}`;
+      for (const signal of signals) {
+        const groupSize =
+          chart.method === "xbar_s" || chart.method === "xbar_r" ? (subgroupSize ?? 1) : 1;
+        const ids = signal.indices.flatMap((index) => {
+          if (chart.method === "individuals" && signal.component === "dispersion") {
+            return rawRows.slice(Math.max(0, index - 1), index + 1).map((row) => row.id);
+          }
+          return rawRows.slice(index * groupSize, (index + 1) * groupSize).map((row) => row.id);
+        });
+        const suffix = signal.component === "dispersion" ? ":dispersion" : "";
+        const signalKey = `${signal.ruleId}:${ids.join(",")}${suffix}`;
         const alertId = randomUUID();
         const inserted = await tx
           .insert(spcAlerts)
@@ -759,6 +799,7 @@ export async function evaluateChart(
               characteristicId: input.characteristicId,
               instrumentId: input.instrumentId,
               ruleKind: signal.kind,
+              component: signal.component,
               signalKey,
             },
             status: "pending",
@@ -778,7 +819,7 @@ export async function evaluateChart(
         ruleSetId: ruleSet.id,
         ruleVersion: ruleSet.version,
         ruleValidated: ruleSet.validated,
-        signalCount: evaluation.signals.length,
+        signalCount: signals.length,
         alertCount: alerts.length,
       },
     });
@@ -786,7 +827,7 @@ export async function evaluateChart(
   return {
     id,
     chart,
-    signals: evaluation.signals,
+    signals,
     alerts,
     ruleValidated: ruleSet.validated,
   };
@@ -865,7 +906,7 @@ export async function recordCapabilityStudy(
         upperSpec: input.upperSpec ?? characteristic.upperLimit ?? null,
         d2,
       },
-      result: { capability: result, normality },
+      result: { capability: result, normality, histogram: calculateHistogram(values) },
       createdByUserId: actor.userId,
     });
     await recordAudit(tx, {

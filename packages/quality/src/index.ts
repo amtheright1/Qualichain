@@ -629,7 +629,10 @@ export function calculateCapability(input: {
     !finiteNumber(input.sigmaWithin) ||
     input.sigmaWithin <= 0 ||
     (input.lowerSpec !== undefined && !finiteNumber(input.lowerSpec)) ||
-    (input.upperSpec !== undefined && !finiteNumber(input.upperSpec))
+    (input.upperSpec !== undefined && !finiteNumber(input.upperSpec)) ||
+    (input.lowerSpec !== undefined &&
+      input.upperSpec !== undefined &&
+      input.lowerSpec >= input.upperSpec)
   )
     throw new Error("invalid_capability_study");
   const valueMean = mean(input.values);
@@ -665,6 +668,38 @@ export function calculateCapability(input: {
     ppk: ppu !== null && ppl !== null ? Math.min(ppu, ppl) : null,
     conclusion: "unvalidated" as const,
   };
+}
+
+export function calculateHistogram(values: readonly number[]) {
+  if (!values.length || values.some((value) => !finiteNumber(value))) {
+    throw new Error("invalid_histogram");
+  }
+  let minimum = Infinity;
+  let maximum = -Infinity;
+  for (const value of values) {
+    minimum = Math.min(minimum, value);
+    maximum = Math.max(maximum, value);
+  }
+  const range = maximum - minimum;
+  const bins = Math.min(24, Math.ceil(Math.sqrt(values.length)));
+  const width = range / bins;
+  if (!Number.isFinite(width) || !width || minimum + width === minimum) {
+    return [{ lower: minimum, upper: maximum, count: values.length }];
+  }
+  const bounds = Array.from({ length: bins + 1 }, (_, index) =>
+    index === bins ? maximum : minimum + width * index,
+  );
+  const counts = Array.from({ length: bins }, () => 0);
+  for (const value of values) {
+    const upperIndex = bounds.findIndex((bound) => bound > value);
+    const index = upperIndex < 0 ? bins - 1 : upperIndex - 1;
+    counts[index] = (counts[index] ?? 0) + 1;
+  }
+  return counts.map((count, index) => ({
+    lower: bounds[index] ?? minimum,
+    upper: bounds[index + 1] ?? maximum,
+    count,
+  }));
 }
 
 /**

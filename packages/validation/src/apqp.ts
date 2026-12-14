@@ -11,6 +11,30 @@ const dateValue = z.preprocess(
     .nullable(),
 );
 
+const templateDeliverable = z.object({
+  code: referenceCodeSchema,
+  title: entityName,
+  description: z.string().trim().max(2000).optional(),
+});
+export const saveApqpTemplateSchema = z.object({
+  code: referenceCodeSchema,
+  name: entityName,
+  description: z.string().trim().max(2000).optional(),
+  version: z.coerce.number().int().min(1).max(9999),
+  phases: z
+    .array(
+      z.object({
+        name: entityName,
+        deliverables: z
+          .array(templateDeliverable)
+          .min(1)
+          .max(25)
+          .refine((list) => new Set(list.map((item) => item.code)).size === list.length),
+      }),
+    )
+    .length(5),
+});
+
 export const createApqpProjectSchema = z.object({
   code: referenceCodeSchema,
   name: entityName,

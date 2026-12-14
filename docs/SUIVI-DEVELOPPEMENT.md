@@ -131,4 +131,10 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Edge a confirmé deux imports, la persistance des données et la conservation de la gamme figée. La recette a ensuite vérifié les provenances du paquet PDS après passage par APQP, PFMEA, MSA et SPC, le verrou D-14 et le PPAP de 18 éléments. La pièce manuelle a été rattachée et le PSW signé dans l’interface. Le navigateur a téléchargé le PDF en français et le classeur en anglais et vérifié les refus d’accès par profil et par entreprise.
 - Vitest général à cette étape · 188 tests réussis dans 46 fichiers. TypeScript sur les sept workspaces et build Next.js de production réussis.
 
-**Prochaine action** · Achever le contrôle des imports SPC, de la dispersion et des rapports de capabilité.
+## Clôture web · Modèles APQP et exploitation SPC
+
+- L’administration d’organisation crée les cinq phases et leurs points de revue dans un modèle APQP versionné. Un projet conserve sa version initiale. Une seconde tentative concurrente de créer la même version est refusée. Les points du modèle deviennent les livrables et sont figés dans l’instantané de revue de jalon.
+- Le SPC importe les mesures et comptages CSV sous la même porte métrologique que la saisie. Les identifiants de ligne garantissent la reprise sans duplication. Un lot avec une ligne refusée reste sans écritures. Les cartes de dispersion appliquent les règles de dépassement de limites configurées et conservent les mesures exactes du sous-groupe. L’histogramme fige les fréquences sur l’échantillon de capabilité, exportable en PDF et Excel avec ses limites de spécification.
+- Vingt et un tests ciblés APQP, SPC, PDS et cartes attributaires réussis. Ils couvrent les permissions, les limites de casier d’histogramme, la lecture des exports et les refus. Le contrôle TypeScript web a réussi.
+
+**Prochaine action** · Valider les rapports MSA et PDS et le refus métrologique remanié pour une étude rejetée.

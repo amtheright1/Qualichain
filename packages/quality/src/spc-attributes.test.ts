@@ -60,7 +60,10 @@ it("refuses incompatible subgroup sizes and handles degenerate observations", ()
   expect(() =>
     calculateAttributeChart({
       kind: "p",
-      subgroups: [{ count: 11, sampleSize: 10 }, { count: 2, sampleSize: 20 }],
+      subgroups: [
+        { count: 11, sampleSize: 10 },
+        { count: 2, sampleSize: 20 },
+      ],
       sigmaMultiplier: 3,
     }),
   ).toThrow();

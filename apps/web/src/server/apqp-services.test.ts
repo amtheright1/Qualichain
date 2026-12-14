@@ -11,7 +11,7 @@ import {
   users,
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   activateApqpProjectDraft,
@@ -28,6 +28,7 @@ import {
   updateProjectDeliverable,
   updateProjectPhaseSchedule,
 } from "./apqp-services";
+import { readApqpTemplate, saveApqpTemplate } from "./apqp-template-services";
 import {
   createCharacteristic,
   createProduct,
@@ -163,6 +164,70 @@ afterAll(async () => {
 });
 
 describe("APQP project lifecycle", () => {
+  it("versions tenant-defined phases and checklists while preserving projects created from older templates", async () => {
+    const fixture = await createFixture("apqp-template-org");
+    const other = await createFixture("apqp-template-other");
+    const admin = actor(fixture, fixture.qualityId, "admin_client");
+    const manager = actor(fixture, fixture.managerId, "project_manager", fixture.siteId);
+    const stranger = actor(other, other.qualityId, "admin_client");
+    const phases = Array.from({ length: 5 }, (_, index) => ({
+      name: `Étape client ${index + 1}`,
+      deliverables: [{ code: `LIV-${index + 1}`, title: `Point de contrôle ${index + 1}` }],
+    }));
+    const specification = { code: "CUSTOM", name: "Modèle client fictif", version: 1, phases };
+    await expect(saveApqpTemplate(db, manager, specification)).rejects.toMatchObject({
+      status: 403,
+    });
+    const version = await saveApqpTemplate(db, admin, specification);
+    await expect(readApqpTemplate(db, stranger, version.id)).rejects.toMatchObject({ status: 404 });
+    const project = await createProjectFromTemplate(db, manager, {
+      code: "APQP-CUSTOM",
+      name: "Projet personnalisé",
+      siteId: fixture.siteId,
+      templateId: version.id,
+      teamMembershipIds: [],
+    });
+    const v2phases = phases.map((phase) => ({ ...phase, name: `${phase.name} v2` }));
+    const attempts = await Promise.allSettled([
+      saveApqpTemplate(db, admin, { ...specification, version: 2, phases: v2phases }),
+      saveApqpTemplate(db, admin, { ...specification, version: 2, phases: v2phases }),
+    ]);
+    expect(attempts.filter((attempt) => attempt.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.find((attempt) => attempt.status === "rejected")).toMatchObject({
+      reason: { code: "apqp_template_version_conflict" },
+    });
+    const detail = await getApqpProject(db, manager, project.id);
+    const phase = detail?.phases[0];
+    const item = phase?.deliverables[0];
+    if (!phase || !item) throw new Error("Missing customized project plan");
+    expect(phase.name).toBe("Étape client 1");
+    await updateProjectDeliverable(db, manager, {
+      projectId: project.id,
+      phaseId: phase.id,
+      deliverableId: item.id,
+      status: "complete",
+      assigneeMembershipId: null,
+      dueDate: null,
+      comment: "Preuve de recette examinée.",
+    });
+    await setProjectPhaseStatus(db, manager, {
+      projectId: project.id,
+      phaseId: phase.id,
+      status: "complete",
+      comment: "Fin de phase.",
+    });
+    await recordProjectGateReview(db, manager, {
+      projectId: project.id,
+      phaseId: phase.id,
+      decision: "go",
+      comment: "Point client couvert.",
+      confirmed: true,
+    });
+    expect(
+      (await getApqpProject(db, manager, project.id))?.gateReviews[0]?.checklistSnapshot,
+    ).toMatchObject([{ code: "LIV-1", title: "Point de contrôle 1", status: "complete" }]);
+  });
+
   it("keeps incomplete drafts private and activates a complete revision exactly once", async () => {
     const fixture = await createFixture("apqp-draft");
     const other = await createFixture("foreign-apqp-draft");
@@ -391,7 +456,12 @@ describe("APQP project lifecycle", () => {
     const audit = await db
       .select({ action: auditEvents.action, entityId: auditEvents.entityId })
       .from(auditEvents)
-      .where(eq(auditEvents.action, "apqp.gate_review.recorded"));
+      .where(
+        and(
+          eq(auditEvents.action, "apqp.gate_review.recorded"),
+          eq(auditEvents.tenantId, fixture.tenantId),
+        ),
+      );
     expect(audit).toHaveLength(2);
     expect(audit.map((item) => item.entityId)).toEqual(
       detail?.gateReviews.map((review) => review.id),

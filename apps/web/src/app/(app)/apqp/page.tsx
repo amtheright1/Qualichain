@@ -4,6 +4,7 @@ import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/comp
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { getProgramMetrics } from "@/server/apqp-risk-services";
 import { listApqpProjectDrafts, listApqpProjects, listApqpTemplates } from "@/server/apqp-services";
+import { canConfigureApqpTemplates } from "@/server/apqp-template-services";
 import { scopedProjectIds } from "@/server/project-role-access";
 import { listSites } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
@@ -47,12 +48,18 @@ export default async function ApqpProjectsPage() {
         title={t("apqp.title")}
         subtitle={t("apqp.subtitle")}
         actions={
-          canManage &&
-          context.actor.industrialAccess !== false && (
-            <Link className="btn btn-secondary" href="/apqp/drafts/new">
-              {locale === "fr" ? "Préparer un projet" : "Prepare a project"}
-            </Link>
-          )
+          <div className="inline-actions">
+            {canConfigureApqpTemplates(context.actor) && (
+              <Link className="btn btn-secondary" href="/apqp/templates">
+                {locale === "fr" ? "Modèles APQP" : "APQP templates"}
+              </Link>
+            )}
+            {canManage && context.actor.industrialAccess !== false && (
+              <Link className="btn btn-secondary" href="/apqp/drafts/new">
+                {locale === "fr" ? "Préparer un projet" : "Prepare a project"}
+              </Link>
+            )}
+          </div>
         }
       />
       {drafts.length > 0 && (

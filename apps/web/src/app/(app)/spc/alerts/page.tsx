@@ -95,6 +95,13 @@ export default async function SpcAlertsPage() {
     const found = instruments.find((instrument) => instrument.id === instrumentId);
     return found ? `${found.code} — ${found.name}` : instrumentId;
   };
+  const signalLabel = (alert: (typeof alerts)[number]) =>
+    [
+      translateDynamic(locale, `spc.rule.${alert.ruleKind}`),
+      alert.signalKey.endsWith(":dispersion") ? "Dispersion" : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const open = alerts.filter((alert) => alert.status === "open");
   const closed = alerts.filter((alert) => alert.status === "closed");
   const canWrite = hasPermission(actor.role, "quality:write");
@@ -139,7 +146,7 @@ export default async function SpcAlertsPage() {
                   <tr key={alert.id}>
                     <td>{characteristicLabel(alert.characteristicId)}</td>
                     <td>{instrumentLabel(alert.instrumentId)}</td>
-                    <td>{translateDynamic(locale, `spc.rule.${alert.ruleKind}`)}</td>
+                    <td>{signalLabel(alert)}</td>
                     <td>{dateTime(alert.openedAt)}</td>
                     <td>
                       <Badge tone={alert.status === "open" ? "tone-amber" : "tone-slate"}>
@@ -162,9 +169,7 @@ export default async function SpcAlertsPage() {
           <Card
             key={alert.id}
             title={characteristicLabel(alert.characteristicId)}
-            description={`${translateDynamic(locale, `spc.rule.${alert.ruleKind}`)} · ${instrumentLabel(
-              alert.instrumentId,
-            )}`}
+            description={`${signalLabel(alert)} · ${instrumentLabel(alert.instrumentId)}`}
           >
             <p>
               <Badge tone={alert.status === "open" ? "tone-amber" : "tone-slate"}>
