@@ -23,7 +23,7 @@ import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { industrialAction } from "../actions/industrial-reference";
-import { getCoreToolReference } from "./core-tool-reference";
+import { getCoreToolReference, listCoreToolProjectReferences } from "./core-tool-reference";
 import { createFmea } from "./fmea-services";
 import {
   linkIndustrialArticleReference,
@@ -386,6 +386,15 @@ describe("industrial reference foundations on a fresh database", () => {
         .where(eq(industrialCustomerClassifications.id, first.id)),
     ).rejects.toThrow();
     const input = { projectId: org.p1, contextId: context.id, customerId: client.id };
+    await expect(
+      listCoreToolProjectReferences(db, org.admin, org.p1, "apqp"),
+    ).resolves.toMatchObject([
+      { contextId: context.id, revisionId: draft.id, code: org.product.code },
+    ]);
+    await expect(listCoreToolProjectReferences(db, org.admin, org.p2, "apqp")).resolves.toEqual([]);
+    await expect(
+      listCoreToolProjectReferences(db, other.admin, org.p1, "apqp"),
+    ).rejects.toMatchObject({ status: 404 });
     for (const module of ["apqp", "fmea", "control_plan", "msa", "ppap"] as const) {
       const snapshot = await getCoreToolReference(db, org.admin, { ...input, module });
       expect(snapshot.specifications.map((row) => row.id)).toEqual([characteristic.id]);

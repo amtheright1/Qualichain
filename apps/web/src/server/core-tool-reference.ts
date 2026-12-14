@@ -8,7 +8,10 @@ import {
 import { coreToolReferenceContextSchema } from "@qualichain/validation";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { assertProjectModulePermission } from "./apqp-services";
-import { getIndustrialRevisionContext } from "./industrial-reference";
+import {
+  getIndustrialRevisionContext,
+  listIndustrialRevisionsInScope,
+} from "./industrial-reference";
 import { type Actor, type DbExecutor, ServiceError } from "./services";
 
 const modulePermissions = {
@@ -19,6 +22,28 @@ const modulePermissions = {
   spc: "quality:read",
   ppap: "ppap:read",
 } as const;
+
+export async function listCoreToolProjectReferences(
+  db: DbExecutor,
+  actor: Actor,
+  projectId: string,
+  module: keyof typeof modulePermissions,
+) {
+  const project = await assertProjectModulePermission(
+    db,
+    actor,
+    projectId,
+    modulePermissions[module],
+    module === "fmea",
+  );
+  if (project.status !== "active" || !project.siteId) return [];
+  try {
+    return await listIndustrialRevisionsInScope(db, actor, { projectId, siteId: project.siteId });
+  } catch (error) {
+    if (error instanceof ServiceError && [403, 404].includes(error.status)) return [];
+    throw error;
+  }
+}
 
 /** Exact references for a Core Tool. Module approval and release checks remain with the consumer. */
 export async function getCoreToolReference(db: DbExecutor, actor: Actor, raw: unknown) {

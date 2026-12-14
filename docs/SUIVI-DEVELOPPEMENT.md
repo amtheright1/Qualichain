@@ -33,4 +33,10 @@ Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`
 - Les trois tests ciblant les tâches et la migration historique ont réussi après l’ajout de 0040. Ils couvrent l’ordre de décision, le retour en correction et le refus d’un approbateur hors équipe.
 - Restent à compléter pour le 02 les imports de nomenclatures, gammes et spécifications, l’annotation graphique native de PDF, les notifications hors application et la couverture transversale de l’impact. Le scan antivirus dépend d’un service externe.
 
-**Prochaine action** · Relier la fiche APQP aux révisions exactes de son projet au moyen du contrat du référentiel. Poursuivre ensuite l’intégration dans les autres modules. Les profils et règles à obtenir figurent dans `DECISIONS-ET-QUESTIONS.md`.
+## 03 · APQP
+
+- La fiche affiche les révisions exactes rattachées au projet et ouvre la fiche du référentiel dans leur contexte. La lecture vérifie les droits APQP et les droits du référentiel, ainsi que l’organisation, le site et le projet.
+- Douze tests réussis dans les suites APQP et référentiel. Le test de raccordement couvre un rattachement exact, un autre projet sans rattachement et le refus interentreprises.
+- Les modèles de référence soumis à autorisation, le Gantt avec dépendances et la gestion de checklists propres à chaque standard restent à traiter.
+
+**Prochaine action** · Exploiter les références partagées dans les fiches AMDEC et vérifier le filtrage des étapes par site.

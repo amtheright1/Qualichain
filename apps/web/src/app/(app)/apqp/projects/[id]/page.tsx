@@ -10,6 +10,7 @@ import {
   listApqpTemplates,
   listAssignableProjectMemberships,
 } from "@/server/apqp-services";
+import { listCoreToolProjectReferences } from "@/server/core-tool-reference";
 import { listIndustrialScopes } from "@/server/industrial-reference";
 import { ServiceError } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
@@ -129,6 +130,9 @@ export default async function ApqpProjectDetailPage({
     : hasPermission(context.actor.role, "reference:read")
       ? "/reference"
       : null;
+  const attachedRevisions = referenceScope
+    ? await listCoreToolProjectReferences(context.db, context.actor, project.id, "apqp")
+    : [];
   return (
     <>
       <PageHeader
@@ -154,6 +158,25 @@ export default async function ApqpProjectDetailPage({
       />
 
       {project.isNonNormative ? <Alert tone="warning">{t("apqp.template.demoNote")}</Alert> : null}
+
+      {attachedRevisions.length > 0 && (
+        <Card
+          title={locale === "fr" ? "Révisions rattachées au projet" : "Project reference revisions"}
+        >
+          <ul className="catalog-list">
+            {attachedRevisions.map((row) => (
+              <li key={row.contextId}>
+                <Link
+                  className="link"
+                  href={`/reference/revisions/${row.revisionId}?context=${row.contextId}`}
+                >
+                  <code>{row.code}</code> · {row.designation} · {row.revision}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {!project.templateCode ? (
         <div className="split">
