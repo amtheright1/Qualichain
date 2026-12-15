@@ -224,3 +224,9 @@ Les six tests PPAP passent. La déconnexion invalide la session en base et effac
 Vitest, un seul worker, 47 fichiers, 195 réussites sur 196 au premier passage. Seule la comparaison du schéma historique attendait deux colonnes de moins. Ajout des attentes explicites process_family et project_id à NULL, sans retirer de champ historique. Rejeu des deux tests de restauration et d’échec transactionnel réussi. Les 196 cas sont passés en cumul.
 
 **Prochaine action** · Terminer TypeScript, Biome, build isolé et parcours Edge, puis synchroniser le rapport et le guide.
+
+## Recette Edge et retours de validation
+
+Build isolé sur le jeu mega-02-prod-cloture-web-55. Imports et gel, planning avec prédécesseur, sept étapes AMDEC dans les deux langues, décision Qualité distincte, critère et revue PDS avec verrou mobile, rapports, SPC avec vérification avant clôture, archive et refus PPAP. Portail client FR/EN sur développement isolé avec boîte locale. TypeScript passe sur sept workspaces et Biome sur copie LF après deux ajustements. Correction des messages dynamiques, du statut d’action AMDEC et du diagnostic Ppk sans lecture SPC. Deux tests bilingues complémentaires réussis.
+
+**Prochaine action** · Recompiler le web avec les libellés corrigés, vérifier le jeu manuel séparé puis synchroniser les documents finaux.

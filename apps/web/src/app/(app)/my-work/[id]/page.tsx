@@ -61,7 +61,7 @@ export default async function ProjectWorkPage({ params }: { params: Promise<{ id
       initial: task?.gateReviewId ?? undefined,
       options: result.gates.map((g) => ({
         value: g.id,
-        label: formatDateTime(locale, g.date) + " · " + g.comment,
+        label: `${formatDateTime(locale, g.date)} · ${g.comment}`,
       })),
     },
     {

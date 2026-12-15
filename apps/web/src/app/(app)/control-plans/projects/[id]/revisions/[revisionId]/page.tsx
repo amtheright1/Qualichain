@@ -138,6 +138,9 @@ export default async function ControlPlanRevisionPage({
   const latestChecks = new Map(checks.map((check) => [check.criterionId, check]));
   const base = { projectId: id, revisionId };
   const review = await planReviewState(db, actor, revisionId);
+  const restrictedPpk =
+    issues.some((issue) => issue.code === "ppk_unavailable") &&
+    !(await canUseProjectModule(db, actor, id, "quality:read"));
   const canMeasure =
     detail.revision.status === "draft" &&
     (await canUseProjectModule(db, actor, id, "quality:write"));
@@ -459,13 +462,17 @@ export default async function ControlPlanRevisionPage({
         {review.history.map((h) => (
           <p key={h.sequence}>
             {h.sequence} · {h.createdAt.toISOString()} · {labels[h.decision]} · {h.comment} ·{" "}
-            {h.digest === review.digest && review.ready && h.sequence === review.history.length
+            {restrictedPpk
               ? fr
-                ? "Actuel"
-                : "Current"
-              : fr
-                ? "Historique"
-                : "Historical"}
+                ? "Validité à vérifier avec un accès SPC"
+                : "SPC access required to check validity"
+              : h.digest === review.digest && review.ready && h.sequence === review.history.length
+                ? fr
+                  ? "Actuel"
+                  : "Current"
+                : fr
+                  ? "Historique"
+                  : "Historical"}
           </p>
         ))}
         {editable &&
@@ -502,7 +509,11 @@ export default async function ControlPlanRevisionPage({
               <li
                 key={`${issue.code}-${issue.lineId ?? issue.sourceEntityId}-${issue.controlKind ?? ""}-${issue.field ?? ""}`}
               >
-                {translateDynamic(locale, `controlPlan.issue.${issue.code}`)}
+                {restrictedPpk && issue.code === "ppk_unavailable"
+                  ? fr
+                    ? "Lecture SPC requise pour vérifier le Ppk"
+                    : "SPC read access required to check Ppk"
+                  : translateDynamic(locale, `controlPlan.issue.${issue.code}`)}
                 {"lineId" in issue && issue.lineId
                   ? ` · ${t("controlPlan.lineNumber", {
                       number: detail.lines.findIndex((line) => line.id === issue.lineId) + 1,

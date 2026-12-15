@@ -498,7 +498,7 @@ export default async function FmeaDetailPage({
           <p>{t("fmea.rerateHelp")}</p>
           {actions.map((action) => (
             <p key={action.id}>
-              {action.description} · {action.status}
+              {action.description} · {translateDynamic(locale, `fmea.${action.status}`)}
             </p>
           ))}
           {editable && profile ? (

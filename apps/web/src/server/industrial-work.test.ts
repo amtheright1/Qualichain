@@ -177,20 +177,18 @@ it("restricts task assignment, prevents self-approval and records a staged revie
       saveIndustrialTask(db, manager, { ...input, preliminaryApprovers: [outsider.userId] }),
     ).rejects.toMatchObject({ code: "industrial_task_member" });
     const gateReviewId = randomUUID();
-    await db
-      .insert(projectGateReviews)
-      .values({
-        id: gateReviewId,
-        projectId,
-        tenantId,
-        phaseId: phase,
-        decision: "go_with_conditions",
-        comment: "Vérifier les écarts",
-        checklistSnapshot: [],
-        actorUserId: manager.userId,
-        actorRole: manager.role,
-        signatureIntent: "Accord conditionnel",
-      });
+    await db.insert(projectGateReviews).values({
+      id: gateReviewId,
+      projectId,
+      tenantId,
+      phaseId: phase,
+      decision: "go_with_conditions",
+      comment: "Vérifier les écarts",
+      checklistSnapshot: [],
+      actorUserId: manager.userId,
+      actorRole: manager.role,
+      signatureIntent: "Accord conditionnel",
+    });
     const reserve = await saveIndustrialTask(db, manager, {
       ...input,
       gateReviewId,
