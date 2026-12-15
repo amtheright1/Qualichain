@@ -200,3 +200,9 @@ Construction de la grille par pièces, opérateurs et répétitions, avec saisie
 Les profils PPAP, PDS et SPC peuvent référencer une exigence exacte et les identifiants des classifications associées. Les versions de travail courantes sont signalées séparément. La lecture des catalogues complets exige un droit organisation. Les décisions vérifient le lien client–article. Les quatre suites ont passé 26 tests puis le test de conservation d’une version de profil a réussi. Migration appliquée sur bases isolées.
 
 **Prochaine action** · Rattachements de gamme et versions autonomes du processus dans les échanges.
+
+## Échanges de gamme et de processus
+
+Le test industrial-technical-exchange réussit sur PGlite isolé avec réouverture du classeur. Le même fichier est reconnu de manière idempotente. Une autre demande de création portant sur un numéro déjà consommé est refusée.
+
+**Prochaine action** · Contexte projet des preuves MSA et SPC, cohérence et impact.

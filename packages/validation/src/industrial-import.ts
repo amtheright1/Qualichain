@@ -53,6 +53,8 @@ export const industrialExchangeColumns = {
     "changeReason",
     "description",
     "sourceReference",
+    "processVersion",
+    "customerRequirementId",
   ],
   routing: [
     "articleCode",
@@ -69,6 +71,8 @@ export const industrialExchangeColumns = {
     "toCode",
     "edgeKind",
     "label",
+    "useType",
+    "targetId",
   ],
 } as const satisfies Record<ExchangeCategory, readonly string[]>;
 

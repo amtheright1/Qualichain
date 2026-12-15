@@ -1,22 +1,41 @@
 import {
+  characteristics,
+  industrialBomLines,
+  industrialBomVersions,
+  industrialDocumentVersions,
   industrialLocations,
+  industrialOperationUses,
+  industrialResources,
   industrialRoutingEdges,
   industrialRoutingOperations,
   industrialRoutings,
   industrialRoutingVersions,
+  msaInstruments,
   products,
   sites,
 } from "@qualichain/db/schema";
 import {
+  industrialOperationUseSchema,
   industrialRoutingEdgeSchema,
   industrialRoutingOperationSchema,
   referenceCodeSchema,
 } from "@qualichain/validation";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { linkIndustrialRoutingEdge, saveIndustrialRoutingOperation } from "./industrial-routing";
+import {
+  addIndustrialOperationUse,
+  linkIndustrialRoutingEdge,
+  saveIndustrialRoutingOperation,
+} from "./industrial-routing";
 import { type Actor, type DbExecutor, ServiceError } from "./services";
 
+const useColumns = {
+  specification: "specificationId",
+  resource: "resourceId",
+  document: "documentVersionId",
+  instrument: "instrumentId",
+  bom: "bomLineId",
+} as const;
 type Cells = Record<string, string | undefined>;
 const code = (value?: string) => value?.toUpperCase() ?? "";
 const key = (...parts: (string | number)[]) => JSON.stringify(parts);
@@ -26,6 +45,8 @@ function routingScope(db: DbExecutor, tenantId: string) {
     .select({
       id: industrialRoutingVersions.id,
       lock: industrialRoutingVersions.lockVersion,
+      productId: industrialRoutingVersions.productId,
+      revisionId: industrialRoutingVersions.productRevisionId,
       siteId: sql<string>`${sites.id}`.as("scope_site_id"),
       site: sql<string>`${sites.code}`.as("scope_site_code"),
       article: sql<string>`${products.code}`.as("scope_article_code"),
@@ -167,6 +188,7 @@ export async function prepareRoutingExchangeRows(db: DbExecutor, actor: Actor, r
   for (const [index, row] of rows.entries()) {
     const route = candidateRoutes[index];
     if (!route) continue;
+    if (row.rowType === "use") continue;
     const keys =
       row.rowType === "operation"
         ? [key(route.id, code(row.operationCode)), key(route.id, Number(row.sequence))]
@@ -186,6 +208,7 @@ export async function prepareRoutingExchangeRows(db: DbExecutor, actor: Actor, r
       data: undefined as Record<string, unknown> | undefined,
     };
     if (!route || route.sealedAt) candidate.errors.push("routingDraft");
+    if (row.rowType === "use") return candidate;
     if (row.rowType !== "operation" && row.rowType !== "edge") candidate.errors.push("rowType");
     if (!route || candidate.errors.length || row.rowType === "edge") return candidate;
     const workstationId = stationIds.get(key(route.siteId, code(row.workstationCode)));
@@ -249,6 +272,101 @@ export async function prepareRoutingExchangeRows(db: DbExecutor, actor: Actor, r
       candidate.data = { ...parsed.data, rowType: "edge", from, to };
     }
   }
+  const uses = new Set<string>();
+  for (const [index, row] of rows.entries()) {
+    const candidate = prepared[index],
+      route = candidateRoutes[index];
+    if (!candidate || !route || candidate.errors.length || row.rowType !== "use") continue;
+    const operationCode = code(row.operationCode);
+    const input = industrialOperationUseSchema.omit({ operationId: true }).safeParse({
+      routingVersionId: route.id,
+      expectedLock: route.lock,
+      type: row.useType,
+      targetId: row.targetId,
+    });
+    if (!input.success || !planned.has(key(route.id, operationCode))) {
+      candidate.errors.push("useTarget");
+      continue;
+    }
+    const { type, targetId } = input.data;
+    const useKey = key(route.id, operationCode, type, targetId);
+    if (uses.has(useKey)) candidate.errors.push("duplicate");
+    uses.add(useKey);
+    const table = type === "resource" ? industrialResources : msaInstruments;
+    const [valid] =
+      type === "specification"
+        ? await db
+            .select({ id: characteristics.id })
+            .from(characteristics)
+            .where(
+              and(
+                eq(characteristics.tenantId, tenantId),
+                eq(characteristics.productId, route.productId),
+                eq(characteristics.id, targetId),
+                route.revisionId
+                  ? eq(characteristics.productRevisionId, route.revisionId)
+                  : undefined,
+              ),
+            )
+        : type === "document"
+          ? await db
+              .select({ id: industrialDocumentVersions.id })
+              .from(industrialDocumentVersions)
+              .where(
+                and(
+                  eq(industrialDocumentVersions.tenantId, tenantId),
+                  eq(industrialDocumentVersions.id, targetId),
+                  eq(industrialDocumentVersions.status, "approved"),
+                ),
+              )
+          : type === "bom"
+            ? await db
+                .select({ id: industrialBomLines.id })
+                .from(industrialBomLines)
+                .innerJoin(
+                  industrialBomVersions,
+                  eq(industrialBomVersions.id, industrialBomLines.bomVersionId),
+                )
+                .where(
+                  and(
+                    eq(industrialBomLines.tenantId, tenantId),
+                    eq(industrialBomLines.id, targetId),
+                    eq(industrialBomVersions.tenantId, tenantId),
+                    eq(industrialBomVersions.status, "sealed"),
+                    eq(industrialBomVersions.productId, route.productId),
+                    route.revisionId
+                      ? eq(industrialBomVersions.productRevisionId, route.revisionId)
+                      : undefined,
+                  ),
+                )
+            : await db
+                .select({ id: table.id })
+                .from(table)
+                .where(
+                  and(
+                    eq(table.id, targetId),
+                    eq(table.tenantId, tenantId),
+                    eq(table.siteId, route.siteId),
+                    eq(table.status, "active"),
+                  ),
+                );
+    if (!valid) candidate.errors.push("useTarget");
+    const opId = operationIds.get(key(route.id, operationCode));
+    if (opId) {
+      const [existing] = await db
+        .select({ id: industrialOperationUses.id })
+        .from(industrialOperationUses)
+        .where(
+          and(
+            eq(industrialOperationUses.tenantId, tenantId),
+            eq(industrialOperationUses.operationId, opId),
+            eq(industrialOperationUses[useColumns[type]], targetId),
+          ),
+        );
+      if (existing) candidate.errors.push("existing");
+    }
+    if (!candidate.errors.length) candidate.data = { ...input.data, operationCode, rowType: "use" };
+  }
   return prepared;
 }
 
@@ -261,7 +379,7 @@ export async function confirmRoutingExchangeRows(
   const ordered = [...rows].sort(
     (a, b) =>
       String(a.data?.routingVersionId).localeCompare(String(b.data?.routingVersionId)) ||
-      Number(a.data?.rowType === "edge") - Number(b.data?.rowType === "edge"),
+      Number(a.data?.rowType !== "operation") - Number(b.data?.rowType !== "operation"),
   );
   for (const { data } of ordered) {
     const routeId = String(data?.routingVersionId);
@@ -269,6 +387,19 @@ export async function confirmRoutingExchangeRows(
     const input = { ...data, expectedLock: Number(data?.expectedLock) + count };
     if (data?.rowType === "operation") {
       await saveIndustrialRoutingOperation(db, actor, input);
+    } else if (data?.rowType === "use") {
+      const [operation] = await db
+        .select({ id: industrialRoutingOperations.id })
+        .from(industrialRoutingOperations)
+        .where(
+          and(
+            eq(industrialRoutingOperations.tenantId, actor.tenantId),
+            eq(industrialRoutingOperations.routingVersionId, routeId),
+            eq(industrialRoutingOperations.code, String(data.operationCode)),
+          ),
+        );
+      if (!operation) throw new ServiceError("industrial_import_conflict", 409);
+      await addIndustrialOperationUse(db, actor, { ...input, operationId: operation.id });
     } else {
       const from = String(data?.from);
       const to = String(data?.to);
@@ -376,6 +507,46 @@ export async function exportRoutingExchangeRows(db: DbExecutor, actor: Actor) {
         edge.kind,
         edge.label,
       ]);
+  }
+  const links = await db
+    .select()
+    .from(industrialOperationUses)
+    .where(
+      and(
+        eq(industrialOperationUses.tenantId, tenantId),
+        inArray(
+          industrialOperationUses.operationId,
+          operations.map((r) => r.operation.id),
+        ),
+      ),
+    )
+    .orderBy(asc(industrialOperationUses.id))
+    .limit(10001);
+  const lookup = new Map(operations.map((r) => [r.operation.id, r]));
+  for (const link of links) {
+    const row = lookup.get(link.operationId);
+    if (!row) continue;
+    for (const [type, column] of Object.entries(useColumns)) {
+      if (link[column])
+        rows.push([
+          row.article,
+          row.site,
+          row.routing,
+          row.version,
+          "use",
+          row.operation.code,
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          type,
+          link[column],
+        ]);
+    }
   }
   return rows.map((row) => row.map((value) => String(value ?? "")));
 }

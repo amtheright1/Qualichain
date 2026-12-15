@@ -7,10 +7,15 @@ import {
   industrialUnits,
   productRevisions,
   products,
+  industrialProcessSpecificationVersions as versions,
 } from "@qualichain/db/schema";
-import { createCharacteristicSchema } from "@qualichain/validation";
+import {
+  createCharacteristicSchema,
+  versionProcessSpecificationSchema,
+} from "@qualichain/validation";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { versionIndustrialProcessSpecification } from "./industrial-process-specification";
 import { createCharacteristic } from "./reference-services";
 import { type Actor, type DbExecutor, ServiceError } from "./services";
 
@@ -92,6 +97,8 @@ export async function prepareSpecificationExchangeRows(
       .select({
         id: characteristics.id,
         productId: characteristics.productId,
+        classId: characteristics.classId,
+        identity: characteristics.identityId,
         code: characteristics.code,
         revisionId: characteristics.productRevisionId,
         kind: characteristicIdentities.kind,
@@ -132,6 +139,20 @@ export async function prepareSpecificationExchangeRows(
     const id = key(row.productId, row.code);
     if ((latest.get(id)?.version ?? 0) < row.version) latest.set(id, row);
   }
+  const versionsByIdentity = await db
+    .select({ id: versions.identityId, version: versions.version })
+    .from(versions)
+    .where(
+      and(
+        eq(versions.tenantId, tenantId),
+        inArray(
+          versions.identityId,
+          specifications.map((r) => r.identity),
+        ),
+      ),
+    )
+    .orderBy(asc(versions.version));
+  const current = new Map(versionsByIdentity.map((r) => [r.id, r.version]));
   const rowKeys = rows.map((row) => key(code(row.articleCode), code(row.revision), code(row.code)));
   const counts = new Map<string, number>();
   for (const id of rowKeys) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -147,10 +168,51 @@ export async function prepareSpecificationExchangeRows(
     const documentVersionId = documentIds.get(
       key(code(row.documentCode), Number(row.documentVersion)),
     );
-    if (revision?.status !== "draft") errors.add("specificationDraft");
+
     if (row.unitCode && !unitId) errors.add("unitCode");
     if ((row.documentCode || row.documentVersion) && !documentVersionId)
       errors.add("documentVersionId");
+    if (row.processVersion) {
+      const source = revision && specs.get(key(revision.id, specification));
+      const expectedVersion = Number(row.processVersion) - 1;
+      const versionInput = versionProcessSpecificationSchema.safeParse({
+        sourceSpecificationId: source?.id,
+        expectedVersion,
+        changeReason: row.changeReason,
+      });
+      const definition = createCharacteristicSchema.safeParse({
+        ...row,
+        kind: undefined,
+        code: specification,
+        productRevisionId: revision?.id,
+        classId: source?.classId,
+        unitId,
+        documentVersionId,
+      });
+      if (
+        !versionInput.success ||
+        !source ||
+        source.kind !== "process" ||
+        classIds.get(code(row.classCode)) !== source.classId ||
+        (current.get(source.identity) ?? 0) !== expectedVersion ||
+        row.previousRevision ||
+        (row.kind && row.kind !== "process")
+      )
+        errors.add("processVersion");
+      if ((counts.get(rowKeys[index] ?? "") ?? 0) > 1) errors.add("duplicate");
+      for (const issue of definition.error?.issues ?? [])
+        errors.add(String(issue.path[0] ?? "row"));
+      return {
+        code: specification,
+        name: row.name ?? "",
+        errors: [...errors],
+        data:
+          definition.success && versionInput.success
+            ? { ...definition.data, ...versionInput.data }
+            : undefined,
+      };
+    }
+    if (revision?.status !== "draft") errors.add("specificationDraft");
     if (revision && specs.has(key(revision.id, specification))) errors.add("existing");
     if (row.previousRevision) {
       if (
@@ -200,7 +262,12 @@ export async function confirmSpecificationExchangeRows(
   actor: Actor,
   rows: { data?: Record<string, unknown> }[],
 ) {
-  const inputs = rows.map((row) => createCharacteristicSchema.parse(row.data));
+  for (const row of rows)
+    if (row.data?.sourceSpecificationId)
+      await versionIndustrialProcessSpecification(db, actor, row.data);
+  const inputs = rows
+    .filter((r) => !r.data?.sourceSpecificationId)
+    .map((row) => createCharacteristicSchema.parse(row.data));
   const locked = await db
     .select({ id: productRevisions.id, status: productRevisions.status })
     .from(productRevisions)
@@ -299,7 +366,7 @@ export async function exportSpecificationExchangeRows(db: DbExecutor, actor: Act
     .where(and(eq(characteristics.tenantId, tenantId), eq(products.status, "active")))
     .orderBy(asc(products.code), asc(productRevisions.revision), asc(characteristics.code))
     .limit(10001);
-  return rows.map(
+  const output = rows.map(
     ({
       article,
       revision,
@@ -333,6 +400,77 @@ export async function exportSpecificationExchangeRows(db: DbExecutor, actor: Act
         spec.changeReason,
         spec.description,
         spec.sourceReference,
+        "",
+        spec.customerRequirementId,
       ].map((value) => String(value ?? "")),
   );
+
+  const origins = new Map(rows.map((r) => [r.specification.id, r]));
+  const versionsList = await db
+    .select({
+      v: versions,
+      unit: industrialUnits.code,
+      doc: industrialDocuments.code,
+      docVersion: industrialDocumentVersions.version,
+    })
+    .from(versions)
+    .leftJoin(
+      industrialUnits,
+      and(eq(industrialUnits.tenantId, tenantId), eq(industrialUnits.id, versions.unitId)),
+    )
+    .leftJoin(
+      industrialDocumentVersions,
+      and(
+        eq(industrialDocumentVersions.tenantId, tenantId),
+        eq(industrialDocumentVersions.id, versions.documentVersionId),
+      ),
+    )
+    .leftJoin(
+      industrialDocuments,
+      and(
+        eq(industrialDocuments.tenantId, tenantId),
+        eq(industrialDocuments.id, industrialDocumentVersions.documentId),
+      ),
+    )
+    .where(
+      and(
+        eq(versions.tenantId, tenantId),
+        inArray(versions.sourceSpecificationId, [...origins.keys()]),
+      ),
+    )
+    .orderBy(asc(versions.identityId), asc(versions.version))
+    .limit(10001);
+  for (const { v, unit, doc, docVersion } of versionsList) {
+    const r = origins.get(v.sourceSpecificationId);
+    if (!r) continue;
+    const d = v.definition;
+    output.push(
+      [
+        r.article,
+        r.revision,
+        r.specification.code,
+        v.name,
+        r.classCode,
+        "process",
+        d.specificationMode,
+        unit,
+        d.unit,
+        d.nominalValue,
+        d.lowerLimit,
+        d.upperLimit,
+        d.lowerDeviation,
+        d.upperDeviation,
+        d.acceptanceCriterion,
+        doc,
+        docVersion,
+        "",
+        v.reason,
+        d.description,
+        d.sourceReference,
+        v.version,
+        v.customerRequirementId,
+      ].map((x) => String(x ?? "")),
+    );
+  }
+  return output;
 }

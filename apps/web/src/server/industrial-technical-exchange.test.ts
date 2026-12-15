@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   characteristicClasses,
   characteristics,
+  industrialOperationUses,
   industrialRoutingEdges,
   industrialRoutingOperations,
   sites,
@@ -171,11 +172,38 @@ it("imports exact specification and routing drafts, reviews versions and exports
       lowerLimit: 11.7,
       upperLimit: 12.3,
     });
+    const processFile = new File(
+      [
+        [...header, "processVersion"].join(";") +
+          "\n" +
+          [...first, "", "Process reason", "1"].join(";"),
+      ],
+      "process.csv",
+    );
+    const pr = await prepareIndustrialImport(db, actor, processFile, { category: "specification" });
+    expect(pr.preview.rows[0]?.errors).toEqual([]);
+    await confirmIndustrialImport(db, actor, { id: pr.id, numbers: [2] });
+    expect(
+      (
+        await prepareIndustrialImport(
+          db,
+          actor,
+          new File(
+            [(await processFile.text()).replace("Process reason", "Another reason")],
+            "stale.csv",
+          ),
+          { category: "specification" },
+        )
+      ).preview.rows[0]?.errors,
+    ).toContain("processVersion");
     const specs = await exportIndustrialCatalogue(db, actor, "specification", "catalogue");
     expect(
       (await readIndustrialSpreadsheet("spec-export.xlsx", specs)).rows[2]?.values.slice(0, 10),
     ).toEqual(["ITEM", "B", "DIA", "Diameter", "SC", "process", "symmetric", "MM", "mm", "12"]);
 
+    expect((await readIndustrialSpreadsheet("versions.xlsx", specs)).rows.at(-1)?.values[21]).toBe(
+      "1",
+    );
     const station = await createIndustrialLocation(db, actor, {
       kind: "station",
       code: "BENCH",
@@ -238,7 +266,27 @@ it("imports exact specification and routing drafts, reviews versions and exports
       name: "Final inspection",
       sequence: 30,
     });
-    await sealIndustrialRouting(db, actor, { routingVersionId: routingId, expectedLock: 5 });
+    const use = await prepareIndustrialImport(
+      db,
+      actor,
+      new File(
+        [
+          [
+            "articleCode;siteCode;routingCode;routingVersion;rowType;operationCode;useType;targetId",
+            `ITEM;OWN;ROUTE;1;use;OP30;specification;${approved?.id}`,
+            `ITEM;OWN;ROUTE;1;use;OP30;specification;${draft?.id}`,
+          ].join("\n"),
+        ],
+        "uses.csv",
+      ),
+      { category: "routing" },
+    );
+    expect(use.preview.rows.map((r) => r.errors)).toEqual([[], ["useTarget"]]);
+    await confirmIndustrialImport(db, actor, { id: use.id, numbers: [2] });
+    expect((await db.select().from(industrialOperationUses))[0]?.specificationId).toBe(
+      approved?.id,
+    );
+    await sealIndustrialRouting(db, actor, { routingVersionId: routingId, expectedLock: 6 });
     const locked = await prepareIndustrialImport(
       db,
       actor,
@@ -251,7 +299,8 @@ it("imports exact specification and routing drafts, reviews versions and exports
     ]);
     const exportFile = await exportIndustrialCatalogue(db, actor, "routing", "catalogue");
     const { rows } = await readIndustrialSpreadsheet("routing-export.xlsx", exportFile);
-    expect(rows.map((row) => row.values)).toContainEqual([
+    expect(rows.at(-1)?.values.slice(14)).toEqual(["specification", approved?.id]);
+    expect(rows.map((row) => row.values.slice(0, 14))).toContainEqual([
       "ITEM",
       "OWN",
       "ROUTE",
