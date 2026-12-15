@@ -9,6 +9,7 @@ import { createAnnotation } from "@/server/spc-annotation-services";
 import {
   addReactionStep,
   createSpcRuleSet,
+  deliverAlerts,
   evaluateChart,
   ingestAttributeSubgroup,
   ingestMeasurement,
@@ -111,8 +112,13 @@ export async function spcAction(_previous: FormState, form: FormData): Promise<F
         success = result.duplicate ? "spc.duplicateMeasurement" : "spc.measurementSaved";
         break;
       }
+      case "assign":
+        await deliverAlerts(db, actor, [uuid(form, "alertId")], uuid(form, "ownerId"));
+        success = "spc.reactionSaved";
+        break;
       case "evaluate": {
         await evaluateChart(db, actor, {
+          ownerId: optionalUuid(form, "ownerId"),
           characteristicId: uuid(form, "characteristicId"),
           instrumentId: uuid(form, "instrumentId"),
           ruleSetId: uuid(form, "ruleSetId"),

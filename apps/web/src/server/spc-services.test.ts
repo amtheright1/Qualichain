@@ -25,7 +25,7 @@ import {
 } from "@qualichain/quality";
 import { eq } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import {
   addCalibration,
@@ -41,6 +41,7 @@ import { importSpcCsv } from "./spc-import";
 import {
   addReactionStep,
   createSpcRuleSet,
+  deliverAlerts,
   evaluateChart,
   ingestAttributeSubgroup,
   ingestMeasurement,
@@ -395,10 +396,20 @@ describe("SPC incrément 11", () => {
   it("évalue une carte, déduplique les alertes et clôt après réaction complète", async () => {
     const { db } = testDb;
     const first = await evaluateChart(db, engineer, {
+      ownerId: engineer.userId,
       characteristicId,
       instrumentId,
       ruleSetId,
     });
+    const id = first.alerts[0]?.id;
+    if (!id) throw new Error("Expected signal");
+    expect(send).toHaveBeenCalledTimes(1);
+    await expect(deliverAlerts(db, engineer, [id], otherTenant.userId)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(deliverAlerts(db, engineer, [id], engineer.userId)).resolves.toBe("sent");
+    await expect(deliverAlerts(db, engineer, [id], engineer.userId)).resolves.toBe("unchanged");
+    expect(send).toHaveBeenCalledTimes(2);
     expect(first.signals.length).toBeGreaterThan(0);
     expect(first.alerts.length).toBeGreaterThan(0);
     const second = await evaluateChart(db, engineer, {
@@ -650,4 +661,24 @@ describe("SPC incrément 11", () => {
     ).rejects.toThrow();
     await expect(listAnnotations(db, otherTenant, { characteristicId })).rejects.toThrow();
   }, 30_000);
+});
+
+const send = vi.hoisted(() => vi.fn().mockResolvedValueOnce("failed").mockResolvedValue("sent"));
+vi.mock("./governance-mail", () => ({ sendGovernanceMail: send }));
+it("detects central and two-sided runs at configured distances", () => {
+  const input = {
+    values: [0, 1, -1, 3, -2, 4],
+    centerline: 0,
+    sigma: 1,
+    rules: (["inside_sigma", "outside_sigma"] as const).map((kind) => ({
+      id: kind,
+      kind,
+      params: { runLength: 3, sigmaMultiple: 1 },
+    })),
+  };
+  expect(evaluateSpcRules(input).signals.map((s) => s.indices)).toEqual([
+    [0, 1, 2],
+    [3, 4, 5],
+  ]);
+  expect(evaluateSpcRules({ ...input, sigma: 0 }).signals).toHaveLength(0);
 });

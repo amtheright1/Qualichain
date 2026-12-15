@@ -325,7 +325,7 @@ export const fr = {
   "spc.constantsPlaceholder": '{"a2":…, "d2":…, "d3":…, "d4":…}',
   "spc.rulesJson": "Règles (JSON)",
   "spc.rulesJsonHelp":
-    "Tableau de {id, kind, params} ; kinds : beyond_limits, same_side, trend, alternating, beyond_sigma.",
+    "Tableau de {id, kind, params} ; kinds : beyond_limits, same_side, trend, alternating, beyond_sigma, inside_sigma, outside_sigma.",
   "spc.rulesPlaceholder": '[{"id":"r1","kind":"beyond_limits","params":{}}]',
   "spc.choose": "Sélectionner",
   "spc.saved": "Enregistré.",
@@ -403,6 +403,8 @@ export const fr = {
   "spc.rule.same_side": "Même côté de la ligne centrale",
   "spc.rule.trend": "Tendance",
   "spc.rule.alternating": "Alternance",
+  "spc.rule.inside_sigma": "Concentration centrale",
+  "spc.rule.outside_sigma": "Éloignement des deux côtés",
   "spc.rule.beyond_sigma": "Au-delà d'un multiple de sigma",
   "spc.indices": "Indices",
   "spc.capability": "Capabilité et normalité",
@@ -444,8 +446,7 @@ export const fr = {
   "spc.reaction.kind.verification": "Vérification",
   "spc.reaction.kind.closure": "Clôture",
   "spc.closureNote": "La clôture ferme l'alerte ; aucune étape ultérieure n'est acceptée.",
-  "spc.notificationNote":
-    "Outbox en attente uniquement : aucun dispatcher de notification n'est livré.",
+  "spc.notificationNote": "Une affectation déclenche un e-mail. Relancez les envois échoués.",
   "spc.annotations": "Annotations de carte",
   "spc.annotationsHelp":
     "Marqueurs lot, outil, réglage ou autre ; liés à une mesure ou à une date, sans modifier la valeur brute.",

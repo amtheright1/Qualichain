@@ -2235,7 +2235,14 @@ export const msaDerogations = pgTable("msa_derogations", {
 
 export type SpcRuleDefinition = {
   id: string;
-  kind: "beyond_limits" | "same_side" | "trend" | "alternating" | "beyond_sigma";
+  kind:
+    | "beyond_limits"
+    | "same_side"
+    | "trend"
+    | "alternating"
+    | "beyond_sigma"
+    | "inside_sigma"
+    | "outside_sigma";
   params: Record<string, number>;
   enabled?: boolean;
 };
@@ -2376,6 +2383,7 @@ export const spcAttributeSubgroups = pgTable("spc_attribute_subgroups", {
 export const spcAlerts = pgTable(
   "spc_alerts",
   {
+    ownerId: uuid("owner_id"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -2439,6 +2447,9 @@ export const spcReactionSteps = pgTable(
 export const spcNotificationOutbox = pgTable(
   "spc_notification_outbox",
   {
+    recipientId: uuid("recipient_id"),
+    lease: uuid("lease"),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()

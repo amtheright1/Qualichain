@@ -276,7 +276,14 @@ export function calculateAttributeAgreement(trials: AttributeTrial[]) {
   };
 }
 
-export type SpcRuleKind = "beyond_limits" | "same_side" | "trend" | "alternating" | "beyond_sigma";
+export type SpcRuleKind =
+  | "beyond_limits"
+  | "same_side"
+  | "trend"
+  | "alternating"
+  | "beyond_sigma"
+  | "inside_sigma"
+  | "outside_sigma";
 
 export type SpcRule = {
   id: string;
@@ -418,6 +425,36 @@ export function evaluateSpcRules(input: {
         }
         break;
       }
+      case "inside_sigma":
+      case "outside_sigma": {
+        const { runLength, sigmaMultiple } = params;
+        if (
+          !positiveInteger(runLength) ||
+          !sigmaMultiple ||
+          !finiteNumber(sigmaMultiple) ||
+          sigmaMultiple <= 0
+        )
+          throw new Error("invalid_spc_rule_input");
+        if (input.sigma === 0) break;
+        const width = sigmaMultiple * input.sigma;
+        for (let start = 0; start + runLength <= input.values.length; start++) {
+          const window = input.values.slice(start, start + runLength);
+          const hit =
+            rule.kind === "inside_sigma"
+              ? window.every((x) => Math.abs(x - input.centerline) <= width)
+              : window.every((x) => Math.abs(x - input.centerline) > width) &&
+                window.some((x) => x < input.centerline) &&
+                window.some((x) => x > input.centerline);
+          if (hit) {
+            push(
+              rule,
+              window.map((_, i) => i + start),
+            );
+            start += runLength - 1;
+          }
+        }
+        break;
+      }
       case "beyond_sigma": {
         const { n, m, sigmaMultiple } = params;
         if (
@@ -429,6 +466,7 @@ export function evaluateSpcRules(input: {
           sigmaMultiple <= 0
         )
           throw new Error("invalid_spc_rule_input");
+        if (input.sigma === 0) break;
         for (let start = 0; start + m <= input.values.length; start += 1) {
           const window = input.values.slice(start, start + m);
           const above = window

@@ -4,8 +4,10 @@ import {
   controlPlanLines,
   controlPlanRevisions,
   controlPlans,
+  memberships,
   productRevisions,
   projects,
+  projectTeamMembers,
   type SpcChartKind,
   spcAlerts,
   spcAttributeSubgroups,
@@ -15,6 +17,7 @@ import {
   spcNotificationOutbox,
   spcReactionSteps,
   spcRuleSets,
+  users,
 } from "@qualichain/db/schema";
 import {
   attributeCountKind,
@@ -33,7 +36,7 @@ import {
   type XbarRConstants,
   type XbarSConstants,
 } from "@qualichain/quality";
-import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { assertProjectModulePermission, listApqpProjects } from "./apqp-services";
 import { accessibleInstrument, assessInstrumentForSpc } from "./msa-services";
 import {
@@ -596,9 +599,17 @@ export async function evaluateChart(
     limit?: number;
     subgroupSize?: number;
     createAlerts?: boolean;
+    ownerId?: string;
   },
 ) {
   const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
+  if (
+    input.ownerId &&
+    !(await alertCandidates(db, actor, characteristic.projectId)).some(
+      (p) => p.id === input.ownerId,
+    )
+  )
+    throw new ServiceError("forbidden", 403);
   const instrument = await accessibleInstrument(
     db,
     actor,
@@ -777,6 +788,7 @@ export async function evaluateChart(
           .insert(spcAlerts)
           .values({
             id: alertId,
+            ownerId: input.ownerId,
             tenantId: actor.tenantId,
             evaluationId: id,
             characteristicId: input.characteristicId,
@@ -821,9 +833,17 @@ export async function evaluateChart(
         ruleValidated: ruleSet.validated,
         signalCount: signals.length,
         alertCount: alerts.length,
+        ownerId: input.ownerId ?? null,
       },
     });
   });
+  if (input.ownerId && alerts.length)
+    await deliverAlerts(
+      db,
+      actor,
+      alerts.map((a) => a.id),
+      input.ownerId,
+    );
   return {
     id,
     chart,
@@ -1041,4 +1061,146 @@ export async function addReactionStep(
     });
   });
   return { id, closed: input.kind === "closure" };
+}
+
+export async function alertCandidates(db: DbExecutor, actor: Actor, projectId: string) {
+  const project = await assertProjectModulePermission(db, actor, projectId, "quality:write");
+  const people = await db
+    .select({
+      id: users.id,
+      name: users.displayName,
+      role: memberships.role,
+      siteId: memberships.siteId,
+    })
+    .from(projectTeamMembers)
+    .innerJoin(
+      memberships,
+      and(
+        eq(memberships.id, projectTeamMembers.membershipId),
+        eq(memberships.tenantId, actor.tenantId),
+      ),
+    )
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(
+      and(
+        eq(projectTeamMembers.tenantId, actor.tenantId),
+        eq(projectTeamMembers.projectId, project.id),
+        eq(memberships.status, "active"),
+        eq(memberships.scopeEnabled, true),
+        eq(memberships.industrialAccess, true),
+        eq(users.isActive, true),
+        eq(users.platformAdmin, false),
+      ),
+    );
+  const result = new Map<string, { id: string; name: string }>();
+  for (const p of people) {
+    if (p.siteId && p.siteId !== project.siteId) continue;
+    try {
+      await assertProjectModulePermission(
+        db,
+        { userId: p.id, tenantId: actor.tenantId, role: p.role, siteId: p.siteId },
+        projectId,
+        "quality:write",
+      );
+      result.set(p.id, { id: p.id, name: p.name });
+    } catch (e) {
+      if (!(e instanceof ServiceError && [403, 404].includes(e.status))) throw e;
+    }
+  }
+  return [...result.values()];
+}
+
+export async function deliverAlerts(db: DbExecutor, actor: Actor, ids: string[], ownerId: string) {
+  const lease = randomUUID();
+  const jobs = await db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(spcAlerts)
+      .where(and(eq(spcAlerts.tenantId, actor.tenantId), inArray(spcAlerts.id, ids)))
+      .orderBy(asc(spcAlerts.id))
+      .for("update");
+    const first = rows[0];
+    if (
+      !first ||
+      rows.length !== ids.length ||
+      rows.some((r) => r.characteristicId !== first.characteristicId || r.status !== "open")
+    )
+      throw new ServiceError("spc_alert_closed", 409);
+    const { projectId } = await accessibleCharacteristic(tx, actor, first.characteristicId, true);
+    if (!(await alertCandidates(tx, actor, projectId)).some((p) => p.id === ownerId))
+      throw new ServiceError("forbidden", 403);
+    const jobs = [];
+    for (const alert of rows) {
+      const [job] = await tx
+        .update(spcNotificationOutbox)
+        .set({
+          recipientId: ownerId,
+          lease,
+          leaseUntil: new Date(Date.now() + 120000),
+          attempts: sql`${spcNotificationOutbox.attempts}+1`,
+          status: "pending",
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(spcNotificationOutbox.tenantId, actor.tenantId),
+            eq(spcNotificationOutbox.alertId, alert.id),
+            or(
+              isNull(spcNotificationOutbox.lease),
+              lt(spcNotificationOutbox.leaseUntil, new Date()),
+            ),
+            or(
+              isNull(spcNotificationOutbox.recipientId),
+              sql`${spcNotificationOutbox.recipientId} <> ${ownerId}`,
+              inArray(spcNotificationOutbox.status, ["pending", "failed"]),
+            ),
+          ),
+        )
+        .returning({ id: spcNotificationOutbox.id });
+      if (!job) continue;
+      jobs.push(job.id);
+      await tx
+        .update(spcAlerts)
+        .set({ ownerId })
+        .where(and(eq(spcAlerts.id, alert.id), eq(spcAlerts.tenantId, actor.tenantId)));
+      await recordAudit(tx, {
+        tenantId: actor.tenantId,
+        actorUserId: actor.userId,
+        action: "spc.alert.assigned",
+        entityType: "spc_alert",
+        entityId: alert.id,
+        metadata: { ownerId, previous: alert.ownerId, projectId },
+      });
+    }
+    return jobs;
+  });
+  if (!jobs.length) return "unchanged";
+  const [user] = await db
+    .select({ email: users.email, locale: users.locale })
+    .from(users)
+    .where(and(eq(users.id, ownerId), eq(users.isActive, true)));
+  const { sendGovernanceMail } = await import("./governance-mail");
+  const result = user
+    ? await sendGovernanceMail({
+        kind: "spc_alert",
+        to: user.email,
+        locale: user.locale === "en" ? "en" : "fr",
+      })
+    : "failed";
+  await db
+    .update(spcNotificationOutbox)
+    .set({
+      status: result === "failed" ? "failed" : "delivered",
+      lease: null,
+      leaseUntil: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(spcNotificationOutbox.tenantId, actor.tenantId),
+        eq(spcNotificationOutbox.lease, lease),
+        inArray(spcNotificationOutbox.id, jobs),
+      ),
+    );
+  return result;
 }

@@ -1,4 +1,4 @@
-import { spcAlerts, spcReactionSteps, users } from "@qualichain/db/schema";
+import { spcAlerts, spcNotificationOutbox, spcReactionSteps, users } from "@qualichain/db/schema";
 import { hasPermission } from "@qualichain/domain";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
@@ -13,8 +13,10 @@ import {
 } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { canUseProjectModule } from "@/server/apqp-services";
 import { listInstruments } from "@/server/msa-services";
 import { requireRequestContext } from "@/server/session";
+import { alertCandidates } from "@/server/spc-services";
 import { listAccessibleCharacteristics } from "@/server/spc-ui";
 import { SpcForm } from "../spc-form";
 
@@ -72,7 +74,12 @@ export default async function SpcAlertsPage() {
         )
         .orderBy(asc(spcReactionSteps.createdAt))
     : [];
-  const userIds = [...new Set(steps.map((step) => step.actorUserId))];
+  const userIds = [
+    ...new Set([
+      ...steps.map((step) => step.actorUserId),
+      ...alerts.flatMap((a) => a.ownerId ?? []),
+    ]),
+  ];
   const people = userIds.length
     ? await db
         .select({ id: users.id, displayName: users.displayName })
@@ -104,7 +111,29 @@ export default async function SpcAlertsPage() {
       .join(" · ");
   const open = alerts.filter((alert) => alert.status === "open");
   const closed = alerts.filter((alert) => alert.status === "closed");
-  const canWrite = hasPermission(actor.role, "quality:write");
+  const owners = new Map<string, { id: string; name: string }[]>();
+  for (const id of new Set(characteristics.map((c) => c.projectId)))
+    if (await canUseProjectModule(db, actor, id, "quality:write"))
+      owners.set(id, await alertCandidates(db, actor, id));
+  const jobs = alerts.length
+    ? await db
+        .select({
+          alertId: spcNotificationOutbox.alertId,
+          status: spcNotificationOutbox.status,
+          attempts: spcNotificationOutbox.attempts,
+        })
+        .from(spcNotificationOutbox)
+        .where(
+          and(
+            eq(spcNotificationOutbox.tenantId, actor.tenantId),
+            inArray(
+              spcNotificationOutbox.alertId,
+              alerts.map((a) => a.id),
+            ),
+          ),
+        )
+    : [];
+  const fr = locale === "fr";
   return (
     <>
       <PageHeader
@@ -164,6 +193,11 @@ export default async function SpcAlertsPage() {
         <p>{t("spc.notificationNote")}</p>
       </Card>
       {alerts.map((alert) => {
+        const candidates = owners.get(
+          characteristics.find((c) => c.id === alert.characteristicId)?.projectId ?? "",
+        );
+        const canWrite = !!candidates;
+        const job = jobs.find((j) => j.alertId === alert.id);
         const stepsForAlert = stepsByAlert.get(alert.id) ?? [];
         return (
           <Card
@@ -178,6 +212,38 @@ export default async function SpcAlertsPage() {
               {t("spc.openedAt")}: {dateTime(alert.openedAt)}
               {alert.closedAt ? ` · ${t("spc.closedAt")}: ${dateTime(alert.closedAt)}` : null}
             </p>
+            <p>
+              {fr ? "Responsable" : "Owner"} · {alert.ownerId ? personName(alert.ownerId) : "—"} ·{" "}
+              {job?.status === "delivered"
+                ? fr
+                  ? "Message transmis"
+                  : "Notification sent"
+                : job?.status === "failed"
+                  ? fr
+                    ? "Échec de notification"
+                    : "Delivery failed"
+                  : fr
+                    ? "En attente"
+                    : "Pending"}{" "}
+              ({job?.attempts ?? 0})
+            </p>
+            {alert.status === "open" && !!candidates?.length && (
+              <SpcForm
+                kind="assign"
+                locale={locale}
+                label={fr ? "Attribuer ou relancer" : "Assign or retry"}
+                hidden={{ alertId: alert.id }}
+                fields={[
+                  {
+                    name: "ownerId",
+                    label: fr ? "Responsable" : "Owner",
+                    type: "select",
+                    required: true,
+                    options: candidates.map((p) => ({ id: p.id, label: p.name })),
+                  },
+                ]}
+              />
+            )}
             <p>
               <strong>{t("spc.reactions")}</strong>
             </p>

@@ -170,3 +170,9 @@ Un prédécesseur direct par tâche, chaînage sans cycle, contrôle à la soumi
 Trois scénarios PDS passés, dont la décision à deux ingénieurs distincts, les contrôles de prévention au poste, l’approbation MSA et la perte de validité après étalonnage. La revue porte sur un instantané web et reste non publiable.
 
 **Prochaine action** · Diffusion et suivi SPC, puis espace client PPAP.
+
+## SPC 0051
+
+27 tests SPC et messagerie réussis. Envoi groupé à l’évaluation quand le responsable est choisi. Reprise manuelle sur incident et nouvelle affectation sur alerte ouverte. Aucun envoi à une adresse réelle.
+
+**Prochaine action** · Partage client nominatif PPAP et décisions.

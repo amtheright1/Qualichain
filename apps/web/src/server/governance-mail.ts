@@ -9,6 +9,7 @@ export type GovernanceMail = {
   to: string;
   locale: MailLanguage;
   kind:
+    | "spc_alert"
     | "verify"
     | "organization_active"
     | "organization_rejected"
@@ -27,6 +28,10 @@ export type GovernanceMail = {
 
 const copy = {
   fr: {
+    spc_alert: [
+      "Alerte SPC",
+      "Une réaction vous est attribuée. Consultez les alertes SPC dans votre espace.",
+    ],
     verify: [
       "Vérifiez votre adresse e-mail",
       "Confirmez votre adresse pour soumettre votre demande d’espace entreprise.",
@@ -73,6 +78,10 @@ const copy = {
     ],
   },
   en: {
+    spc_alert: [
+      "SPC alert",
+      "You have been assigned a reaction. Check SPC alerts in your workspace.",
+    ],
     verify: [
       "Verify your email address",
       "Confirm your address to submit your company workspace request.",
@@ -115,6 +124,7 @@ const copy = {
 } as const;
 
 const routes: Record<GovernanceMail["kind"], string> = {
+  spc_alert: "/spc/alerts",
   verify: "/verify-email",
   organization_active: "/workspace",
   organization_rejected: "/workspace",

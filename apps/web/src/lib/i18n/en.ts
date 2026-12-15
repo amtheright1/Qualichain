@@ -313,7 +313,7 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "spc.constantsPlaceholder": '{"a2":…, "d2":…, "d3":…, "d4":…}',
   "spc.rulesJson": "Rules (JSON)",
   "spc.rulesJsonHelp":
-    "Array of {id, kind, params}; kinds: beyond_limits, same_side, trend, alternating, beyond_sigma.",
+    "Array of {id, kind, params}; kinds: beyond_limits, same_side, trend, alternating, beyond_sigma, inside_sigma, outside_sigma.",
   "spc.rulesPlaceholder": '[{"id":"r1","kind":"beyond_limits","params":{}}]',
   "spc.choose": "Select",
   "spc.saved": "Saved.",
@@ -389,6 +389,8 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "spc.rule.same_side": "Same side of the centerline",
   "spc.rule.trend": "Trend",
   "spc.rule.alternating": "Alternating",
+  "spc.rule.inside_sigma": "Central cluster",
+  "spc.rule.outside_sigma": "Both sides outside band",
   "spc.rule.beyond_sigma": "Beyond a sigma multiple",
   "spc.indices": "Indices",
   "spc.capability": "Capability and normality",
@@ -430,7 +432,7 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "spc.reaction.kind.verification": "Verification",
   "spc.reaction.kind.closure": "Closure",
   "spc.closureNote": "Closure closes the alert; no later step is accepted.",
-  "spc.notificationNote": "Pending outbox only: no notification dispatcher is delivered.",
+  "spc.notificationNote": "Assign a recipient to send an email. Retry failed deliveries.",
   "spc.annotations": "Chart annotations",
   "spc.annotationsHelp":
     "Lot, tool, adjustment or other markers; linked to a measurement or a date without changing the raw value.",

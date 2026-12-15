@@ -14,6 +14,7 @@ import { requireRequestContext } from "@/server/session";
 import { listAnnotations } from "@/server/spc-annotation-services";
 import { studyHistogram } from "@/server/spc-capability-report";
 import {
+  alertCandidates,
   listAlerts,
   listAttributeSubgroups,
   listMeasurements,
@@ -160,6 +161,7 @@ export default async function SpcCharacteristicPage({
   const personName = (userId: string) =>
     people.find((person) => person.id === userId)?.displayName ?? userId;
   const canWrite = await canUseProjectModule(db, actor, characteristic.projectId, "quality:write");
+  const owners = canWrite ? await alertCandidates(db, actor, characteristic.projectId) : [];
   const shown = (value: number | null, digits = 3) =>
     value === null ? t("msa.indeterminate") : value.toFixed(digits);
   return (
@@ -491,6 +493,13 @@ export default async function SpcCharacteristicPage({
                   id: instrument.id,
                   label: `${instrument.code} — ${instrument.name}`,
                 })),
+              },
+              {
+                name: "ownerId",
+                type: "select",
+                label:
+                  locale === "fr" ? "Responsable à prévenir en cas d’alerte" : "Alert recipient",
+                options: owners.map((p) => ({ id: p.id, label: p.name })),
               },
               {
                 name: "ruleSetId",
