@@ -218,3 +218,9 @@ Le test industrial-technical-exchange réussit sur PGlite isolé avec réouvertu
 Les six tests PPAP passent. La déconnexion invalide la session en base et efface le cookie. Le test vérifie le refus des téléchargements et des décisions après sortie, la non-répétition des événements et la traçabilité d’une révocation. Le retour du client ne vaut pas approbation industrielle.
 
 **Prochaine action** · Campagne générale, restauration, puis parcours métier Edge FR/EN pour AMD-01 et TRA-09.
+
+## Campagne générale · restauration
+
+Vitest, un seul worker, 47 fichiers, 195 réussites sur 196 au premier passage. Seule la comparaison du schéma historique attendait deux colonnes de moins. Ajout des attentes explicites process_family et project_id à NULL, sans retirer de champ historique. Rejeu des deux tests de restauration et d’échec transactionnel réussi. Les 196 cas sont passés en cumul.
+
+**Prochaine action** · Terminer TypeScript, Biome, build isolé et parcours Edge, puis synchroniser le rapport et le guide.

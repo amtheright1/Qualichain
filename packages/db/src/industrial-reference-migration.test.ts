@@ -215,7 +215,12 @@ describe("industrial reference upgrade from the 879c244 schema", () => {
       ).toHaveLength(2);
       expect(await legacyEvidence(restored)).toEqual({
         ...snapshot,
-        fmea_document: { ...(snapshot.fmea_document as object), routing_version_id: null },
+        fmea_document: {
+          ...(snapshot.fmea_document as object),
+          routing_version_id: null,
+          process_family: null,
+        },
+        msa: { ...(snapshot.msa as object), project_id: null },
         pds: { ...(snapshot.pds as object), routing_operation_id: null },
       });
       expect(
