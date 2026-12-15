@@ -533,6 +533,13 @@ async function recipe() {
     const review = { productRevisionId: a.id, comment: "Révision du jeu de recette" };
     await submitProductRevisionForReview(tx, admin, review);
     await approveProductRevision(tx, quality, { ...review, confirmed: true });
+    if (productionFixture) {
+      await attachIndustrialRevision(tx, admin, {
+        revisionId: a.id,
+        siteId: kenitra,
+        projectId: first,
+      });
+    }
     await attachIndustrialRevision(tx, admin, {
       revisionId: a.id,
       siteId: tanger,

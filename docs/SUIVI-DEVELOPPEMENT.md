@@ -151,4 +151,10 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - La clôture d’une alerte SPC exige que la dernière action ait été suivie d’une vérification. Le serveur verrouille l’alerte pendant l’écriture, ce qui évite une double clôture ou une réaction écrite après la clôture.
 - Les trois suites ciblées ont réussi, avec 23 tests. Elles incluent le symbole et l’exigence exacts dans le contexte autorisé, le refus du client sans liaison et la concurrence de deux clôtures. TypeScript a réussi sur les sept workspaces.
 
-**Prochaine action** · Vérifier la sélection du client et les exports dans Edge, puis reprendre les écarts restants indiqués dans la matrice.
+## Recette de fin d’intervention
+
+- 192 tests Vitest dans 46 fichiers et 23 tests ciblés après les compléments APQP et SPC. La restauration historique a été vérifiée jusqu’à 0048. TypeScript sur les sept workspaces, Biome sur copie LF, installation figée pnpm et build de production réussis.
+- Le scénario Edge `.data/mega-02-prod-cloture-web-2` rejoue les mutations et les téléchargements, dont l’archive PPAP signée. Pour la consultation des classifications, la révision A est rattachée explicitement au projet de Kénitra. Le scénario vérifie le droit de lecture de l’administration et son absence chez le chef de projet de test.
+- Les travaux et les résultats figurent dans le [rapport de vérification](CHANTIERS-02-08-RAPPORT-FINAL.md). Les états et refus attendus sont dans le [guide de recette](RECETTE-UTILISATEUR.md). La [matrice](MATRICE-CONFORMITE-CDC.md) conserve 21 exigences partielles, dont 19 obligatoires.
+
+**Prochaine action** · Raccorder les réserves de jalon aux tâches APQP et introduire une dépendance entre tâches du même projet avec contrôle des cycles. Poursuivre les écarts de la matrice avant toute déclaration de clôture globale.

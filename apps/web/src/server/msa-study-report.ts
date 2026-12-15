@@ -67,18 +67,14 @@ export function msaStudyResults(raw: unknown, locale: "fr" | "en", inputs?: unkn
   );
   const observations = object(object(inputs).observations);
   const reference = observations.reference;
+  const biasLabel = locale === "fr" ? "Écart mesuré" : "Measurement difference";
   const biasReadings =
     typeof reference === "number" && Array.isArray(observations.measurements)
       ? observations.measurements
           .slice(0, 250)
           .flatMap((value, index) =>
             typeof value === "number"
-              ? [
-                  {
-                    name: `${locale === "fr" ? "Écart mesuré" : "Measurement difference"} ${index + 1}`,
-                    value: value - reference,
-                  },
-                ]
+              ? [{ name: `${biasLabel} ${index + 1}`, value: value - reference }]
               : [],
           )
       : [];
