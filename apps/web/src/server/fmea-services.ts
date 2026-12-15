@@ -183,6 +183,7 @@ export async function createFmeaRatingProfile(
           version: input.version,
           scaleMin: input.scaleMin,
           scaleMax: input.scaleMax,
+          showRpn: input.showRpn ?? true,
           isDemo: false,
         });
         if (input.scales.length)
@@ -308,6 +309,18 @@ export async function createFmea(db: DbExecutor, actor: Actor, input: CreateFmea
       ))
   )
     throw new ServiceError("fmea_routing_version_invalid", 400);
+  if (input.processFamily) {
+    const [lib] = await db
+      .select({ id: fmeaLibraries.id })
+      .from(fmeaLibraries)
+      .where(
+        and(
+          eq(fmeaLibraries.tenantId, actor.tenantId),
+          eq(fmeaLibraries.processFamily, input.processFamily),
+        ),
+      );
+    if (!lib) throw new ServiceError("invalid_fmea_library", 400);
+  }
   if (input.ratingProfileId) await profileFor(db, actor, input.ratingProfileId);
   const id = randomUUID();
   try {
@@ -326,6 +339,7 @@ export async function createFmea(db: DbExecutor, actor: Actor, input: CreateFmea
           productRevisionId: input.productRevisionId ?? null,
           routingVersionId: input.routingVersionId ?? null,
           type: input.type,
+          processFamily: input.processFamily ?? null,
           code: input.code,
           name: input.name,
           description: input.description ?? null,
@@ -642,6 +656,7 @@ async function libraryItem(
   actor: Actor,
   itemId: string,
   expected: "cause" | "failure_mode",
+  family: string | null,
 ) {
   const [item] = await db
     .select()
@@ -655,7 +670,11 @@ async function libraryItem(
       ),
     )
     .limit(1);
-  if (!item || item.fmea_library_items.itemType !== expected)
+  if (
+    !item ||
+    item.fmea_library_items.itemType !== expected ||
+    (item.fmea_libraries.processFamily && item.fmea_libraries.processFamily !== family)
+  )
     throw new ServiceError("invalid_fmea_library_item", 400);
   return item.fmea_library_items;
 }
@@ -670,10 +689,10 @@ export async function addFmeaFailureMode(
     libraryItemId?: string;
   },
 ) {
-  await fmeaAccess(db, actor, input.fmeaId, true);
+  const document = await fmeaAccess(db, actor, input.fmeaId, true);
   await owned(db, actor, input.fmeaId, fmeaFailureChains, input.chainId);
   const item = input.libraryItemId
-    ? await libraryItem(db, actor, input.libraryItemId, "failure_mode")
+    ? await libraryItem(db, actor, input.libraryItemId, "failure_mode", document.processFamily)
     : null;
   const text = item?.text ?? input.text?.trim();
   if (!text) throw new ServiceError("fmea_text_required", 400);
@@ -739,7 +758,7 @@ export async function addFmeaCause(
   };
   const calculated = calculateFmeaRating(rating, profile);
   const item = input.libraryItemId
-    ? await libraryItem(db, actor, input.libraryItemId, "cause")
+    ? await libraryItem(db, actor, input.libraryItemId, "cause", fmea.processFamily)
     : null;
   const text = item?.text ?? input.text?.trim();
   if (!text) throw new ServiceError("fmea_text_required", 400);
@@ -1176,7 +1195,7 @@ export async function createFmeaLibrary(
           scope: "tenant",
           code: input.code,
           name: input.name,
-          processFamily: input.processFamily ?? null,
+          processFamily: input.processFamily?.trim() || null,
           createdByUserId: actor.userId,
         });
       },

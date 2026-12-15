@@ -178,7 +178,9 @@ async function exportRows(
             String(cause.occurrence),
             cause.detectionControl ?? mode.detectionControl ?? "",
             String(cause.detection),
-            String(current?.rpn ?? chain.severity * cause.occurrence * cause.detection),
+            profile?.showRpn === false
+              ? ""
+              : String(current?.rpn ?? chain.severity * cause.occurrence * cause.detection),
             current?.actionPriority ?? "",
             cause.characteristicId ?? "",
             characteristic?.code ?? "",

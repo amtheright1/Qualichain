@@ -17,11 +17,11 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
-| AMD-01 | M | Partiel | Recette des sept étapes sur modèles autorisés | Relier structure, fonctions, défaillances et preuves en DFMEA et PFMEA | `fmea-services.test.ts`, chaîne et provenance |
+| AMD-01 | M | Partiel | Rejouer les sept étapes dans Edge | Relier structure, fonctions, défaillances et preuves en DFMEA et PFMEA | `fmea-services.test.ts`, chaîne et provenance, même scénario de chaîne et recotation effectué en DFMEA et PFMEA |
 | AMD-02 | M | Opérationnel sur gamme figée | Recette utilisateur sur les chaînes 4M du site | L’opération exacte du logigramme est réutilisée dans la PFMEA et le PDS du bon site | `fmea-services.test.ts`, `control-plan-services.test.ts`, héritage d’une opération par un nœud enfant |
-| AMD-03 | M | Partiel | Valider les matrices client autorisées | Les cotations produisent l’AP selon la matrice versionnée et le RPN selon la configuration | `fmea-services.test.ts`, calcul et chevauchement de règles |
+| AMD-03 | M | Opérationnel sur le web | Valider le contenu client autorisé | Les cotations produisent l’AP selon la matrice versionnée et le RPN selon la configuration | `fmea-services.test.ts`, calcul et chevauchement de règles, jusqu’à 1 000 règles et affichage RPN optionnel par profil |
 | AMD-04 | M | Opérationnel | Recette utilisateur | Attribuer une action, fournir sa preuve, recoter et retrouver l’historique | `fmea-services.test.ts` |
-| AMD-05 | M | Partiel | Lier les bibliothèques par famille de processus | Réutiliser un mode ou une cause de la bibliothèque autorisée dans une chaîne | `fmea-services.test.ts`, catalogue |
+| AMD-05 | M | Opérationnel | Recetter les familles du client | Réutiliser un mode ou une cause de la bibliothèque autorisée dans une chaîne | `fmea-services.test.ts`, catalogue, 0053, famille différente refusée lors de la réutilisation |
 | AMD-06 | S | Opérationnel sur saisie | Import de NC externes si requis | Une NC liée propose une évolution que valide un autre humain, avec nouveau brouillon | CA-04/09, `fmea-increment7.test.ts` |
 | AMD-07 | M | Dépendance client | Obtenir et configurer les modèles autorisés | Export XLSX/PDF de la version approuvée conforme au modèle autorisé | CA-04/09, `fmea-increment7.test.ts`, exports génériques D-12 |
 
@@ -76,7 +76,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | TRA-03 | M | Partiel | Étendre les usages couverts et l’aperçu de mise à jour | Identifier les documents exacts impactés et préserver l’historique | CA-02/04, `industrial-reference.test.ts` |
 | TRA-04 | M | Partiel | Étendre les décisions aux dossiers client et recetter les versions | Séparer rédacteur et approbateur, geler la version et auditer | CA-04/09, `product-revision-workflow.test.ts`, `fmea-increment7.test.ts`, `industrial-work.test.ts`, revue PDS sur instantané immuable avec séparation des acteurs |
 | TRA-05 | M | Partiel | Couvrir les nouveaux usages et frontières de module | Retrouver la version, l’auteur et le motif sans mutation historique | CA-04/09, migrations et suites de workflow |
-| TRA-06 | S | Partiel | Connecteur NC et couverture des sources périmètre 02 à 08 | Relier une NC identifiée à une chaîne et à sa proposition | `fmea-increment7.test.ts` |
+| TRA-06 | S | Opérationnel en saisie | Connecteur externe selon contrat de source si demandé | Relier une NC identifiée à une chaîne et à sa proposition | `fmea-increment7.test.ts`, le CDC autorise import ou saisie, formulaire NC et réclamation par chaîne avec référence externe et décision indépendante |
 | TRA-07 | M | Hors clôture pour les tableaux transversaux | Chantier 10. Indicateurs propres aux modules inclus ici | Contrôler les portées avant agrégation | `dashboard-services.test.ts`, vue de lecture existante |
 | TRA-08 | M | Partiel | Appliquer les exigences client versionnées aux décisions PDS, SPC et PPAP | Une règle applicable pointe sur la version exacte autorisée | CA-02/09, `industrial-reference.test.ts`, modèles APQP versionnés et consultation des classifications client rattachées |
 | TRA-09 | M | Partiel | Rejouer l’ensemble des écrans et décisions dans chaque langue | Réaliser les parcours des chantiers 02 à 08 dans les deux langues | Edge sur build de production, interfaces FR le long du fil rouge et téléchargements PPAP FR et EN |

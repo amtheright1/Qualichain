@@ -143,7 +143,11 @@ export default async function FmeaDetailPage({
     step === 2 ? getFmeaRouting(db, actor, fmeaId) : null,
   ]);
   const libraryItems = (
-    await Promise.all(libraries.map((lib) => listFmeaLibraryItems(db, actor, lib.id)))
+    await Promise.all(
+      libraries
+        .filter((lib) => !lib.processFamily || lib.processFamily === document.processFamily)
+        .map((lib) => listFmeaLibraryItems(db, actor, lib.id)),
+    )
   ).flat();
   const profile = profiles.find((row) => row.id === document.ratingProfileId);
   const [proposals, exports, templates] = await Promise.all([
@@ -307,9 +311,11 @@ export default async function FmeaDetailPage({
                   {mode.causes.map((cause) => (
                     <p key={cause.id}>
                       {t("fmea.cause")}: {cause.causeText} · S/O/D {cause.severity}/
-                      {cause.occurrence}/{cause.detection}· RPN{" "}
-                      {cause.rating?.rpn ?? t("fmea.none")} · AP{" "}
-                      {cause.rating?.actionPriority ?? t("fmea.unconfigured")}
+                      {cause.occurrence}/{cause.detection}
+                      {profile?.showRpn !== false && (
+                        <> · RPN {cause.rating?.rpn ?? t("fmea.none")}</>
+                      )}{" "}
+                      · AP {cause.rating?.actionPriority ?? t("fmea.unconfigured")}
                       {cause.characteristicId
                         ? ` · ${t("fmea.characteristic")}: ${canonical.find((c) => c.id === cause.characteristicId)?.code ?? cause.characteristicId}`
                         : ""}

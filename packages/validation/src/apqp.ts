@@ -227,16 +227,18 @@ export const fmeaApRuleSchema = z.object({
 });
 
 export const createFmeaRatingProfileSchema = z.object({
+  showRpn: z.boolean().optional(),
   code: fmeaCode,
   name: z.string().trim().min(2).max(160),
   version: z.coerce.number().int().min(1).max(99).default(1),
   scaleMin: z.coerce.number().int().min(1).max(10).default(1),
   scaleMax: z.coerce.number().int().min(1).max(10).default(10),
   scales: z.array(fmeaRatingScaleSchema).max(60).default([]),
-  apRules: z.array(fmeaApRuleSchema).max(50).default([]),
+  apRules: z.array(fmeaApRuleSchema).max(1000).default([]),
 });
 
 export const createFmeaSchema = z.object({
+  processFamily: z.string().trim().min(1).max(160).optional(),
   projectId: z.string().uuid("invalid_project"),
   productRevisionId: z.string().uuid("invalid_product_revision").nullable().optional(),
   routingVersionId: z.uuid("fmea_routing_version_invalid").nullable().optional(),

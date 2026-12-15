@@ -252,134 +252,139 @@ describe("AMDEC cœur — AMD-01 à AMD-05", () => {
     ).rejects.toThrow("forbidden");
   });
 
-  it("lie la caractéristique canonique, trace la chaîne et conserve les recotations", async () => {
-    const f = await fixture("fmea-chain");
-    const profile = await createFmeaRatingProfile(db, f.admin, {
-      code: "CLIENT-2",
-      name: "Client",
-      version: 1,
-      scaleMin: 1,
-      scaleMax: 5,
-      scales: [],
-      apRules: [],
-    });
-    const document = await createFmea(db, f.quality, {
-      projectId: f.projectId,
-      productRevisionId: f.revisionId,
-      type: "pfmea",
-      code: "PF-01",
-      name: "AMDEC fictive",
-      description: null,
-      ratingProfileId: profile.id,
-    });
-    const otherSite = randomUUID();
-    await db
-      .insert(sites)
-      .values({ id: otherSite, tenantId: f.tenantId, code: "OTHER", name: "Autre site" });
-    for (const [index, siteId] of [f.siteId, otherSite].entries()) {
-      const processId = randomUUID();
-      await db.insert(processes).values({
-        id: processId,
-        tenantId: f.tenantId,
+  it.each(["dfmea", "pfmea"] as const)(
+    "lie la caractéristique canonique, trace la chaîne et conserve les recotations %s",
+    async (type) => {
+      const f = await fixture(`fmea-chain-${type}`);
+      const profile = await createFmeaRatingProfile(db, f.admin, {
+        code: "CLIENT-2",
+        name: "Client",
+        version: 1,
+        scaleMin: 1,
+        scaleMax: 5,
+        scales: [],
+        apRules: [],
+      });
+      const document = await createFmea(db, f.quality, {
+        projectId: f.projectId,
         productRevisionId: f.revisionId,
-        siteId,
-        code: `P${index}`,
-        name: `Processus ${index}`,
+        type,
+        code: "PF-01",
+        name: "AMDEC fictive",
+        description: null,
+        ratingProfileId: profile.id,
       });
-      await db.insert(processSteps).values({
-        id: randomUUID(),
-        tenantId: f.tenantId,
-        processId,
-        sequence: 1,
-        code: `O${index}`,
-        name: `Opération ${index}`,
+      const otherSite = randomUUID();
+      await db
+        .insert(sites)
+        .values({ id: otherSite, tenantId: f.tenantId, code: "OTHER", name: "Autre site" });
+      for (const [index, siteId] of [f.siteId, otherSite].entries()) {
+        const processId = randomUUID();
+        await db.insert(processes).values({
+          id: processId,
+          tenantId: f.tenantId,
+          productRevisionId: f.revisionId,
+          siteId,
+          code: `P${index}`,
+          name: `Processus ${index}`,
+        });
+        await db.insert(processSteps).values({
+          id: randomUUID(),
+          tenantId: f.tenantId,
+          processId,
+          sequence: 1,
+          code: `O${index}`,
+          name: `Opération ${index}`,
+        });
+      }
+      const availableSteps = await listFmeaSteps(db, f.quality, document.id);
+      expect(availableSteps.map((operation) => operation.code)).toEqual(["O0"]);
+      await expect(listFmeaSteps(db, f.outsider, document.id)).rejects.toMatchObject({
+        status: 403,
       });
-    }
-    const availableSteps = await listFmeaSteps(db, f.quality, document.id);
-    expect(availableSteps.map((operation) => operation.code)).toEqual(["O0"]);
-    await expect(listFmeaSteps(db, f.outsider, document.id)).rejects.toMatchObject({ status: 403 });
-    const node = await addFmeaStructureNode(db, f.quality, {
-      fmeaId: document.id,
-      name: "Processus",
-    });
-    const fn = await addFmeaFunction(db, f.quality, {
-      fmeaId: document.id,
-      structureNodeId: node.id,
-      functionText: "Fonction fictive",
-    });
-    const chain = await addFmeaFailureChain(db, f.quality, {
-      fmeaId: document.id,
-      functionId: fn.id,
-      effect: "Effet fictif",
-      severity: 4,
-    });
-    const mode = await addFmeaFailureMode(db, f.quality, {
-      fmeaId: document.id,
-      chainId: chain.id,
-      text: "Mode fictif",
-    });
-    const cause = await addFmeaCause(db, f.quality, {
-      fmeaId: document.id,
-      modeId: mode.id,
-      text: "Cause fictive",
-      characteristicId: f.characteristicId,
-      occurrence: 2,
-      detection: 3,
-    });
-    expect(cause).toMatchObject({ rpn: 24, actionPriority: null });
-    const [stored] = await db.select().from(fmeaCauses).where(eq(fmeaCauses.id, cause.id));
-    expect(stored?.characteristicId).toBe(f.characteristicId);
-    const action = await addFmeaAction(db, f.quality, {
-      fmeaId: document.id,
-      causeId: cause.id,
-      description: "Action fictive",
-      ownerUserId: f.quality.userId,
-      dueDate: "2027-04-01",
-      actionType: "prevention",
-    });
-    await setFmeaActionStatus(db, f.quality, {
-      fmeaId: document.id,
-      actionId: action.id,
-      status: "completed",
-    });
-    await rateFmeaCause(db, f.quality, {
-      fmeaId: document.id,
-      causeId: cause.id,
-      occurrence: 1,
-      detection: 2,
-      actionId: action.id,
-      comment: "Recotation fictive",
-    });
-    const history = await db
-      .select()
-      .from(fmeaRatingHistory)
-      .where(eq(fmeaRatingHistory.causeId, cause.id));
-    expect(history.map((h) => h.rpn)).toEqual([24, 8]);
-    const [result] = await listFmeaChains(db, f.quality, document.id);
-    expect(result?.modes[0]?.causes[0]?.characteristicId).toBe(f.characteristicId);
-    expect((await listFmeaStructure(db, f.quality, document.id))[0]?.id).toBe(node.id);
-    const audit = await db
-      .select()
-      .from(auditEvents)
-      .where(and(eq(auditEvents.tenantId, f.tenantId), eq(auditEvents.entityId, cause.id)));
-    expect(audit.map((a) => a.action)).toEqual(["fmea.cause.created", "fmea.cause.rated"]);
-    await db.update(fmeas).set({ status: "approved" }).where(eq(fmeas.id, document.id));
-    await expect(
-      addFmeaStructureNode(db, f.quality, {
+      const node = await addFmeaStructureNode(db, f.quality, {
         fmeaId: document.id,
-        name: "Modification interdite",
-      }),
-    ).rejects.toThrow("fmea_immutable");
-    await expect(
-      db.insert(fmeaStructureNodes).values({
-        id: randomUUID(),
-        tenantId: f.tenantId,
+        name: "Processus",
+      });
+      const fn = await addFmeaFunction(db, f.quality, {
         fmeaId: document.id,
-        name: "Contournement interdit",
-        sequence: 2,
-      }),
-    ).rejects.toThrow();
-  });
+        structureNodeId: node.id,
+        functionText: "Fonction fictive",
+      });
+      const chain = await addFmeaFailureChain(db, f.quality, {
+        fmeaId: document.id,
+        functionId: fn.id,
+        effect: "Effet fictif",
+        severity: 4,
+      });
+      const mode = await addFmeaFailureMode(db, f.quality, {
+        fmeaId: document.id,
+        chainId: chain.id,
+        text: "Mode fictif",
+      });
+      const cause = await addFmeaCause(db, f.quality, {
+        fmeaId: document.id,
+        modeId: mode.id,
+        text: "Cause fictive",
+        characteristicId: f.characteristicId,
+        occurrence: 2,
+        detection: 3,
+      });
+      expect(cause).toMatchObject({ rpn: 24, actionPriority: null });
+      const [stored] = await db.select().from(fmeaCauses).where(eq(fmeaCauses.id, cause.id));
+      expect(stored?.characteristicId).toBe(f.characteristicId);
+      const action = await addFmeaAction(db, f.quality, {
+        fmeaId: document.id,
+        causeId: cause.id,
+        description: "Action fictive",
+        ownerUserId: f.quality.userId,
+        dueDate: "2027-04-01",
+        actionType: "prevention",
+      });
+      await setFmeaActionStatus(db, f.quality, {
+        fmeaId: document.id,
+        actionId: action.id,
+        status: "completed",
+      });
+      await rateFmeaCause(db, f.quality, {
+        fmeaId: document.id,
+        causeId: cause.id,
+        occurrence: 1,
+        detection: 2,
+        actionId: action.id,
+        comment: "Recotation fictive",
+      });
+      const history = await db
+        .select()
+        .from(fmeaRatingHistory)
+        .where(eq(fmeaRatingHistory.causeId, cause.id));
+      expect(history.map((h) => h.rpn)).toEqual([24, 8]);
+      const [result] = await listFmeaChains(db, f.quality, document.id);
+      expect(result?.modes[0]?.causes[0]?.characteristicId).toBe(f.characteristicId);
+      expect((await listFmeaStructure(db, f.quality, document.id))[0]?.id).toBe(node.id);
+      const audit = await db
+        .select()
+        .from(auditEvents)
+        .where(and(eq(auditEvents.tenantId, f.tenantId), eq(auditEvents.entityId, cause.id)));
+      expect(audit.map((a) => a.action)).toEqual(["fmea.cause.created", "fmea.cause.rated"]);
+      await db.update(fmeas).set({ status: "approved" }).where(eq(fmeas.id, document.id));
+      await expect(
+        addFmeaStructureNode(db, f.quality, {
+          fmeaId: document.id,
+          name: "Modification interdite",
+        }),
+      ).rejects.toThrow("fmea_immutable");
+      await expect(
+        db.insert(fmeaStructureNodes).values({
+          id: randomUUID(),
+          tenantId: f.tenantId,
+          fmeaId: document.id,
+          name: "Contournement interdit",
+          sequence: 2,
+        }),
+      ).rejects.toThrow();
+    },
+  );
 
   it("isole tenant/projet, refuse les références étrangères et réutilise la bibliothèque par ID", async () => {
     const f = await fixture("fmea-access-a");
@@ -393,7 +398,11 @@ describe("AMDEC cœur — AMD-01 à AMD-05", () => {
       scales: [],
       apRules: [],
     });
-    const lib = await createFmeaLibrary(db, f.admin, { code: "LIB-1", name: "Famille fictive" });
+    const lib = await createFmeaLibrary(db, f.admin, {
+      code: "LIB-1",
+      name: "Famille fictive",
+      processFamily: "Usinage",
+    });
     const item = await addFmeaLibraryItem(db, f.admin, {
       libraryId: lib.id,
       itemType: "failure_mode",
@@ -405,6 +414,7 @@ describe("AMDEC cœur — AMD-01 à AMD-05", () => {
       productRevisionId: f.revisionId,
       type: "pfmea",
       code: "PF-02",
+      processFamily: "Usinage",
       name: "AMDEC fictive",
       description: null,
       ratingProfileId: profile.id,
@@ -434,6 +444,23 @@ describe("AMDEC cœur — AMD-01 à AMD-05", () => {
       effect: "Effet",
       severity: 2,
     });
+    const wrong = await createFmeaLibrary(db, f.admin, {
+      code: "LIB-2",
+      name: "Autre famille",
+      processFamily: "Montage",
+    });
+    const otherItem = await addFmeaLibraryItem(db, f.admin, {
+      libraryId: wrong.id,
+      itemType: "failure_mode",
+      text: "Autre mode",
+    });
+    await expect(
+      addFmeaFailureMode(db, f.quality, {
+        fmeaId: document.id,
+        chainId: chain.id,
+        libraryItemId: otherItem.id,
+      }),
+    ).rejects.toThrow("invalid_fmea_library_item");
     const mode = await addFmeaFailureMode(db, f.quality, {
       fmeaId: document.id,
       chainId: chain.id,

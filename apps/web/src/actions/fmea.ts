@@ -48,6 +48,7 @@ export async function fmeaAction(_previous: FormState, data: FormData): Promise<
           version: text(data, "version"),
           scaleMin: text(data, "scaleMin"),
           scaleMax: text(data, "scaleMax"),
+          showRpn: text(data, "showRpn") !== "no",
           scales: JSON.parse(text(data, "scales") || "[]"),
           apRules: JSON.parse(text(data, "apRules") || "[]"),
         });
@@ -57,6 +58,7 @@ export async function fmeaAction(_previous: FormState, data: FormData): Promise<
       }
       case "document": {
         const parsed = createFmeaSchema.safeParse({
+          processFamily: optional(data, "processFamily"),
           projectId,
           productRevisionId: optional(data, "productRevisionId") ?? null,
           routingVersionId: optional(data, "routingVersionId") ?? null,

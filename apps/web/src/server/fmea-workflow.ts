@@ -259,6 +259,7 @@ async function cloneFmea(
     description: source.description,
     type: source.type,
     ratingProfileId: source.ratingProfileId,
+    processFamily: source.processFamily,
     createdByUserId: actor.userId,
     status: "draft",
   });

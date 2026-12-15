@@ -182,3 +182,9 @@ Trois scénarios PDS passés, dont la décision à deux ingénieurs distincts, l
 Six tests PPAP réussis. Le partage crée une copie privée et vérifiée du dossier signé. Code à usage unique transmis au seul destinataire, session limitée à une heure. Sans droit organisation ni effet sur le PSW. Le premier essai avec métadonnées seules a refusé le justificatif manquant. Le parcours positif utilise la pièce réelle isolée.
 
 **Prochaine action** · AMDEC par famille et profil, assistant de mesures MSA.
+
+## AMDEC 0053
+
+Sept tests AMDEC réussis. Les familles sont sélectionnées à la création et conservées à la nouvelle version. Les bibliothèques sans famille restent générales. La visibilité du RPN est configurable, son calcul reste traçable.
+
+**Prochaine action** · Assistant R&R et critères versionnés.

@@ -1479,6 +1479,7 @@ export const bomItems = pgTable(
 export const fmeas = pgTable(
   "fmeas",
   {
+    processFamily: text("process_family"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -1769,6 +1770,7 @@ export const fmeaCauses = pgTable(
 export const fmeaRatingProfiles = pgTable(
   "fmea_rating_profiles",
   {
+    showRpn: boolean("show_rpn").notNull().default(true),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
