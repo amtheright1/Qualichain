@@ -1,13 +1,23 @@
 # Matrice de conformité du cahier des charges
 
-Les 56 exigences utilisent les identifiants et priorités du [cahier des charges](../cahier_des_charges_core_tools.md). Les scénarios CA sont détaillés dans les [critères d’acceptation](CRITERES-ACCEPTATION.md). Les preuves nomment les suites ou parcours disponibles. Les verdicts partiels conservent les conditions de clôture. Les états hors périmètre couvrent les chantiers reportés par décision de cadrage.
+État du 15 décembre 2026, code `59b4312` sur `feature/industrial-referential`. Les 56 identifiants et priorités proviennent du [cahier des charges](../cahier_des_charges_core_tools.md). Voir les [critères d’acceptation](CRITERES-ACCEPTATION.md) et le [rapport de campagne](CHANTIERS-02-08-RAPPORT-FINAL.md).
+
+| Verdict | Obligatoire | Souhaitable | V2 | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Opérationnel dans les limites précisées par ligne | 32 | 7 | 0 | 39 |
+| Dépendance documentaire client | 1 | 1 | 0 | 2 |
+| Publication sous verrou D-14 | 1 | 0 | 0 | 1 |
+| Hors périmètre de cette clôture | 9 | 2 | 3 | 14 |
+| Total | 43 | 10 | 3 | 56 |
+
+Les onze écarts de la reprise ont une preuve technique dans les lignes correspondantes. Le verdict porte sur le fonctionnement vérifié, y compris les mécanismes configurables éprouvés avec des données fictives. Il ne vaut ni homologation normative, ni qualification des résultats pour le site client. Les tests Edge couvrent des parcours représentatifs. La recette utilisateur des variantes reste à faire.
 
 ## APQP
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
 | APQP-01 | M | Opérationnel sur le web | Charger et recetter les contenus client autorisés | Créer un projet depuis une version figée et conserver sa provenance | `apqp-services.test.ts`, création concurrente d’une version et projet conservant son modèle initial |
-| APQP-02 | M | Opérationnel sur le web | Recetter les enchaînements avec les dates du projet | Afficher les phases et l’effet d’une échéance avec un chemin de dépendances valide | `apqp-services.test.ts`, `industrial-work.test.ts`, tâches rattachées au livrable et visibles dans le planning selon les droits, cycle et soumission prématurée refusés |
+| APQP-02 | M | Opérationnel sur le web | Recetter les enchaînements avec les dates du projet | Afficher les phases et l’effet d’une échéance avec un chemin de dépendances valide | `apqp-services.test.ts`, `industrial-work.test.ts`, tâches rattachées au livrable et visibles dans le planning selon les droits, cycle et soumission prématurée refusés, Edge sur tâche liée avec prédécesseur |
 | APQP-03 | M | Opérationnel sur le web | Recetter les réserves nominatives dans Mon travail | Décision signée et auditée avec checklist figée, blocage après Stop | CA-04/09, `apqp-services.test.ts`, checklist issue des livrables configurés dans le modèle, industrial-work.test.ts, rattachement exact au jalon conditionnel |
 | APQP-04 | M | Opérationnel sur le web | Recetter les symboles autorisés du client | La même caractéristique exacte circule entre les modules | CA-02, `industrial-reference.test.ts`, vue APQP des classes, symboles et exigences versionnés, filtre par client lié à l’article, ToolReferences commun aux cinq consommateurs, versions de classement épinglées sur profils client |
 | APQP-05 | S | Opérationnel | Valider les grilles de risque de l’entreprise | Risques et métriques du seul périmètre accessible | `apqp-risk-services.test.ts` |
@@ -79,7 +89,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | TRA-06 | S | Opérationnel en saisie | Connecteur externe selon contrat de source si demandé | Relier une NC identifiée à une chaîne et à sa proposition | `fmea-increment7.test.ts`, le CDC autorise import ou saisie, formulaire NC et réclamation par chaîne avec référence externe et décision indépendante |
 | TRA-07 | M | Hors clôture pour les tableaux transversaux | Chantier 10. Indicateurs propres aux modules inclus ici | Contrôler les portées avant agrégation | `dashboard-services.test.ts`, vue de lecture existante |
 | TRA-08 | M | Opérationnel sur le web | Fournir les référentiels normatifs autorisés | Une règle applicable pointe sur la version exacte autorisée | CA-02/09, `industrial-reference.test.ts`, modèles APQP versionnés et consultation des classifications client rattachées, 0054 et industrial-reference.test.ts, profil immuable et refus de contexte étranger |
-| TRA-09 | M | Opérationnel sur le web | Recette utilisateur des variantes et contenus client | Réaliser les parcours des chantiers 02 à 08 dans les deux langues | Edge sur build de production, interfaces FR le long du fil rouge et téléchargements PPAP FR et EN, Edge FR/EN sur les sept modules, soumission et approbation AMDEC et PDS, portail client dans les deux langues, dictionaries.test.ts |
+| TRA-09 | M | Opérationnel sur le web | Recette utilisateur des variantes et contenus client | Réaliser les parcours des chantiers 02 à 08 dans les deux langues | Edge en production, téléchargements PPAP FR et EN, Edge FR/EN sur les sept modules, soumission EN et approbation FR en AMDEC et PDS, portail client en développement dans les deux langues, `dictionaries.test.ts` |
 | TRA-10 | V2 | Hors clôture V1 | Couverture future des suggestions et validation humaine | Conserver l’acceptation explicite et attribuée | `v2-proposal-services.test.ts` |
 | TRA-11 | V2 | Hors clôture V1 | Formation et cas fil rouge en V2 | Attribuer et isoler les tentatives | `v2-training-services.test.ts` |
 

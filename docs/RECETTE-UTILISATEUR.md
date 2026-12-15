@@ -1,11 +1,36 @@
 # Guide de recette QualiChain
 
-## Démarrer la recette isolée sur Windows
+Version web vérifiée le 15 décembre 2026 au code `59b4312`. Voir le [rapport de campagne](CHANTIERS-02-08-RAPPORT-FINAL.md) pour les limites et les contrôles déjà effectués.
+
+## Ouvrir le jeu préparé sous Windows
+
+Dans une nouvelle fenêtre PowerShell, utiliser le jeu préparé avec deux organisations, huit comptes, six mesures et un dossier PPAP sans PSW. Le serveur de recette est livré arrêté. Le dossier de la campagne automatisée reste séparé. Ne lancer qu’un serveur à la fois sur cette base.
+
+```powershell
+Set-Location -LiteralPath '.'
+$recette = 'mega-02-prod-recette-55'
+$dossier = (Resolve-Path -LiteralPath ".data\$recette").Path
+$fichierEnv = Join-Path $dossier 'recette.env'
+$variables = 'AUTH_SECRET','PGLITE_DATA_DIR','ATTACHMENT_STORAGE_DIR','MAIL_LOCAL_DIR','MAIL_PROVIDER','APP_PUBLIC_URL','NEXT_ISOLATED_BUILD'
+if (Get-ChildItem Env: | Where-Object { $_.Name -in $variables }) { throw 'Variables héritées détectées. Ouvrir une session propre pour préserver les bases.' }
+Push-Location apps/web
+try {
+  node "--env-file=$fichierEnv" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3122
+} finally {
+  Pop-Location
+}
+```
+
+Ouvrir [la connexion](http://localhost:3122/login). Pour les identifiants, consulter uniquement en local `.data\mega-02-prod-recette-55\acces-fixtures.local.json`. Fermer le serveur avec Ctrl+C avant de changer de jeu. En cas de modification du code, relancer la commande de build ci-dessous depuis `apps/web` avec le même fichier d’environnement avant de redémarrer.
+
+## Créer une nouvelle recette isolée sur Windows
 
 Depuis `.`, avec Node.js 22 ou plus récent et pnpm 12.26.0, installer les dépendances si nécessaire avec `pnpm install --frozen-lockfile`. Ouvrir un terminal PowerShell et choisir un nom de dossier de recette inédit. Le jeu de données comprend deux entreprises. Il utilise des fichiers réservés à la recette pour PGlite, les justificatifs et la messagerie locale.
 
 ```powershell
 $recette = 'mega-02-prod-ma-recette'
+$variables = 'AUTH_SECRET','PGLITE_DATA_DIR','ATTACHMENT_STORAGE_DIR','MAIL_LOCAL_DIR','MAIL_PROVIDER','APP_PUBLIC_URL','NEXT_ISOLATED_BUILD'
+if (Get-ChildItem Env: | Where-Object { $_.Name -in $variables }) { throw 'Utiliser une session propre' }
 node node_modules/tsx/dist/cli.mjs apps/web/scripts/chantier-02-recette.ts $recette --production-fixture
 if ($LASTEXITCODE -ne 0) { throw 'Création de la recette interrompue' }
 $dossier = (Resolve-Path -LiteralPath ".data\$recette").Path
@@ -20,7 +45,7 @@ try {
 }
 ```
 
-Ouvrir [QualiChain sur localhost:3122](http://localhost:3122/login). Le port 3122 est réservé à cette recette. Arrêter toute autre instance de recette qui l’utilise avant le démarrage. Le serveur habituel peut fonctionner sur 3001. La commande génère l’`AUTH_SECRET` et les mots de passe de façon aléatoire. Les accès sont dans `.data\<recette>\acces-fixtures.local.json`. Le fichier `recette.env` et les accès restent dans le dossier ignoré par Git.
+Ouvrir [QualiChain sur localhost:3122](http://localhost:3122/login). Le script refuse de remplacer un dossier existant. L’étalonnage fictif est créé pour trente jours. Créer un jeu neuf si ce délai est dépassé. Le port 3122 est réservé à cette recette. Arrêter toute autre instance de recette qui l’utilise avant le démarrage. Le serveur habituel peut fonctionner sur 3001. La commande génère l’`AUTH_SECRET` et les mots de passe de façon aléatoire. Les accès sont dans `.data\<recette>\acces-fixtures.local.json`. Le fichier `recette.env` et les accès restent dans le dossier ignoré par Git.
 
 Les identifiants se terminent par `@qualichain.example.test`.
 
@@ -43,11 +68,45 @@ Les identifiants se terminent par `@qualichain.example.test`.
 4. Avec le chef de projet, ouvrir « Assemblage faisceau » dans APQP. Consulter les phases et le Gantt. Ouvrir `MEGA-PFMEA` approuvée et choisir « Structure ». Les opérations de la première gamme et le contrôle au micromètre alimentent le plan `MEGA-PDS`. Avec l’administration MEGA, revenir au projet. Dans « Caractéristiques et exigences », vérifier le symbole `SYM-MEGA` et l’exigence `MEGA-EXG-01 v1`. Choisir « Atlas Mobilité (fictif) » pour afficher `MEGA-CLASSE v1`. Cet écran exige un droit de lecture des références du projet.
 5. Avec Qualité, ouvrir le plan et télécharger le paquet de préparation du poste `MEGA-ST`. Vérifier l’opération `OP-20`, la caractéristique `MEGA-DIM`, l’étalonnage et l’étude MSA de `MEGA-INS`, puis le résultat SPC exploratoire. Le paquet porte `draft: true` et `publishable: false`. Télécharger également le rapport PDS en PDF ou Excel et comparer les identifiants de preuve.
 6. Ouvrir la fiche MSA de `MEGA-INS`, suivre le lien de l’étude revue et télécharger son rapport. Ouvrir la fiche SPC de `MEGA-DIM`. Le lot `MEGA-LOT-FICTIF` contient six mesures et une étude de capabilité. Comparer les limites de spécification de la révision A (1,9 et 2,1 mm) avec les limites de la carte calculées sur les sous-groupes fictifs. Déplier l’histogramme et télécharger le rapport de capabilité.
-7. Ouvrir `MEGA-PPAP-RECETTE`. Parmi les 18 éléments, la révision A, la PFMEA et l’étude MSA revue sont disponibles. Le PDS et la capabilité restent exploratoires. Dans le formulaire de justificatifs, choisir « Résultats dimensionnels » et `mega-resultats-dimensionnels.txt / V1`. Motiver la liaison puis signer le PSW avec la déclaration et l’intention de signature requises. Télécharger le ZIP, ouvrir le PDF et le classeur, puis vérifier dans `manifest.json` l’identifiant, la version et l’empreinte du justificatif extrait. Le dossier signé affiche « Admissibilité industrielle non évaluée ». Vérifier les refus directs avec l’opérateur et ATLAS.
+7. Ouvrir `MEGA-PPAP-RECETTE`. Parmi les 18 éléments, la révision A, la PFMEA et l’étude MSA revue sont disponibles. Le PDS et la capabilité restent exploratoires. Avant la liaison de la pièce, vérifier que la signature est bloquée et que le téléchargement du dossier renvoie HTTP 409. Dans le formulaire de justificatifs, choisir « Résultats dimensionnels » et `mega-resultats-dimensionnels.txt / V1`. Motiver la liaison puis signer le PSW avec la déclaration et l’intention de signature requises. Télécharger le ZIP, ouvrir le PDF et le classeur, puis vérifier dans `manifest.json` l’identifiant, la version et l’empreinte du justificatif extrait. Le dossier signé affiche « Admissibilité industrielle non évaluée ». Vérifier les refus directs avec l’opérateur et ATLAS.
 8. Basculer en anglais depuis l’en-tête, revenir au dossier et télécharger le classeur. Vérifier la langue des sections et des statuts. Les noms d’articles et les champs métiers saisis dans le jeu conservent leur texte d’origine.
 9. Dans « Mon travail », créer ou modifier une tâche brouillon du projet « Assemblage faisceau ». Choisir un livrable APQP existant, une échéance et deux personnes distinctes. Vérifier l’affichage du lien, de l’échéance et de l’état dans le planning APQP. L’accès à la tâche dépend de l’affectation et des droits de gestion du projet.
 
-Effectuer les essais sur une base isolée. La [recette du chantier 02](CHANTIER-02-RECETTE-UTILISATEUR.md) décrit les comptes fictifs, les commandes de démarrage et les pièces locales. Les versions et contrôles métier examinés pendant la reprise figurent dans le [suivi de développement](SUIVI-DEVELOPPEMENT.md).
+## Vérifications complémentaires des lots 0049 à 0055
+
+| Parcours | Manipulation et résultat attendu |
+| --- | --- |
+| Tâches et réserves | Dans « Mon travail », choisir une tâche à clôturer au préalable. Une soumission avant sa clôture est refusée. Après un jalon assorti de réserves, associer une tâche au jalon, préciser responsable et échéance et retrouver ce lien dans le planning. |
+| Référentiel partagé | Sur deux projets du même site, rattacher explicitement une même révision approuvée avec les droits de réutilisation. Ouvrir les liens de mesure depuis le plan de chaque projet. Les résultats métrologiques et les mesures du premier projet ne suffisent pas au second. Vérifier l’impact de la version et la période applicable. |
+| Profils client | Créer puis versionner une exigence et une classification liées au même client. Configurer les profils PDS, SPC et PPAP. Vérifier la distinction entre la version retenue et le catalogue courant après ajout d’une nouvelle version. |
+| DFMEA et PFMEA | Avec le chef de projet, créer une DFMEA sur la révision A avec le profil fictif MEGA-RISQUE. Saisir successivement un élément, une fonction, un effet, un mode, une cause, les notes, une action puis sa recotation. Soumettre en étape 7. Avec Qualité, approuver, vérifier le gel puis comparer les sept étapes avec MEGA-PFMEA. Refaire les contrôles en anglais. |
+| Revue du PDS | Avec Méthodes, valider le critère de sortie et soumettre la version web. Avec Qualité, consigner la décision. Le chef de projet sans lecture SPC ne peut pas valider la capabilité. Vérifier les motifs et l’historique. Aucun paquet mobile publiable ne doit apparaître. |
+| MSA et SPC | Tester la grille R&R équilibrée, le refus d’une observation manquante, les rapports et les graphiques. Faire les essais de rejet ou d’étalonnage en échec après le fil rouge pour ne pas invalider ses preuves. Attribuer l’alerte à un membre autorisé, vérifier les états d’envoi et le refus de clôture avant vérification. |
+| Portail client | Après signature, inviter une adresse extérieure sans compte interne, indiquer durée et motif. Sur un profil de navigateur séparé, ouvrir `/client-ppap` et saisir adresse et code. Vérifier le ZIP, déposer un retour motivé et vérifier son caractère unique. Révoquer depuis le dossier et réessayer le téléchargement. Une invitation consommée nécessite un nouveau code après déconnexion. |
+
+### Messagerie de recette
+
+Le build de production sur HTTP local ne distribue aucun courriel. Le fournisseur local est limité au développement. L’envoi en échec révoque l’invitation PPAP. Pour un test de bout en bout sans destinataire réel, arrêter le serveur, puis, dans le même terminal PowerShell avec `$dossier` et `$fichierEnv` déjà définis, démarrer en développement. Utiliser uniquement une adresse fictive en `.test`. Ce serveur réutilise la même base de recette. Le fichier JSON de courrier reste privé. Ne pas copier de code dans une URL ou dans un ticket.
+
+```powershell
+$env:AUTH_SECRET = ([System.IO.File]::ReadAllLines($fichierEnv) | Where-Object { $_ -match '^AUTH_SECRET=[A-Za-z0-9_-]{64}$' }) -replace '^AUTH_SECRET=', ''
+if (-not $env:AUTH_SECRET) { throw 'Secret de recette manquant' }
+$env:PGLITE_DATA_DIR = Join-Path $dossier 'pglite'
+$env:ATTACHMENT_STORAGE_DIR = Join-Path $dossier 'fichiers'
+$env:MAIL_PROVIDER = 'local'
+$env:APP_PUBLIC_URL = 'http://localhost:3122'
+$env:MAIL_LOCAL_DIR = Join-Path $dossier 'mail'
+$env:NEXT_ISOLATED_BUILD = '2'
+Push-Location apps/web
+try {
+  node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p 3122
+} finally {
+  Pop-Location
+  foreach ($nom in $variables) { Remove-Item -LiteralPath "Env:$nom" -ErrorAction SilentlyContinue }
+}
+```
+
+Le courrier de recette se lit localement dans le sous-dossier `mail`. Un envoi réel de production nécessite une URL publique HTTPS et un fournisseur SMTP ou Resend configuré avec des secrets privés. Ne pas réutiliser la base originale pour ces essais.
 
 ## Référentiel et préparation APQP
 

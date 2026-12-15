@@ -1,17 +1,25 @@
 # Suivi du développement QualiChain
 
-Branche de travail `feature/industrial-referential`. Reprise au commit `5fba8cf`. Les validations des incréments précédents restent documentées dans les rapports et ne sont pas comptées comme des tests de la reprise.
+## État au 15 décembre 2026
 
-| Chantier | État | Résultat et suite |
+Branche `feature/industrial-referential`, reprise depuis `5a3ac48`, dernière révision fonctionnelle `59b4312`. Voir le [rapport final](CHANTIERS-02-08-RAPPORT-FINAL.md), la [matrice des preuves](MATRICE-CONFORMITE-CDC.md) et le [guide Windows](RECETTE-UTILISATEUR.md).
+
+| Chantier | État technique | Validation restante |
 | --- | --- | --- |
-| 01 · Gouvernance | Livré | Organisation, sites, habilitations et délégation auditée. Voir le rapport du chantier 01. |
-| 02 · Référentiel | En cours | Compléments livrés au fil des lots. Voir le journal ci-dessous et le rapport 02. |
-| 03 · APQP | Partiel | Projet, phases, livrables, jalons et références exactes. Dépendances du Gantt et modèles autorisés à compléter. |
-| 04 · AMDEC | Partiel | Chaînes, actions, export et spécifications du contexte projet. Gammes versionnées, bibliothèques et modèles autorisés à compléter. |
-| 05 · Plan de surveillance | Partiel | Brouillons dérivés de PFMEA approuvées et preuves de mesure vérifiables. La publication exige la validation du paquet au poste selon D-14. |
-| 06 · MSA | Partiel | Parc, étalonnage et calculateurs vérifiés sur jeux indépendants. Seuils et jeux client à valider avant usage qualité. |
-| 07 · SPC | Partiel | Mesures, cartes X̄/R, X̄/S et individus, alertes. Cartes attributaires et diffusion externe à compléter. |
-| 08 · PPAP | Partiel | Dossier, provenance et PSW applicatif pour révisions approuvées rattachées. Modèles et règles client à obtenir. |
+| 01 · Gouvernance | Travaux préservés | Voir le rapport du chantier 01. |
+| 02 · Référentiel | Échanges, révisions, classifications, usages et impact vérifiés | Fichiers et règles réels du client. |
+| 03 · APQP | Modèles, dépendances, réserves et planning vérifiés | Contenus et dates du projet client. |
+| 04 · AMDEC | Sept étapes DFMEA et PFMEA, profils et familles | Modèles autorisés AMD-07. |
+| 05 · Plan de surveillance | Revue web, critères et preuves par projet | PDS-05 reste verrouillé selon D-14. |
+| 06 · MSA | Grille, calculs, revue et refus après rejet | Qualification des seuils et jeux métrologiques. |
+| 07 · SPC | Cartes, règles, alertes, diffusion et réactions | Paramètres, fournisseur réel et push mobile ultérieur. |
+| 08 · PPAP | Dossier, justificatifs, PSW et partage nominatif | Modèles EN9102 autorisés et distribution réelle. |
+
+**Prochaine étape** · Recette utilisateur sur le jeu `mega-02-prod-recette-55` avec le premier bloc du guide. Aucun serveur de recette en cours. Ne pas confondre ce jeu avec celui de la campagne technique.
+
+## Journal historique des interventions
+
+Les états et prochaines actions ci-dessous correspondent à chaque point de reprise au moment de son enregistrement. La synthèse ci-dessus et le dernier bilan les remplacent pour la situation actuelle.
 
 ## Reprise 02 · Accueil et échanges
 
@@ -230,3 +238,11 @@ Vitest, un seul worker, 47 fichiers, 195 réussites sur 196 au premier passage. 
 Build isolé sur le jeu mega-02-prod-cloture-web-55. Imports et gel, planning avec prédécesseur, sept étapes AMDEC dans les deux langues, décision Qualité distincte, critère et revue PDS avec verrou mobile, rapports, SPC avec vérification avant clôture, archive et refus PPAP. Portail client FR/EN sur développement isolé avec boîte locale. TypeScript passe sur sept workspaces et Biome sur copie LF après deux ajustements. Correction des messages dynamiques, du statut d’action AMDEC et du diagnostic Ppk sans lecture SPC. Deux tests bilingues complémentaires réussis.
 
 **Prochaine action** · Recompiler le web avec les libellés corrigés, vérifier le jeu manuel séparé puis synchroniser les documents finaux.
+
+## Bilan de la campagne au code 59b4312
+
+Reprise depuis 5a3ac48, puis 8ddfc3f (0054 et règles client), 185b41e (échanges), 56e6136 (0055 et preuves projet), ee7696e (clôture des sessions PPAP), f8d6765 (preuve de restauration), 59b4312 (retours FR/EN). Les onze lignes initialement partielles ont été traitées. Les documents distinguent les 39 mécanismes opérationnels, les deux modèles dépendant du client, le verrou mobile et les 14 exigences hors de la clôture.
+
+Vitest a validé 198 cas distincts en cumul, dont les deux nouveaux contrôles de traduction. Le rapport détaille le rejeu ciblé de la migration. TypeScript passe sur sept workspaces, Biome sur 390 fichiers suivis en LF et le build de production a réussi. Les parcours Edge ont été exécutés en séquence, y compris la déconnexion et la révocation PPAP. Le jeu utilisateur a été rouvert avec 56 migrations, deux entreprises, huit connexions réussies, six mesures et un dossier vierge de signature. Le contrôle de démarrage attend explicitement le blocage du PSW avant la liaison de la pièce. Les serveurs de test sont arrêtés.
+
+**Prochaine action** · Recette manuelle du guide et consignation des écarts constatés. Les limites documentaires AMD-07 et PPAP-04, le verrou PDS-05 et les validations industrielles restent explicites. Aucune publication et aucun chantier ultérieur engagé.
