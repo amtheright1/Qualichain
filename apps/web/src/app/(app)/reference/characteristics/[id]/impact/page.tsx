@@ -37,6 +37,8 @@ export default async function ImpactPage({ params }: { params: Promise<{ id: str
   const labels = french
     ? {
         title: "Usages et impact",
+        proof_changed: "Preuve MSA ou étalonnage à relier",
+        capability_missing: "Capabilité absente ou limites différentes",
         change: "Changements de la spécification",
         issues: "Points de cohérence à examiner",
         uses: "Références de la version analysée",
@@ -57,6 +59,8 @@ export default async function ImpactPage({ params }: { params: Promise<{ id: str
       }
     : {
         title: "Usage and impact",
+        proof_changed: "MSA or calibration evidence needs relinking",
+        capability_missing: "Missing capability or different limits",
         change: "Specification changes",
         issues: "Consistency checks to review",
         uses: "References to the analyzed version",
@@ -100,6 +104,10 @@ export default async function ImpactPage({ params }: { params: Promise<{ id: str
     documentVersionId: ref("documents"),
     customerRequirementId: ref("requirement"),
     classId: ref("classification"),
+    customerSymbolId: t("reference.form.characteristic.symbol"),
+    description: t("reference.form.characteristic.description"),
+    name: t("reference.form.characteristic.name"),
+    sourceReference: french ? "Référence source" : "Source reference",
   };
   const groups = [
     {
@@ -143,7 +151,7 @@ export default async function ImpactPage({ params }: { params: Promise<{ id: str
       rows: impact.msa.map((item) => ({
         id: item.id,
         label: item.code,
-        href: `/msa/instruments/${item.instrumentId}`,
+        href: `/msa/studies/${item.id}`,
       })),
     },
     {
@@ -152,6 +160,30 @@ export default async function ImpactPage({ params }: { params: Promise<{ id: str
         id: item.projectId ?? "spc",
         label: `${item.count} · ${t("nav.spc")}`,
         href: `/spc/characteristics/${impact.source.id}`,
+      })),
+    },
+    {
+      label: french ? "Études de capabilité" : "Capability studies",
+      rows: impact.capabilities.map((item) => ({
+        id: item.id,
+        label: `SPC · ${item.id.slice(0, 8)}`,
+        href: `/api/spc/capability/${item.id}?format=pdf`,
+      })),
+    },
+    {
+      label: french ? "Sous-groupes attributaires" : "Attribute subgroups",
+      rows: impact.counts.map((item) => ({
+        id: item.projectId,
+        label: `${item.count} · ${t("nav.spc")}`,
+        href: `/spc/characteristics/${impact.source.id}`,
+      })),
+    },
+    {
+      label: french ? "Versions processus" : "Process versions",
+      rows: impact.processVersions.map((item) => ({
+        id: item.id,
+        label: `${item.name} v${item.version}`,
+        href: `/reference/characteristics/${impact.source.id}`,
       })),
     },
     {

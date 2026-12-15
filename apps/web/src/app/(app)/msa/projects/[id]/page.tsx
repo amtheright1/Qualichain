@@ -1,9 +1,12 @@
 import { characteristics, msaRuleSets, msaStudies, productRevisions } from "@qualichain/db/schema";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale, translateDynamic } from "@/lib/i18n";
 import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
+import { evidenceProject } from "@/server/evidence-project";
+import { listApprovedProjectReferenceRevisions } from "@/server/industrial-reference";
 import { listInstruments } from "@/server/msa-services";
 import { requireRequestContext } from "@/server/session";
 import { MsaForm } from "../../msa-form";
@@ -17,6 +20,10 @@ export default async function MsaProjectPage({ params }: { params: Promise<{ id:
   const fr = locale === "fr";
   const t = createTranslator(locale);
   const canManage = await canUseProjectModule(db, actor, id, "msa:manage");
+  const shared = await listApprovedProjectReferenceRevisions(db, actor, {
+    projectId: id,
+    siteId: project.siteId,
+  });
   const [canonical, instruments, rules] = await Promise.all([
     db
       .select({ id: characteristics.id, code: characteristics.code, name: characteristics.name })
@@ -28,7 +35,18 @@ export default async function MsaProjectPage({ params }: { params: Promise<{ id:
           eq(productRevisions.tenantId, actor.tenantId),
         ),
       )
-      .where(and(eq(characteristics.tenantId, actor.tenantId), eq(productRevisions.projectId, id)))
+      .where(
+        and(
+          eq(characteristics.tenantId, actor.tenantId),
+          or(
+            eq(productRevisions.projectId, id),
+            inArray(
+              productRevisions.id,
+              shared.map((r) => r.id),
+            ),
+          ),
+        ),
+      )
       .orderBy(asc(characteristics.code)),
     listInstruments(db, actor, new Date(), id),
     canManage
@@ -53,6 +71,7 @@ export default async function MsaProjectPage({ params }: { params: Promise<{ id:
         .where(
           and(
             eq(msaStudies.tenantId, actor.tenantId),
+            eq(evidenceProject(msaStudies), id),
             inArray(
               msaStudies.characteristicId,
               canonical.map((row) => row.id),
@@ -72,7 +91,9 @@ export default async function MsaProjectPage({ params }: { params: Promise<{ id:
             {studies.map((study) => (
               <li key={study.id}>
                 <strong>{canonical.find(({ id }) => id === study.characteristicId)?.code}</strong>
-                <span>{translateDynamic(locale, `msa.kind.${study.kind}`)}</span>
+                <Link href={`/msa/studies/${study.id}`}>
+                  {translateDynamic(locale, `msa.kind.${study.kind}`)}
+                </Link>
                 <span>{instruments.find(({ id }) => id === study.instrumentId)?.name}</span>
               </li>
             ))}

@@ -26,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { industrialAction } from "../actions/industrial-reference";
 import { getCoreToolReference, listCoreToolProjectReferences } from "./core-tool-reference";
 import { checkRule, pinRule } from "./customer-rules";
+import { applicableRevision } from "./evidence-project";
 import { createFmea } from "./fmea-services";
 import {
   linkIndustrialArticleReference,
@@ -63,6 +64,13 @@ import {
   listIndustrialSavedViews,
   saveIndustrialView,
 } from "./industrial-table-actions";
+import {
+  addCalibration,
+  assessInstrumentForSpc,
+  createInstrument,
+  createMsaRuleSet,
+  recordMsaStudy,
+} from "./msa-services";
 import { assignScopedProjectRole, saveTenantRole } from "./organization-governance";
 import { createPpapProfile } from "./ppap-services";
 import {
@@ -77,6 +85,7 @@ import {
 } from "./reference-services";
 import type { Actor } from "./services";
 import { requireRequestContext } from "./session";
+import { ingestMeasurement, listMeasurements, recordCapabilityStudy } from "./spc-services";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("./session", () => ({ requireRequestContext: vi.fn() }));
@@ -511,6 +520,104 @@ describe("industrial reference foundations on a fresh database", () => {
       getCoreToolReference(db, org.admin, { ...input, customerId: unrelated.id, module: "apqp" }),
     ).rejects.toMatchObject({ status: 404 });
   });
+  it("keeps MSA studies, readings and capability separate on a reused specification", async () => {
+    const { db } = database;
+    const org = await organization("multi-evidence");
+    const { admin, tenantId, site1, p1, p3 } = org;
+    const quality = { ...org.quality, organizationPermissions: referencePermissions };
+    const [member] = await db
+      .select()
+      .from(memberships)
+      .where(eq(memberships.userId, quality.userId));
+    if (!member) throw Error("fixture");
+    for (const projectId of [p1, p3])
+      await db
+        .insert(projectTeamMembers)
+        .values({ id: randomUUID(), tenantId, projectId, membershipId: member.id });
+    const draft = await createProductRevision(db, admin, {
+      productId: org.product.id,
+      revision: "A",
+      projectId: p1,
+      siteId: site1,
+    });
+    const spec = await createCharacteristic(db, admin, {
+      productRevisionId: draft.id,
+      classId: org.classId,
+      code: "D1",
+      name: "Diameter",
+      unit: "mm",
+      nominalValue: 10,
+      lowerLimit: 9,
+      upperLimit: 11,
+    });
+    await approve(org, draft.id);
+    const instrument = await createInstrument(db, admin, {
+      siteId: site1,
+      code: "TEST",
+      name: "Gauge",
+      resolution: 0.01,
+      unit: "mm",
+    });
+    const ref = { instrumentId: instrument.id, characteristicId: spec.id };
+    const date = (d: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
+    await addCalibration(db, admin, {
+      instrumentId: instrument.id,
+      performedAt: date(-2),
+      dueAt: date(10),
+      passed: true,
+      certificate: "test",
+    });
+    const rules = await createMsaRuleSet(db, admin, {
+      code: "FIXTURE",
+      version: 1,
+      provenance: "Fixture only",
+      validated: true,
+      ndcFactor: 1.41,
+      maxPercentRr: 50,
+      minKappa: 0.9,
+    });
+    const input = {
+      ...ref,
+      ruleSetId: rules.id,
+      kind: "attribute" as const,
+      observations: [
+        { part: "A", appraiser: "X", trial: 1, reference: "OK", result: "OK" },
+        { part: "B", appraiser: "X", trial: 1, reference: "KO", result: "KO" },
+      ],
+    };
+    await recordMsaStudy(db, admin, input);
+    const shared = { ...ref, projectId: p3 };
+    await expect(recordMsaStudy(db, admin, { ...input, projectId: p3 })).rejects.toThrow();
+    await attachIndustrialRevision(db, admin, {
+      siteId: site1,
+      projectId: p3,
+      revisionId: draft.id,
+    });
+    expect((await assessInstrumentForSpc(db, quality, { ...shared, at: new Date() })).allowed).toBe(
+      false,
+    );
+    await recordMsaStudy(db, admin, { ...input, projectId: p3 });
+    await expect(
+      assessInstrumentForSpc(db, org.quality, { ...shared, at: new Date() }),
+    ).rejects.toThrow();
+    for (const [i, value] of [10, 9.9, 10.2, 10.1].entries())
+      await ingestMeasurement(db, quality, {
+        ...shared,
+        value,
+        unit: "mm",
+        precision: 0.01,
+        lot: "SYNTHETIC",
+        measuredAt: new Date(Date.now() + 60000 + i * 1000),
+        clientMutationId: `multi-${i}`,
+      });
+    expect(await listMeasurements(db, quality, ref)).toEqual([]);
+    await expect(recordCapabilityStudy(db, quality, { ...ref, d2: 1.128 })).rejects.toThrow(
+      "spc_insufficient_measurements",
+    );
+    expect(
+      (await recordCapabilityStudy(db, quality, { ...shared, d2: 1.128 })).result.sampleSize,
+    ).toBe(4);
+  });
   it("finds exact project and mobile dependencies of the prior specification and records a justified decision", async () => {
     const { db } = database;
     const org = await organization("mega-impact");
@@ -932,6 +1039,21 @@ describe("industrial reference foundations on a fresh database", () => {
     });
     const applied = await resolveIndustrialApplicability(db, member, resolver);
     if (!applied) throw new Error("Missing applicability record");
+    const scheduleProject = { id: p1, siteId: site1 };
+    const match = applied.contextId === a1.id ? a.id : b.id;
+    expect(await applicableRevision(db, admin, scheduleProject, match, new Date(on))).toBe(true);
+    expect(
+      await applicableRevision(
+        db,
+        admin,
+        scheduleProject,
+        match === a.id ? b.id : a.id,
+        new Date(on),
+      ),
+    ).toBe(false);
+    expect(
+      await applicableRevision(db, admin, scheduleProject, match, new Date("2098-12-31")),
+    ).toBe(false);
     expect([a.id, b.id]).toContain(applied.revisionId);
     await scheduleIndustrialApplicability(db, admin, { ...plan, contextId: a2.id });
     await scheduleIndustrialApplicability(db, admin, {

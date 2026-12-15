@@ -10,6 +10,7 @@ import { Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { canUseProjectModule } from "@/server/apqp-services";
+import { evidenceProject } from "@/server/evidence-project";
 import { assessInstrumentForSpc, listInstruments } from "@/server/msa-services";
 import { requireRequestContext } from "@/server/session";
 import { listAnnotations } from "@/server/spc-annotation-services";
@@ -84,6 +85,7 @@ export default async function SpcCharacteristicPage({
         and(
           eq(spcCapabilityStudies.tenantId, actor.tenantId),
           eq(spcCapabilityStudies.characteristicId, id),
+          eq(evidenceProject(spcCapabilityStudies), characteristic.projectId),
         ),
       )
       .orderBy(desc(spcCapabilityStudies.createdAt), desc(spcCapabilityStudies.id))

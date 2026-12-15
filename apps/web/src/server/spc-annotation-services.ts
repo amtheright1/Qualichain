@@ -101,6 +101,7 @@ export async function createAnnotation(
         and(
           eq(spcMeasurements.tenantId, actor.tenantId),
           eq(spcMeasurements.id, input.measurementId),
+          eq(spcMeasurements.projectId, characteristic.projectId),
         ),
       )
       .limit(1);

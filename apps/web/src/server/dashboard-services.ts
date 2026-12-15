@@ -12,6 +12,7 @@ import { hasPermission } from "@qualichain/domain";
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { getProgramMetrics } from "./apqp-risk-services";
 import { listApqpProjects } from "./apqp-services";
+import { evidenceProject } from "./evidence-project";
 import type { Actor, DbExecutor } from "./services";
 
 type CapabilityResult = { capability?: { cpk?: unknown; conclusion?: unknown } };
@@ -93,6 +94,7 @@ export async function getOperationalDashboard(db: DbExecutor, actor: Actor, at =
           code: characteristics.code,
           name: characteristics.name,
           studyId: spcCapabilityStudies.id,
+          projectId: evidenceProject(spcCapabilityStudies),
           result: spcCapabilityStudies.result,
           createdAt: spcCapabilityStudies.createdAt,
         })
@@ -109,7 +111,7 @@ export async function getOperationalDashboard(db: DbExecutor, actor: Actor, at =
           and(
             eq(characteristics.productRevisionId, productRevisions.id),
             eq(productRevisions.tenantId, actor.tenantId),
-            inArray(productRevisions.projectId, spcIds),
+            inArray(evidenceProject(spcCapabilityStudies), spcIds),
           ),
         )
         .where(eq(spcCapabilityStudies.tenantId, actor.tenantId))
@@ -117,7 +119,8 @@ export async function getOperationalDashboard(db: DbExecutor, actor: Actor, at =
     : [];
   const latest = new Map<string, (typeof capabilities)[number]>();
   for (const study of capabilities) {
-    if (!latest.has(study.characteristicId)) latest.set(study.characteristicId, study);
+    const key = `${study.projectId}/${study.characteristicId}`;
+    if (!latest.has(key)) latest.set(key, study);
   }
   const submissions = ppapIds.length
     ? await db

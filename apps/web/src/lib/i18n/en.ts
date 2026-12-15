@@ -90,6 +90,10 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "controlPlan.issue.missing_required_field": "Required line field missing",
   "controlPlan.issue.instrument_msa_unverified": "Instrument, calibration and MSA unverified",
   "controlPlan.issue.workstation_unverified": "Workstation unverified",
+  "controlPlan.issue.specification_mismatch": "The characteristic or step differs from the PFMEA.",
+  "errors.revision_not_applicable": "The revision does not match the site and project schedule.",
+  "controlPlan.issue.revision_not_applicable":
+    "The revision does not match the site and project schedule.",
   "controlPlan.issue.ppk_unavailable": "Ppk unavailable for this characteristic",
   "controlPlan.exitCriteria": "Phase exit criteria",
   "controlPlan.exitHelp":

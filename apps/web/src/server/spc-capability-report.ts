@@ -2,18 +2,31 @@ import { spcCapabilityStudies, spcMeasurements } from "@qualichain/db/schema";
 import { calculateHistogram } from "@qualichain/quality";
 import { spcCapabilityInputsSchema, spcCapabilityResultSchema } from "@qualichain/validation";
 import { and, eq, inArray } from "drizzle-orm";
+import { scopedCharacteristic } from "./evidence-project";
 import { writeRecordPdf } from "./industrial-catalogue-pdf";
 import { writeIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import { type Actor, type DbExecutor, recordAudit, ServiceError } from "./services";
-import { getAccessibleCharacteristic } from "./spc-ui";
+
+async function scopedStudy(db: DbExecutor, actor: Actor, study: Study) {
+  if (study.tenantId !== actor.tenantId) return null;
+  try {
+    return await scopedCharacteristic(
+      db,
+      actor,
+      study.characteristicId,
+      "quality:read",
+      study.projectId ?? undefined,
+    );
+  } catch (e) {
+    if (e instanceof ServiceError && [403, 404].includes(e.status)) return null;
+    throw e;
+  }
+}
 
 type Study = typeof spcCapabilityStudies.$inferSelect;
 export async function studyHistogram(db: DbExecutor, actor: Actor, study: Study) {
-  if (
-    !(await getAccessibleCharacteristic(db, actor, study.characteristicId)) ||
-    study.tenantId !== actor.tenantId
-  )
-    return [];
+  const scope = await scopedStudy(db, actor, study);
+  if (!scope) return [];
   const result = spcCapabilityResultSchema.safeParse(study.result);
   if (result.data?.histogram) return result.data.histogram;
   const inputs = spcCapabilityInputsSchema.safeParse(study.inputs);
@@ -24,6 +37,7 @@ export async function studyHistogram(db: DbExecutor, actor: Actor, study: Study)
     .where(
       and(
         eq(spcMeasurements.tenantId, actor.tenantId),
+        eq(spcMeasurements.projectId, scope.projectId),
         eq(spcMeasurements.characteristicId, study.characteristicId),
         eq(spcMeasurements.instrumentId, study.instrumentId),
         inArray(spcMeasurements.id, inputs.data.measurementIds),
@@ -47,8 +61,7 @@ export async function exportCapabilityStudy(
     .where(
       and(eq(spcCapabilityStudies.tenantId, actor.tenantId), eq(spcCapabilityStudies.id, studyId)),
     );
-  const characteristic =
-    study && (await getAccessibleCharacteristic(db, actor, study.characteristicId));
+  const characteristic = study && (await scopedStudy(db, actor, study));
   if (!study || !characteristic) throw new ServiceError("spc_capability_not_found", 404);
   const result = spcCapabilityResultSchema.safeParse(study.result);
   const inputs = spcCapabilityInputsSchema.safeParse(study.inputs);

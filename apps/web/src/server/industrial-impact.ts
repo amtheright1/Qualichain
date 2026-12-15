@@ -14,6 +14,7 @@ import {
   industrialDocumentVersions,
   industrialImpactDecisions,
   industrialOperationUses,
+  industrialProcessSpecificationVersions,
   industrialRoutingOperations,
   mobileWorkPackages,
   msaInstruments,
@@ -21,12 +22,15 @@ import {
   ppapSubmissions,
   productRevisionContexts,
   productRevisions,
+  spcAttributeSubgroups,
+  spcCapabilityStudies,
   spcMeasurements,
 } from "@qualichain/db/schema";
 import { industrialImpactDecisionSchema } from "@qualichain/validation";
 import { and, count, eq, inArray, or, sql } from "drizzle-orm";
 import { assertProjectManage, canManageApqpProject, listApqpProjects } from "./apqp-services";
 import { listPfmeaControls } from "./control-plan-services";
+import { evidenceProject } from "./evidence-project";
 import { assertOrganizationReferencePermission } from "./industrial-reference";
 import { saveIndustrialTask } from "./industrial-work";
 import { accessibleMobileProject } from "./mobile-sync-services";
@@ -38,6 +42,8 @@ type Issue = {
     | "special_without_operation"
     | "missing_pfmea_control"
     | "instrument_not_linked"
+    | "capability_missing"
+    | "proof_changed"
     | "instrument_scope"
     | "instrument_withdrawn"
     | "calibration_invalid"
@@ -55,6 +61,10 @@ const tolerances = [
   "documentVersionId",
   "customerRequirementId",
   "classId",
+  "customerSymbolId",
+  "sourceReference",
+  "name",
+  "description",
 ] as const;
 
 export async function analyzeIndustrialSpecification(
@@ -208,6 +218,8 @@ export async function analyzeIndustrialSpecification(
           sourceFmeaId: controlPlanRevisions.sourceFmeaId,
           projectId: controlPlans.projectId,
           instrumentId: controlPlanLines.instrumentId,
+          studyId: controlPlanLines.msaStudyId,
+          calibrationId: controlPlanLines.calibrationId,
           sourceKind: controlPlanLines.sourceKind,
           sourceEntityId: controlPlanLines.sourceEntityId,
           controlKind: controlPlanLines.controlKind,
@@ -240,7 +252,7 @@ export async function analyzeIndustrialSpecification(
           id: msaStudies.id,
           instrumentId: msaInstruments.id,
           code: msaInstruments.code,
-          projectId: productRevisions.projectId,
+          projectId: evidenceProject(msaStudies),
         })
         .from(msaStudies)
         .innerJoin(
@@ -252,7 +264,6 @@ export async function analyzeIndustrialSpecification(
           and(
             eq(productRevisions.tenantId, tenant),
             eq(productRevisions.id, source.productRevisionId),
-            eq(productRevisions.siteId, msaInstruments.siteId),
           ),
         )
         .where(
@@ -260,7 +271,7 @@ export async function analyzeIndustrialSpecification(
             eq(msaStudies.tenantId, tenant),
             eq(msaStudies.characteristicId, source.id),
             inArray(
-              productRevisions.projectId,
+              evidenceProject(msaStudies),
               msaProjects.map((project) => project.id),
             ),
           ),
@@ -348,6 +359,52 @@ export async function analyzeIndustrialSpecification(
           ),
         ),
     ]);
+  const capabilities = await db
+    .select({
+      id: spcCapabilityStudies.id,
+      projectId: evidenceProject(spcCapabilityStudies),
+      instrumentId: spcCapabilityStudies.instrumentId,
+      inputs: spcCapabilityStudies.inputs,
+      result: spcCapabilityStudies.result,
+    })
+    .from(spcCapabilityStudies)
+    .where(
+      and(
+        eq(spcCapabilityStudies.tenantId, tenant),
+        eq(spcCapabilityStudies.characteristicId, source.id),
+        inArray(
+          evidenceProject(spcCapabilityStudies),
+          spcProjects.map((p) => p.id),
+        ),
+      ),
+    );
+  const counts = await db
+    .select({ projectId: spcAttributeSubgroups.projectId, count: count() })
+    .from(spcAttributeSubgroups)
+    .where(
+      and(
+        eq(spcAttributeSubgroups.tenantId, tenant),
+        eq(spcAttributeSubgroups.characteristicId, source.id),
+        inArray(
+          spcAttributeSubgroups.projectId,
+          spcProjects.map((p) => p.id),
+        ),
+      ),
+    )
+    .groupBy(spcAttributeSubgroups.projectId);
+  const processVersions = await db
+    .select({
+      id: industrialProcessSpecificationVersions.id,
+      version: industrialProcessSpecificationVersions.version,
+      name: industrialProcessSpecificationVersions.name,
+    })
+    .from(industrialProcessSpecificationVersions)
+    .where(
+      and(
+        eq(industrialProcessSpecificationVersions.tenantId, tenant),
+        eq(industrialProcessSpecificationVersions.sourceSpecificationId, source.id),
+      ),
+    );
   const issues: Issue[] = [];
   if (
     classRows.some((row) => ["CC", "SC", "KC"].includes(row.code)) &&
@@ -392,19 +449,44 @@ export async function analyzeIndustrialSpecification(
       issues.push({ code: "instrument_not_linked", sourceId: line.id, projectId: line.projectId });
       continue;
     }
+    if (
+      classRows.some((c) => ["CC", "SC", "KC"].includes(c.code)) &&
+      spcProjects.some((p) => p.id === line.projectId) &&
+      !capabilities.some((c) => {
+        const inputs = c.inputs as { lowerSpec?: number; upperSpec?: number } | null;
+        const result = c.result as { capability?: { ppk?: number } } | null;
+        return (
+          c.projectId === line.projectId &&
+          c.instrumentId === line.instrumentId &&
+          inputs?.lowerSpec === source.lowerLimit &&
+          inputs?.upperSpec === source.upperLimit &&
+          Number.isFinite(result?.capability?.ppk)
+        );
+      })
+    )
+      issues.push({ code: "capability_missing", sourceId: line.id, projectId: line.projectId });
     if (!msaIds.has(line.projectId)) continue;
-    if (!validations.has(line.instrumentId)) {
+    const scopeKey = `${line.projectId}/${line.instrumentId}`;
+    if (!validations.has(scopeKey)) {
       const verified = await assessInstrumentForSpc(db, actor, {
         instrumentId: line.instrumentId,
         characteristicId: source.id,
+        projectId: line.projectId,
         at,
       }).catch((error: unknown) => {
         if (error instanceof ServiceError && [403, 404].includes(error.status)) return null;
         throw error;
       });
-      validations.set(line.instrumentId, verified);
+      validations.set(scopeKey, verified);
     }
-    const verified = validations.get(line.instrumentId);
+    const verified = validations.get(scopeKey);
+    if (
+      verified?.allowed &&
+      (verified.derogationId ||
+        verified.studyId !== line.studyId ||
+        verified.calibrationId !== line.calibrationId)
+    )
+      issues.push({ code: "proof_changed", sourceId: line.id, projectId: line.projectId });
     if (!verified)
       issues.push({ code: "instrument_scope", sourceId: line.id, projectId: line.projectId });
     else if (!verified.allowed)
@@ -418,9 +500,17 @@ export async function analyzeIndustrialSpecification(
       }
   }
   const linked = new Set(
-    [...apqp, ...fmea, ...pds, ...msa, ...spc, ...ppap, ...mobile].flatMap((use) =>
-      use.projectId ? [use.projectId] : [],
-    ),
+    [
+      ...apqp,
+      ...fmea,
+      ...pds,
+      ...msa,
+      ...spc,
+      ...counts,
+      ...capabilities,
+      ...ppap,
+      ...mobile,
+    ].flatMap((use) => (use.projectId ? [use.projectId] : [])),
   );
   const impacted = apqpProjects.filter((project) => linked.has(project.id));
   const projects = await Promise.all(
@@ -455,6 +545,9 @@ export async function analyzeIndustrialSpecification(
     source,
     prior,
     changes,
+    capabilities,
+    counts,
+    processVersions,
     apqp,
     routing,
     documents,

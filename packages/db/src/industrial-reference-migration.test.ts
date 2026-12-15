@@ -206,6 +206,13 @@ describe("industrial reference upgrade from the 879c244 schema", () => {
       expect(await legacyEvidence(restored)).toEqual(snapshot);
       await migrate(restored);
       await migrate(restored);
+      expect(
+        (
+          await restored.query(
+            "SELECT name FROM schema_migrations WHERE name IN ('0054_customer_rules.sql','0055_project_evidence.sql')",
+          )
+        ).rows,
+      ).toHaveLength(2);
       expect(await legacyEvidence(restored)).toEqual({
         ...snapshot,
         fmea_document: { ...(snapshot.fmea_document as object), routing_version_id: null },

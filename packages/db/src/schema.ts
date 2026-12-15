@@ -2184,6 +2184,7 @@ export const msaRuleSets = pgTable("msa_rule_sets", {
 });
 
 export const msaStudies = pgTable("msa_studies", {
+  projectId: uuid("project_id"),
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id")
     .notNull()
@@ -2478,6 +2479,7 @@ export const spcNotificationOutbox = pgTable(
 export const spcCapabilityStudies = pgTable(
   "spc_capability_studies",
   {
+    projectId: uuid("project_id"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()

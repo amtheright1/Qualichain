@@ -6,7 +6,6 @@ import {
   controlPlans,
   memberships,
   productRevisions,
-  projects,
   projectTeamMembers,
   type SpcChartKind,
   spcAlerts,
@@ -39,6 +38,7 @@ import {
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { assertProjectModulePermission, listApqpProjects } from "./apqp-services";
 import { checkRule, pinRule } from "./customer-rules";
+import { applicableRevision, scopedCharacteristic } from "./evidence-project";
 import { accessibleInstrument, assessInstrumentForSpc } from "./msa-services";
 import {
   type Actor,
@@ -80,39 +80,15 @@ async function accessibleCharacteristic(
   actor: Actor,
   characteristicId: string,
   write = false,
+  target?: string,
 ) {
-  const [found] = await db
-    .select({
-      id: characteristics.id,
-      unit: characteristics.unit,
-      lowerLimit: characteristics.lowerLimit,
-      upperLimit: characteristics.upperLimit,
-      revisionId: productRevisions.id,
-      projectId: productRevisions.projectId,
-      siteId: projects.siteId,
-    })
-    .from(characteristics)
-    .innerJoin(productRevisions, eq(characteristics.productRevisionId, productRevisions.id))
-    .innerJoin(projects, eq(productRevisions.projectId, projects.id))
-    .where(
-      and(
-        eq(characteristics.tenantId, actor.tenantId),
-        eq(productRevisions.tenantId, actor.tenantId),
-        eq(projects.tenantId, actor.tenantId),
-        eq(characteristics.id, characteristicId),
-      ),
-    )
-    .limit(1);
-  if (!found?.projectId) throw new ServiceError("spc_characteristic_not_found", 404);
-  if (actor.siteId && found.siteId !== actor.siteId)
-    throw new ServiceError("spc_characteristic_not_found", 404);
-  await assertProjectModulePermission(
+  return scopedCharacteristic(
     db,
     actor,
-    found.projectId,
+    characteristicId,
     write ? "quality:write" : "quality:read",
+    target,
   );
-  return { ...found, projectId: found.projectId };
 }
 
 export async function measurementProject(db: DbExecutor, actor: Actor, characteristicId: string) {
@@ -180,6 +156,7 @@ async function loadMeasurements(
   db: DbExecutor,
   actor: Actor,
   input: {
+    projectId: string;
     characteristicId: string;
     instrumentId: string;
     from?: Date;
@@ -190,6 +167,7 @@ async function loadMeasurements(
   const conditions = [
     eq(spcMeasurements.tenantId, actor.tenantId),
     eq(spcMeasurements.characteristicId, input.characteristicId),
+    eq(spcMeasurements.projectId, input.projectId),
     eq(spcMeasurements.instrumentId, input.instrumentId),
   ];
   if (input.from) conditions.push(gte(spcMeasurements.measuredAt, input.from));
@@ -307,6 +285,7 @@ export async function ingestMeasurement(
   actor: Actor,
   input: {
     characteristicId: string;
+    projectId?: string;
     instrumentId: string;
     value: number;
     unit: string;
@@ -321,12 +300,20 @@ export async function ingestMeasurement(
     metadata?: Record<string, unknown>;
   },
 ) {
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
+  const characteristic = await accessibleCharacteristic(
+    db,
+    actor,
+    input.characteristicId,
+    true,
+    input.projectId,
+  );
   const instrument = await accessibleInstrument(
     db,
     actor,
     input.instrumentId,
     input.characteristicId,
+    false,
+    characteristic.projectId,
   );
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   const unit = required(input.unit, "spc_unit_required");
@@ -339,6 +326,16 @@ export async function ingestMeasurement(
   const lot = required(input.lot, "spc_lot_required");
   const clientMutationId = required(input.clientMutationId, "spc_mutation_required");
   const measuredAt = asDate(input.measuredAt);
+  if (
+    !(await applicableRevision(
+      db,
+      actor,
+      { id: characteristic.projectId, siteId: characteristic.siteId },
+      characteristic.revisionId,
+      measuredAt,
+    ))
+  )
+    throw new ServiceError("revision_not_applicable", 409);
   const source = input.source ?? "manual";
   if (!SOURCES.includes(source)) throw new ServiceError("spc_invalid_source", 400);
   await verifyPlanLink(db, actor, characteristic, input);
@@ -354,6 +351,7 @@ export async function ingestMeasurement(
     .limit(1);
   if (existing) {
     const same =
+      existing.projectId === characteristic.projectId &&
       existing.characteristicId === input.characteristicId &&
       existing.instrumentId === input.instrumentId &&
       existing.value === value &&
@@ -367,6 +365,7 @@ export async function ingestMeasurement(
     instrumentId: input.instrumentId,
     characteristicId: input.characteristicId,
     at: measuredAt,
+    projectId: characteristic.projectId,
   });
   if (!assessment.allowed) throw new ServiceError("spc_instrument_invalid", 409);
   const id = randomUUID();
@@ -420,7 +419,18 @@ export async function ingestMeasurement(
           ),
         )
         .limit(1);
-      if (row) return { id: row.id, duplicate: true };
+      if (
+        row &&
+        row.projectId === characteristic.projectId &&
+        row.characteristicId === input.characteristicId &&
+        row.instrumentId === input.instrumentId &&
+        row.lot === lot &&
+        row.value === value &&
+        row.unit === unit &&
+        row.measuredAt.getTime() === measuredAt.getTime()
+      )
+        return { id: row.id, duplicate: true };
+      throw new ServiceError("spc_idempotency_conflict", 409);
     }
     throw error;
   }
@@ -574,8 +584,9 @@ export async function listMeasurements(
     limit?: number;
   },
 ) {
-  await accessibleCharacteristic(db, actor, input.characteristicId);
+  const scope = await accessibleCharacteristic(db, actor, input.characteristicId);
   const conditions = [
+    eq(spcMeasurements.projectId, scope.projectId),
     eq(spcMeasurements.tenantId, actor.tenantId),
     eq(spcMeasurements.characteristicId, input.characteristicId),
   ];
@@ -632,6 +643,7 @@ export async function evaluateChart(
   await checkRule(db, actor, ruleSet.requirementId, characteristic.revisionId);
   const attributeKind = isAttributeChartKind(ruleSet.chartKind) ? ruleSet.chartKind : null;
   const bounds = {
+    projectId: characteristic.projectId,
     characteristicId: input.characteristicId,
     instrumentId: input.instrumentId,
     from: input.from ? asDate(input.from) : undefined,
@@ -867,6 +879,7 @@ export async function recordCapabilityStudy(
   actor: Actor,
   input: {
     characteristicId: string;
+    projectId?: string;
     instrumentId: string;
     ruleSetId?: string;
     from?: string | Date;
@@ -877,12 +890,20 @@ export async function recordCapabilityStudy(
     d2: number;
   },
 ) {
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
+  const characteristic = await accessibleCharacteristic(
+    db,
+    actor,
+    input.characteristicId,
+    true,
+    input.projectId,
+  );
   const instrument = await accessibleInstrument(
     db,
     actor,
     input.instrumentId,
     input.characteristicId,
+    false,
+    characteristic.projectId,
   );
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   if (input.ruleSetId) {
@@ -895,6 +916,7 @@ export async function recordCapabilityStudy(
     await checkRule(db, actor, ruleSet.requirementId, characteristic.revisionId);
   }
   const rows = await loadMeasurements(db, actor, {
+    projectId: characteristic.projectId,
     characteristicId: input.characteristicId,
     instrumentId: input.instrumentId,
     from: input.from ? asDate(input.from) : undefined,
@@ -925,6 +947,7 @@ export async function recordCapabilityStudy(
   const id = randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(spcCapabilityStudies).values({
+      projectId: characteristic.projectId,
       id,
       tenantId: actor.tenantId,
       characteristicId: input.characteristicId,
@@ -946,6 +969,8 @@ export async function recordCapabilityStudy(
       entityType: "spc_capability_study",
       entityId: id,
       metadata: {
+        projectId: characteristic.projectId,
+        ruleSetId: input.ruleSetId ?? null,
         characteristicId: input.characteristicId,
         instrumentId: input.instrumentId,
         sampleSize: result.sampleSize,

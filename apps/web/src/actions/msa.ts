@@ -112,6 +112,7 @@ export async function msaAction(_previous: FormState, form: FormData): Promise<F
         if (constants !== undefined && (typeof constants !== "object" || constants === null))
           throw new ServiceError("invalid_msa_study", 400);
         await recordMsaStudy(db, actor, {
+          projectId: uuid(form, "projectId", false),
           instrumentId: uuid(form, "instrumentId") as string,
           characteristicId: uuid(form, "characteristicId", false),
           ruleSetId: uuid(form, "ruleSetId") as string,

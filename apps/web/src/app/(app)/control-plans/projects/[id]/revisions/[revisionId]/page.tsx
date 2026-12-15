@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   characteristics,
   controlPlanCriterionChecks,
@@ -7,6 +8,7 @@ import {
 import { and, asc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { SpcForm } from "@/app/(app)/spc/spc-form";
 import { ToolReferences } from "@/components/tool-references";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
@@ -136,6 +138,9 @@ export default async function ControlPlanRevisionPage({
   const latestChecks = new Map(checks.map((check) => [check.criterionId, check]));
   const base = { projectId: id, revisionId };
   const review = await planReviewState(db, actor, revisionId);
+  const canMeasure =
+    detail.revision.status === "draft" &&
+    (await canUseProjectModule(db, actor, id, "quality:write"));
   const fr = locale === "fr";
   const labels: Record<string, string> = {
     submitted: fr ? "Soumettre" : "Submit",
@@ -212,6 +217,10 @@ export default async function ControlPlanRevisionPage({
         {detail.lines.length ? (
           detail.lines.map((line, index) => {
             const characteristic = canonical.find((row) => row.id === line.characteristicId);
+            const study =
+              review.snapshot.capability[
+                review.snapshot.lines.findIndex((item) => item.id === line.id)
+              ];
             const step = steps.find((row) => row.id === line.processStepId);
             const operation = routing?.operations.find((row) => row.id === line.routingOperationId);
             return (
@@ -238,6 +247,81 @@ export default async function ControlPlanRevisionPage({
                   {t("controlPlan.processStep")}:{" "}
                   {step ? `${step.code} — ${step.name}` : t("controlPlan.none")}
                 </p>
+                {line.characteristicId && (
+                  <Link href={`/msa/projects/${id}`}>
+                    {fr ? "Études du projet" : "Project studies"} · MSA
+                  </Link>
+                )}
+                {study && (
+                  <p>
+                    <a href={`/api/spc/capability/${study.studyId}?format=pdf`}>
+                      Ppk {fr ? "exploratoire" : "exploratory"} · {study.ppk} · PDF
+                    </a>
+                  </p>
+                )}
+                {canMeasure && line.characteristicId && line.instrumentId && (
+                  <details>
+                    <summary>
+                      {fr
+                        ? "Mesures et capabilité de ce projet"
+                        : "Measurements and capability for this project"}
+                    </summary>
+                    <SpcForm
+                      kind="measurement"
+                      label={fr ? "Enregistrer la mesure" : "Record measurement"}
+                      locale={locale}
+                      hidden={{
+                        ...base,
+                        lineId: line.id,
+                        characteristicId: line.characteristicId,
+                        instrumentId: line.instrumentId,
+                        source: "manual",
+                        clientMutationId: randomUUID(),
+                      }}
+                      fields={[
+                        {
+                          name: "value",
+                          label: fr ? "Valeur" : "Value",
+                          type: "number",
+                          step: "any",
+                          required: true,
+                        },
+                        { name: "unit", label: fr ? "Unité" : "Unit", required: true },
+                        {
+                          name: "precision",
+                          label: fr ? "Précision" : "Precision",
+                          type: "number",
+                          step: "any",
+                          required: true,
+                        },
+                        { name: "lot", label: "Lot", required: true },
+                        {
+                          name: "measuredAt",
+                          type: "datetime-local",
+                          label: fr ? "Date de mesure" : "Measurement time",
+                          required: true,
+                        },
+                      ]}
+                    />
+                    <SpcForm
+                      kind="capability"
+                      locale={locale}
+                      label={
+                        fr
+                          ? "Calculer la capabilité exploratoire"
+                          : "Calculate exploratory capability"
+                      }
+                      hidden={{
+                        projectId: id,
+                        characteristicId: line.characteristicId,
+                        instrumentId: line.instrumentId,
+                      }}
+                      fields={[
+                        { name: "d2", type: "number", step: "any", label: "d2", required: true },
+                      ]}
+                    />
+                  </details>
+                )}
                 {operation && (
                   <p>
                     {t("controlPlan.routingOperation")} · {operation.code} · {operation.name}

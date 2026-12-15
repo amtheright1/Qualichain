@@ -98,9 +98,12 @@ export async function spcAction(_previous: FormState, form: FormData): Promise<F
       }
       case "measurement": {
         const result = await ingestMeasurement(db, actor, {
+          projectId: optionalUuid(form, "projectId"),
+          controlPlanRevisionId: optionalUuid(form, "revisionId"),
+          controlPlanLineId: optionalUuid(form, "lineId"),
           characteristicId: uuid(form, "characteristicId"),
           instrumentId: uuid(form, "instrumentId"),
-          value: Number(field(form, "value")),
+          value: optionalNumber(form, "value") ?? Number.NaN,
           unit: field(form, "unit"),
           precision: Number(field(form, "precision")),
           lot: field(form, "lot"),
@@ -147,6 +150,7 @@ export async function spcAction(_previous: FormState, form: FormData): Promise<F
       }
       case "capability": {
         await recordCapabilityStudy(db, actor, {
+          projectId: optionalUuid(form, "projectId"),
           characteristicId: uuid(form, "characteristicId"),
           instrumentId: uuid(form, "instrumentId"),
           ruleSetId: optionalUuid(form, "ruleSetId"),
@@ -187,6 +191,7 @@ export async function spcAction(_previous: FormState, form: FormData): Promise<F
   }
   revalidatePath("/spc");
   revalidatePath("/spc/alerts");
+  revalidatePath("/control-plans/projects/[id]/revisions/[revisionId]", "page");
   if (characteristicId) {
     revalidatePath(`/spc/characteristics/${characteristicId}`);
     revalidatePath(`/spc/characteristics/${characteristicId}/annotations`);

@@ -206,3 +206,9 @@ Les profils PPAP, PDS et SPC peuvent référencer une exigence exacte et les ide
 Le test industrial-technical-exchange réussit sur PGlite isolé avec réouverture du classeur. Le même fichier est reconnu de manière idempotente. Une autre demande de création portant sur un numéro déjà consommé est refusée.
 
 **Prochaine action** · Contexte projet des preuves MSA et SPC, cohérence et impact.
+
+## Preuves projet et applicabilité · 0055
+
+26 tests réussis dans quatre suites isolées (référentiel, PDS, MSA, SPC). Les données historiques sans projet explicite restent attachées au projet initial. Les nouvelles études et les mesures réutilisant une référence portent le projet consommateur. Contrôle des périodes, de la cohérence PFMEA et de l’impact. D-14 inchangé.
+
+**Prochaine action** · Décisions et journal du portail PPAP, puis campagne finale séquentielle incluant la restauration 0054–0055.

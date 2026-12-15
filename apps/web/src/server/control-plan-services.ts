@@ -27,6 +27,7 @@ import {
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { assertProjectModulePermission, canUseProjectModule } from "./apqp-services";
 import { checkRule, pinRule } from "./customer-rules";
+import { applicableRevision, evidenceProject } from "./evidence-project";
 import { accessibleFmea } from "./fmea-workflow";
 import { assessInstrumentForSpc } from "./msa-services";
 import {
@@ -50,6 +51,8 @@ export type SourceControl = {
 };
 export type PlanIssue = {
   code:
+    | "revision_not_applicable"
+    | "specification_mismatch"
     | "missing_pfmea_control"
     | "source_text_changed"
     | "routing_operation_changed"
@@ -533,6 +536,7 @@ export async function listControlPlanVerificationOptions(
 async function verifyPlanInstrument(
   db: DbExecutor,
   actor: Actor,
+  projectId: string,
   siteId: string,
   instrumentId: string,
   characteristicId: string,
@@ -551,6 +555,7 @@ async function verifyPlanInstrument(
   if (!instrument) return null;
   try {
     const evidence = await assessInstrumentForSpc(db, actor, {
+      projectId,
       instrumentId,
       characteristicId,
       at,
@@ -617,6 +622,7 @@ export async function verifyControlPlanLine(
         ? await verifyPlanInstrument(
             tx,
             actor,
+            project.id,
             project.siteId,
             input.instrumentId,
             line.characteristicId,
@@ -653,6 +659,12 @@ export async function listControlPlanIssues(
   const { revision, lines, project } = await getControlPlanRevision(db, actor, revisionId);
   const controls = await listPfmeaControls(db, actor, revision.sourceFmeaId);
   const issues: PlanIssue[] = [];
+  const sourceFmea = await accessibleFmea(db, actor, revision.sourceFmeaId);
+  if (
+    sourceFmea.productRevisionId &&
+    !(await applicableRevision(db, actor, project, sourceFmea.productRevisionId))
+  )
+    issues.push({ code: "revision_not_applicable" });
   const characteristicIds = [...new Set(lines.flatMap((line) => line.characteristicId ?? []))];
   const special = await db
     .select({
@@ -680,6 +692,11 @@ export async function listControlPlanIssues(
         item.controlKind === source.controlKind,
     );
     if (!line) issues.push({ code: "missing_pfmea_control", ...source });
+    else if (
+      line.characteristicId !== source.characteristicId ||
+      line.processStepId !== source.processStepId
+    )
+      issues.push({ code: "specification_mismatch", lineId: line.id, ...source });
     else if (line.sourceControlText !== source.sourceControlText)
       issues.push({ code: "source_text_changed", lineId: line.id, ...source });
     else if (line.routingOperationId !== source.routingOperationId)
@@ -707,6 +724,7 @@ export async function listControlPlanIssues(
       (await verifyPlanInstrument(
         db,
         actor,
+        project.id,
         project.siteId,
         line.instrumentId,
         line.characteristicId,
@@ -764,6 +782,7 @@ async function findControlPlanCapability(
     .where(
       and(
         eq(spcCapabilityStudies.tenantId, actor.tenantId),
+        eq(evidenceProject(spcCapabilityStudies), project.id),
         inArray(
           spcCapabilityStudies.characteristicId,
           specs.map((spec) => spec.id),
@@ -1118,6 +1137,8 @@ export async function advanceControlPlanPhase(
     if (
       issues.some((issue) =>
         [
+          "revision_not_applicable",
+          "specification_mismatch",
           "missing_pfmea_control",
           "source_text_changed",
           "routing_operation_changed",

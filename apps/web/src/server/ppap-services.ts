@@ -30,6 +30,7 @@ import type { Permission } from "@qualichain/domain";
 import { and, asc, desc, eq, exists, getTableColumns, or } from "drizzle-orm";
 import { assertProjectModulePermission } from "./apqp-services";
 import { checkRule, pinRule } from "./customer-rules";
+import { applicableRevision, evidenceProject } from "./evidence-project";
 import { listApprovedProjectReferenceRevisions } from "./industrial-reference";
 import {
   type Actor,
@@ -428,6 +429,8 @@ async function loadApprovedRevision(
     if (!reusable.some((item) => item.id === revisionId))
       throw new ServiceError("invalid_ppap_product_revision", 404);
   }
+  if (!(await applicableRevision(db, actor, project, revisionId)))
+    throw new ServiceError("revision_not_applicable", 409);
   if (row.revision.status !== "approved")
     throw new ServiceError("ppap_product_revision_approved_required", 409);
   return {
@@ -608,7 +611,7 @@ async function resolveSource(
         sourceEntityId: row.revision.id,
         sourceVersion: `v${row.revision.version} · ${row.revision.status}`,
         sourceLabel: `${row.plan.code} · v${row.revision.version}`,
-        note: "Plan non publiable dans l'état actuel ; aucune approbation de plan n'est disponible.",
+        note: "La revue web ne vaut pas publication au poste.",
       };
     }
 
@@ -643,6 +646,7 @@ async function resolveSource(
           and(
             eq(msaStudies.tenantId, actor.tenantId),
             eq(characteristics.productRevisionId, context.revisionId),
+            eq(evidenceProject(msaStudies), context.projectId),
           ),
         )
         .orderBy(desc(msaStudies.createdAt))
@@ -694,6 +698,7 @@ async function resolveSource(
           and(
             eq(spcCapabilityStudies.tenantId, actor.tenantId),
             eq(characteristics.productRevisionId, context.revisionId),
+            eq(evidenceProject(spcCapabilityStudies), context.projectId),
           ),
         )
         .orderBy(desc(spcCapabilityStudies.createdAt))

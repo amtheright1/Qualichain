@@ -60,7 +60,11 @@ export default async function MsaStudyPage({ params }: { params: Promise<{ id: s
           </div>
         }
       />
-      <ToolReferences module="msa" characteristicId={study.characteristicId} />
+      <ToolReferences
+        module="msa"
+        projectId={study.projectId}
+        characteristicId={study.characteristicId}
+      />
       <Alert tone={review?.decision === "approved" ? "success" : "warning"} title={info}>
         {review
           ? `${review.decidedAt.toISOString()} · ${review.reviewerId} · ${review.comment}`

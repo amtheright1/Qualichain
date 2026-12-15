@@ -92,6 +92,11 @@ export const fr = {
   "controlPlan.issue.missing_required_field": "Champ de ligne obligatoire manquant",
   "controlPlan.issue.instrument_msa_unverified": "Instrument, étalonnage et MSA non vérifiés",
   "controlPlan.issue.workstation_unverified": "Poste de travail non vérifié",
+  "controlPlan.issue.specification_mismatch": "La caractéristique ou l’étape diffère de la PFMEA.",
+  "errors.revision_not_applicable":
+    "La révision ne correspond pas au calendrier du site et du projet.",
+  "controlPlan.issue.revision_not_applicable":
+    "La révision ne correspond pas au calendrier du site et du projet.",
   "controlPlan.issue.ppk_unavailable": "Ppk indisponible pour cette caractéristique",
   "controlPlan.exitCriteria": "Critères de sortie de phase",
   "controlPlan.exitHelp":

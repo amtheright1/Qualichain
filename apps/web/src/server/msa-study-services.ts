@@ -23,6 +23,7 @@ export async function getMsaStudy(db: DbExecutor, actor: Actor, id: string, revi
     detail.study.instrumentId,
     detail.study.characteristicId ?? undefined,
     reviewing,
+    detail.study.projectId ?? undefined,
   );
   return { ...detail, instrument };
 }
