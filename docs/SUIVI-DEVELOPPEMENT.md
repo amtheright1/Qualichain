@@ -212,3 +212,9 @@ Le test industrial-technical-exchange réussit sur PGlite isolé avec réouvertu
 26 tests réussis dans quatre suites isolées (référentiel, PDS, MSA, SPC). Les données historiques sans projet explicite restent attachées au projet initial. Les nouvelles études et les mesures réutilisant une référence portent le projet consommateur. Contrôle des périodes, de la cohérence PFMEA et de l’impact. D-14 inchangé.
 
 **Prochaine action** · Décisions et journal du portail PPAP, puis campagne finale séquentielle incluant la restauration 0054–0055.
+
+## Portail PPAP et piste d’audit
+
+Les six tests PPAP passent. La déconnexion invalide la session en base et efface le cookie. Le test vérifie le refus des téléchargements et des décisions après sortie, la non-répétition des événements et la traçabilité d’une révocation. Le retour du client ne vaut pas approbation industrielle.
+
+**Prochaine action** · Campagne générale, restauration, puis parcours métier Edge FR/EN pour AMD-01 et TRA-09.

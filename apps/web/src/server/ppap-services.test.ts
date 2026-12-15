@@ -47,6 +47,7 @@ import { createPlanPhaseProfile } from "./control-plan-services";
 import { attachIndustrialRevision } from "./industrial-reference";
 import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import {
+  closeClient,
   decideClient,
   downloadClient,
   inviteClient,
@@ -1026,6 +1027,35 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
       await revokeClient(db, f.quality, created.id, grant, "Closed");
       await expect(readClient(db, session)).rejects.toThrow();
       await expect(downloadClient(db, session)).rejects.toThrow();
+      const trail = await db
+        .select()
+        .from(auditEvents)
+        .where(and(eq(auditEvents.tenantId, f.tenantId), eq(auditEvents.entityId, grant)));
+      expect(trail.map((record) => record.action).sort()).toEqual(
+        ["changes_requested", "downloaded", "issued", "opened", "revoked"].map(
+          (event) => `ppap.external.${event}`,
+        ),
+      );
+      expect(trail.find((record) => record.action === "ppap.external.revoked")).toMatchObject({
+        actorUserId: f.quality.userId,
+        metadata: { submissionId: created.id, reason: "Closed" },
+      });
+      expect(JSON.stringify(trail)).not.toContain(token);
+      expect(JSON.stringify(trail)).not.toContain(session);
+      const other = await inviteClient(db, f.quality, invite);
+      const session2 = await openClient(db, email, mailer.mock.calls.at(-1)?.[0].message);
+      await closeClient(db, session2);
+      await closeClient(db, session2);
+      await expect(downloadClient(db, session2)).rejects.toThrow();
+      await expect(decideClient(db, session2, "acknowledged", "Too late")).rejects.toThrow();
+      expect(
+        await db
+          .select()
+          .from(auditEvents)
+          .where(
+            and(eq(auditEvents.entityId, other), eq(auditEvents.action, "ppap.external.closed")),
+          ),
+      ).toHaveLength(1);
       const entry = `pieces/${attachedId}-recette.txt`;
       expect(await archive.file(entry)?.async("nodebuffer")).toEqual(document);
       expect(await archive.file("manifest.json")?.async("string")).toContain(stored.sha256);

@@ -2,7 +2,7 @@ import { getDatabase } from "@qualichain/db/client";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createTranslator, getLocale } from "@/lib/i18n";
-import { decideClient, openClient, readClient } from "@/server/ppap-external";
+import { closeClient, decideClient, openClient, readClient } from "@/server/ppap-external";
 export const metadata = { robots: { index: false, follow: false } };
 const name = "qc_ppap";
 async function access(data: FormData) {
@@ -20,8 +20,10 @@ async function access(data: FormData) {
         path: "/client-ppap",
         maxAge: 3600,
       });
-    } else if (data.has("logout")) jar.set(name, "", { path: "/client-ppap", maxAge: 0 });
-    else await decideClient(db, jar.get(name)?.value ?? "", val("decision"), val("comment"));
+    } else if (data.has("logout")) {
+      await closeClient(db, jar.get(name)?.value ?? "");
+      jar.set(name, "", { path: "/client-ppap", maxAge: 0 });
+    } else await decideClient(db, jar.get(name)?.value ?? "", val("decision"), val("comment"));
   } catch {
     redirect("/client-ppap?error=1");
   }

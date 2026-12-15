@@ -203,6 +203,17 @@ export async function openClient(db: DbExecutor, email: string, code: string) {
     return session;
   });
 }
+export async function closeClient(db: DbExecutor, key: string) {
+  if (!key) return;
+  await db.transaction(async (tx) => {
+    const [grant] = await tx
+      .update(grants)
+      .set({ sessionHash: null, sessionEnd: null })
+      .where(and(eq(grants.sessionHash, digest(key)), isNull(grants.revokedAt)))
+      .returning();
+    if (grant) await audit(tx, grant, "closed");
+  });
+}
 export async function readClient(db: DbExecutor, key: string) {
   return db.transaction(async (tx) => {
     const { grant, code } = await current(tx, key);
