@@ -18,6 +18,7 @@ import {
   listControlPlanIssues,
   listControlPlanVerificationOptions,
   listPlanExitCriteria,
+  planReviewState,
 } from "@/server/control-plan-services";
 import { getFmeaRouting, listFmeas } from "@/server/fmea-services";
 import { requireRequestContext } from "@/server/session";
@@ -133,6 +134,13 @@ export default async function ControlPlanRevisionPage({
     : { instruments: [], workstations: [] };
   const latestChecks = new Map(checks.map((check) => [check.criterionId, check]));
   const base = { projectId: id, revisionId };
+  const review = await planReviewState(db, actor, revisionId);
+  const fr = locale === "fr";
+  const labels: Record<string, string> = {
+    submitted: fr ? "Soumettre" : "Submit",
+    accepted: fr ? "Accepter la revue web" : "Accept web review",
+    rejected: fr ? "Demander des corrections" : "Request changes",
+  };
   const nextPhase = detail.phase?.sequence !== 4;
   return (
     <>
@@ -229,6 +237,30 @@ export default async function ControlPlanRevisionPage({
                   </p>
                 )}
                 {editable &&
+                  !line.characteristicId &&
+                  line.controlKind === "prevention" &&
+                  verification.workstations.length > 0 && (
+                    <PlanForm
+                      kind="verify_line"
+                      locale={locale}
+                      label={fr ? "Affecter le poste de prévention" : "Assign prevention station"}
+                      hidden={{ ...base, lineId: line.id }}
+                      fields={[
+                        {
+                          name: "workstationId",
+                          label: t("controlPlan.workstation"),
+                          type: "select",
+                          required: true,
+                          value: line.workstationId ?? undefined,
+                          options: verification.workstations.map((row) => ({
+                            id: row.id,
+                            label: row.name,
+                          })),
+                        },
+                      ]}
+                    />
+                  )}
+                {editable &&
                   line.characteristicId &&
                   verification.instruments.length > 0 &&
                   verification.workstations.length > 0 && (
@@ -322,6 +354,55 @@ export default async function ControlPlanRevisionPage({
         ) : (
           <EmptyState title={t("controlPlan.noLines")} />
         )}
+      </Card>
+      <Card title={fr ? "Revue de libération web" : "Web release review"}>
+        <p>
+          {fr
+            ? "Publication mobile verrouillée. Les valeurs Ppk restent exploratoires."
+            : "Mobile publication locked. Ppk values remain exploratory."}
+        </p>
+        {!review.criteriaMet && (
+          <p>{fr ? "Critères de sortie à valider" : "Exit criteria pending"}</p>
+        )}
+        {!review.msaApproved && <p>{fr ? "Approbation MSA requise" : "MSA approval required"}</p>}
+        {review.history.map((h) => (
+          <p key={h.sequence}>
+            {h.sequence} · {h.createdAt.toISOString()} · {labels[h.decision]} · {h.comment} ·{" "}
+            {h.digest === review.digest && review.ready && h.sequence === review.history.length
+              ? fr
+                ? "Actuel"
+                : "Current"
+              : fr
+                ? "Historique"
+                : "Historical"}
+          </p>
+        ))}
+        {editable &&
+          review.ready &&
+          review.current !== "accepted" &&
+          (review.current !== "submitted" ||
+            (actor.role === "quality_engineer" &&
+              review.history.at(-1)?.actorId !== actor.userId)) && (
+            <PlanForm
+              kind="review"
+              locale={locale}
+              hidden={{ ...base, digest: review.digest, sequence: String(review.history.length) }}
+              label={fr ? "Consigner la décision" : "Record decision"}
+              fields={[
+                {
+                  name: "decision",
+                  type: "select",
+                  required: true,
+                  label: fr ? "Décision" : "Decision",
+                  options: (review.current === "submitted"
+                    ? ["accepted", "rejected"]
+                    : ["submitted"]
+                  ).map((key) => ({ id: key, label: labels[key] ?? key })),
+                },
+                { name: "comment", label: fr ? "Motif" : "Reason", required: true },
+              ]}
+            />
+          )}
       </Card>
       <Card title={t("controlPlan.issues")} description={t("controlPlan.issuesHelp")}>
         {issues.length ? (

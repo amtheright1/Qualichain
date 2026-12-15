@@ -164,3 +164,9 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 Un prédécesseur direct par tâche, chaînage sans cycle, contrôle à la soumission et aux décisions. Réserves multiples par jalon via les tâches. Suite industrial-work réussie dans PGlite isolé.
 
 **Prochaine action** · PDS, revue de la version de travail sans publication.
+
+## Revue PDS 0050
+
+Trois scénarios PDS passés, dont la décision à deux ingénieurs distincts, les contrôles de prévention au poste, l’approbation MSA et la perte de validité après étalonnage. La revue porte sur un instantané web et reste non publiable.
+
+**Prochaine action** · Diffusion et suivi SPC, puis espace client PPAP.

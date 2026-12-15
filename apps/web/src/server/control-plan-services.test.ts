@@ -32,10 +32,12 @@ import {
   listControlPlanIssues,
   listPfmeaControls,
   listPlanExitCriteria,
+  planReviewState,
   prepareDraftControlPlanPackage,
   proposeControlPlanUpdate,
   publishControlPlanRevision,
   recordPlanExitCriterion,
+  reviewPlan,
   updateControlPlanLine,
   verifyControlPlanLine,
 } from "./control-plan-services";
@@ -60,6 +62,7 @@ import {
 } from "./industrial-routing";
 import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import { addCalibration, createInstrument, createMsaRuleSet, recordMsaStudy } from "./msa-services";
+import { reviewMsaStudy } from "./msa-study-services";
 import { ensureReferenceCatalog } from "./reference-services";
 import type { Actor } from "./services";
 import { ingestMeasurement, recordCapabilityStudy } from "./spc-services";
@@ -69,6 +72,7 @@ type Fixture = {
   admin: Actor;
   manager: Actor;
   quality: Actor;
+  reviewer: Actor;
   outsider: Actor;
   projectId: string;
   fmeaId: string;
@@ -83,6 +87,8 @@ async function fixture(slug: string): Promise<Fixture> {
     adminId = randomUUID(),
     managerId = randomUUID(),
     qualityId = randomUUID(),
+    reviewerId = randomUUID(),
+    otherMembership = randomUUID(),
     outsiderId = randomUUID(),
     qualityMembershipId = randomUUID();
   await db.insert(tenants).values({ id: tenantId, slug, name: slug });
@@ -90,12 +96,14 @@ async function fixture(slug: string): Promise<Fixture> {
   await db.insert(users).values([
     { id: adminId, email: `${slug}.admin@test.local`, displayName: "Admin", passwordHash },
     { id: managerId, email: `${slug}.manager@test.local`, displayName: "Manager", passwordHash },
+    { id: reviewerId, email: `${slug}.reviewer@test.local`, displayName: "Reviewer", passwordHash },
     { id: qualityId, email: `${slug}.quality@test.local`, displayName: "Quality", passwordHash },
     { id: outsiderId, email: `${slug}.outsider@test.local`, displayName: "Outsider", passwordHash },
   ]);
   await db.insert(memberships).values([
     { id: randomUUID(), tenantId, siteId: null, role: "admin_client", userId: adminId },
     { id: randomUUID(), tenantId, siteId, role: "project_manager", userId: managerId },
+    { id: otherMembership, tenantId, siteId, role: "quality_engineer", userId: reviewerId },
     { id: qualityMembershipId, tenantId, siteId, role: "quality_engineer", userId: qualityId },
     { id: randomUUID(), tenantId, siteId, role: "methods", userId: outsiderId },
   ]);
@@ -112,7 +120,7 @@ async function fixture(slug: string): Promise<Fixture> {
     name: slug,
     siteId,
     templateId: template.id,
-    teamMembershipIds: [qualityMembershipId],
+    teamMembershipIds: [qualityMembershipId, otherMembership],
   });
   const productId = randomUUID(),
     revisionId = randomUUID(),
@@ -237,6 +245,7 @@ async function fixture(slug: string): Promise<Fixture> {
     admin,
     manager,
     quality,
+    reviewer: { ...quality, userId: reviewerId },
     outsider,
     projectId: project.id,
     fmeaId: document.id,
@@ -508,6 +517,47 @@ describe("incrément 8 — PDS-01 à PDS-05, TRA-02/03 (backend)", () => {
     await expect(
       prepareDraftControlPlanPackage(db, f.outsider, plan.revisionId, station),
     ).rejects.toMatchObject({ status: 403 });
+    const revisionId = plan.revisionId;
+    const review = async (actor: Actor, decision: string) => {
+      const state = await planReviewState(db, actor, revisionId);
+      return reviewPlan(db, actor, {
+        revisionId,
+        decision,
+        sequence: state.history.length,
+        comment: "Synthetic review",
+        digest: state.digest,
+      });
+    };
+    await expect(review(f.manager, "submitted")).rejects.toMatchObject({ status: 409 });
+    await reviewMsaStudy(db, f.quality, {
+      id: study.id,
+      decision: "approved",
+      comment: "Synthetic",
+      confirmed: true,
+    });
+    for (const row of result.lines)
+      if (!row.characteristicId)
+        await verifyControlPlanLine(db, f.admin, {
+          revisionId,
+          lineId: row.id,
+          workstationId: station,
+        });
+    for (const criterion of await listPlanExitCriteria(db, f.manager, revisionId))
+      await recordPlanExitCriterion(db, f.manager, {
+        revisionId,
+        criterionId: criterion.id,
+        met: true,
+        comment: "Verified",
+      });
+    await review(f.quality, "submitted");
+    await expect(review(f.quality, "accepted")).rejects.toMatchObject({ status: 403 });
+    await review(f.reviewer, "rejected");
+    await review(f.quality, "submitted");
+    await expect(review(f.reviewer, "accepted")).resolves.toEqual({
+      decision: "accepted",
+      publishable: false,
+    });
+    expect((await planReviewState(db, f.reviewer, revisionId)).current).toBe("accepted");
     await addCalibration(db, f.admin, {
       instrumentId: instrument.id,
       performedAt: date(-1),
@@ -519,6 +569,7 @@ describe("incrément 8 — PDS-01 à PDS-05, TRA-02/03 (backend)", () => {
       code: "instrument_msa_unverified",
       lineId: line.id,
     });
+    expect((await planReviewState(db, f.quality, revisionId)).current).toBeNull();
     const contract = await getMobilePlanContract(db, f.quality, plan.revisionId);
     expect(contract).toMatchObject({ publishable: false, workstationId: null, etag: null });
     await expect(publishControlPlanRevision(db, f.manager, plan.revisionId)).rejects.toThrow(

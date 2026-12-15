@@ -3235,3 +3235,16 @@ export const projectTeamRoles = pgTable("project_team_roles", {
   teamMemberId: uuid("team_member_id").notNull(),
   roleId: uuid("role_id").notNull(),
 });
+
+export const planReviews = pgTable("plan_reviews", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  revisionId: uuid("revision_id").notNull(),
+  sequence: integer("sequence").notNull(),
+  actorId: uuid("actor_id").notNull(),
+  decision: text("decision").notNull(),
+  comment: text("comment").notNull(),
+  snapshot: jsonb("snapshot").notNull(),
+  digest: text("digest").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

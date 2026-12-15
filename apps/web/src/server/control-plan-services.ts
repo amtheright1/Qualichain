@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   characteristicClasses,
   characteristics,
@@ -20,6 +20,8 @@ import {
   industrialLocations,
   industrialRoutingOperations,
   msaInstruments,
+  msaStudyReviews,
+  planReviews,
   spcCapabilityStudies,
 } from "@qualichain/db/schema";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
@@ -552,7 +554,7 @@ async function verifyPlanInstrument(
 export async function verifyControlPlanLine(
   db: DbExecutor,
   actor: Actor,
-  input: { revisionId: string; lineId: string; instrumentId: string; workstationId: string },
+  input: { revisionId: string; lineId: string; instrumentId?: string; workstationId: string },
 ) {
   await db.transaction(async (tx) => {
     const { project, revision } = await planRevisionAccess(tx, actor, input.revisionId, true);
@@ -597,19 +599,24 @@ export async function verifyControlPlanLine(
         throw new ServiceError("control_plan_workstation_invalid", 400);
     }
     const at = new Date();
-    const evidence = line.characteristicId
-      ? await verifyPlanInstrument(
-          tx,
-          actor,
-          project.siteId,
-          input.instrumentId,
-          line.characteristicId,
-          at,
-        )
-      : null;
-    if (!evidence) throw new ServiceError("control_plan_measurement_evidence_invalid", 409);
+    const evidence =
+      line.characteristicId && input.instrumentId
+        ? await verifyPlanInstrument(
+            tx,
+            actor,
+            project.siteId,
+            input.instrumentId,
+            line.characteristicId,
+            at,
+          )
+        : null;
+    if (
+      !evidence &&
+      (line.characteristicId || line.controlKind !== "prevention" || input.instrumentId)
+    )
+      throw new ServiceError("control_plan_measurement_evidence_invalid", 409);
     const values = {
-      instrumentId: input.instrumentId,
+      instrumentId: input.instrumentId ?? null,
       workstationId: input.workstationId,
       ...evidence,
     };
@@ -693,9 +700,10 @@ export async function listControlPlanIssues(
         at,
       ));
     if (
-      !evidence ||
-      evidence.msaStudyId !== line.msaStudyId ||
-      evidence.calibrationId !== line.calibrationId
+      (line.characteristicId || line.controlKind !== "prevention") &&
+      (!evidence ||
+        evidence.msaStudyId !== line.msaStudyId ||
+        evidence.calibrationId !== line.calibrationId)
     )
       issues.push({ code: "instrument_msa_unverified", lineId: line.id });
     if (!line.workstationId || !workstations.has(line.workstationId))
@@ -1232,4 +1240,166 @@ export async function getMobilePlanContract(
     publishable: false,
     issues,
   };
+}
+
+// An immutable web review covers one exact snapshot. No publication token is issued.
+export async function planReviewState(db: DbExecutor, actor: Actor, revisionId: string) {
+  const { revision, lines, project } = await getControlPlanRevision(db, actor, revisionId);
+  const history = await db
+    .select({
+      decision: planReviews.decision,
+      comment: planReviews.comment,
+      sequence: planReviews.sequence,
+      actorId: planReviews.actorId,
+      digest: planReviews.digest,
+      createdAt: planReviews.createdAt,
+    })
+    .from(planReviews)
+    .where(and(eq(planReviews.tenantId, actor.tenantId), eq(planReviews.revisionId, revisionId)))
+    .orderBy(asc(planReviews.sequence));
+  const criteria = await listPlanExitCriteria(db, actor, revisionId);
+  const checks = await db
+    .select()
+    .from(controlPlanCriterionChecks)
+    .where(
+      and(
+        eq(controlPlanCriterionChecks.tenantId, actor.tenantId),
+        eq(controlPlanCriterionChecks.revisionId, revisionId),
+      ),
+    )
+    .orderBy(asc(controlPlanCriterionChecks.occurredAt), asc(controlPlanCriterionChecks.id));
+  const issues = await listControlPlanIssues(db, actor, revisionId);
+  const studies = lines.flatMap((l) => l.msaStudyId ?? []);
+  const reviews = studies.length
+    ? await db
+        .select()
+        .from(msaStudyReviews)
+        .where(
+          and(
+            eq(msaStudyReviews.tenantId, actor.tenantId),
+            inArray(msaStudyReviews.studyId, studies),
+          ),
+        )
+        .orderBy(asc(msaStudyReviews.studyId))
+    : [];
+  const specs = await db
+    .select({
+      id: characteristics.id,
+      lowerSpec: characteristics.lowerLimit,
+      upperSpec: characteristics.upperLimit,
+    })
+    .from(characteristics)
+    .where(
+      and(
+        eq(characteristics.tenantId, actor.tenantId),
+        inArray(
+          characteristics.id,
+          lines.flatMap((l) => l.characteristicId ?? []),
+        ),
+      ),
+    )
+    .orderBy(asc(characteristics.id));
+  lines.sort((a, b) => a.id.localeCompare(b.id));
+  const evidence = await findControlPlanCapability(db, actor, project, lines, specs);
+  const snapshot = {
+    revision,
+    lines,
+    checks,
+    reviews,
+    specs,
+    capability: lines.map((l) => evidence.get(l.id) ?? null),
+    publishable: false,
+  };
+  const digest = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
+  const criteriaMet =
+    criteria.length > 0 &&
+    criteria.every((c) => checks.filter((row) => row.criterionId === c.id).at(-1)?.met);
+  const msaApproved = studies.every((id) =>
+    reviews.some((r) => r.studyId === id && r.decision === "approved"),
+  );
+  const ready =
+    revision.status === "draft" &&
+    project.status === "active" &&
+    lines.length > 0 &&
+    !issues.length &&
+    criteriaMet &&
+    msaApproved;
+  const last = history.at(-1);
+  return {
+    history,
+    ready,
+    criteriaMet,
+    msaApproved,
+    snapshot,
+    digest,
+    current: ready && last?.digest === digest ? last.decision : null,
+    publishable: false,
+  };
+}
+export async function reviewPlan(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    revisionId: string;
+    decision: string;
+    comment: string;
+    sequence: number;
+    digest: string;
+  },
+) {
+  const { revisionId, decision } = input;
+  const comment = text(input.comment, "comment");
+  if (!["submitted", "accepted", "rejected"].includes(decision) || comment.length > 2000)
+    throw new ServiceError("invalid_control_plan_input", 400);
+  return db.transaction(async (tx) => {
+    await planRevisionAccess(tx, actor, revisionId, true);
+    await tx
+      .select({ id: controlPlanRevisions.id })
+      .from(controlPlanRevisions)
+      .where(
+        and(
+          eq(controlPlanRevisions.tenantId, actor.tenantId),
+          eq(controlPlanRevisions.id, revisionId),
+        ),
+      )
+      .for("update");
+    const state = await planReviewState(tx, actor, revisionId);
+    const last = state.history.at(-1);
+    if (state.history.length !== input.sequence || state.digest !== input.digest)
+      throw new ServiceError("control_plan_revision_conflict", 409);
+    if (!state.ready) throw new ServiceError("control_plan_coherence_unresolved", 409);
+    if (decision === "submitted") {
+      if (state.current === "submitted" || state.current === "accepted")
+        throw new ServiceError("control_plan_revision_conflict", 409);
+    } else if (
+      state.current !== "submitted" ||
+      last?.actorId === actor.userId ||
+      actor.role !== "quality_engineer"
+    )
+      throw new ServiceError("forbidden", 403);
+    const id = randomUUID(),
+      sequence = input.sequence + 1;
+    await tx
+      .insert(planReviews)
+      .values({
+        id,
+        sequence,
+        tenantId: actor.tenantId,
+        actorId: actor.userId,
+        revisionId,
+        decision,
+        comment,
+        digest: state.digest,
+        snapshot: state.snapshot,
+      });
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "control_plan.web_review",
+      entityType: "control_plan_revision",
+      entityId: revisionId,
+      metadata: { decision, sequence, comment, digest: state.digest, publishable: false },
+    });
+    return { decision, publishable: false };
+  });
 }
