@@ -6,6 +6,8 @@ import {
   industrialTasks,
   memberships,
   projectDeliverables,
+  projectGateReviews,
+  projects,
   projectTeamMembers,
   users,
 } from "@qualichain/db/schema";
@@ -79,9 +81,14 @@ async function eligibleTeam(
 }
 
 async function taskEvent(db: DbExecutor, actor: Actor, task: Task, decision: string, reason = "") {
-  const { deliverableId, ...legacyTask } = task;
+  const { deliverableId, predecessorId, gateReviewId, ...legacyTask } = task;
+  const links = {
+    ...(deliverableId ? { deliverableId } : {}),
+    ...(predecessorId ? { predecessorId } : {}),
+    ...(gateReviewId ? { gateReviewId } : {}),
+  };
   const contentHash = createHash("sha256")
-    .update(JSON.stringify(deliverableId ? { ...legacyTask, deliverableId } : legacyTask))
+    .update(JSON.stringify({ ...legacyTask, ...links }))
     .digest("hex");
   const entityId = task.id;
   await db.insert(industrialTaskEvents).values({
@@ -102,7 +109,7 @@ async function taskEvent(db: DbExecutor, actor: Actor, task: Task, decision: str
     entityId,
     metadata: {
       projectId: task.projectId,
-      ...(deliverableId ? { deliverableId } : {}),
+      ...links,
       revision: task.revision,
       status: task.status,
       contentHash,
@@ -127,6 +134,50 @@ export async function saveIndustrialTask(db: DbExecutor, actor: Actor, raw: unkn
   return db.transaction(async (tx) => {
     const project = await assertProjectManage(tx, actor, projectId);
     if (project.status !== "active") throw new ServiceError("industrial_task_conflict", 409);
+    if (fields.predecessorId) {
+      await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.id, projectId), eq(projects.tenantId, actor.tenantId)))
+        .for("update");
+      const rows = await tx
+        .select({
+          id: industrialTasks.id,
+          prev: industrialTasks.predecessorId,
+          status: industrialTasks.status,
+        })
+        .from(industrialTasks)
+        .where(
+          and(
+            eq(industrialTasks.tenantId, actor.tenantId),
+            eq(industrialTasks.projectId, projectId),
+          ),
+        );
+      const graph = new Map(rows.map((r) => [r.id, r]));
+      const seen = new Set<string>(id ? [id] : []);
+      let cursor: string | null = fields.predecessorId;
+      while (cursor) {
+        const node = graph.get(cursor);
+        if (!node || seen.has(cursor) || node.status === "obsolete")
+          throw new ServiceError("task_dependency", 409);
+        seen.add(cursor);
+        cursor = node.prev;
+      }
+    }
+    if (fields.gateReviewId) {
+      const [gate] = await tx
+        .select({ id: projectGateReviews.id })
+        .from(projectGateReviews)
+        .where(
+          and(
+            eq(projectGateReviews.tenantId, actor.tenantId),
+            eq(projectGateReviews.projectId, projectId),
+            eq(projectGateReviews.id, fields.gateReviewId),
+            eq(projectGateReviews.decision, "go_with_conditions"),
+          ),
+        );
+      if (!gate) throw new ServiceError("industrial_task_deliverable", 404);
+    }
     if (deliverableId) {
       const [deliverable] = await tx
         .select({ id: projectDeliverables.id })
@@ -208,11 +259,15 @@ export async function listLinkedPlanningTasks(db: DbExecutor, actor: Actor, proj
       title: industrialTasks.title,
       status: industrialTasks.status,
       dueOn: industrialTasks.dueOn,
+      assignee: users.displayName,
+      gateReviewId: industrialTasks.gateReviewId,
+      predecessorId: industrialTasks.predecessorId,
       deliverableId: projectDeliverables.id,
       deliverable: projectDeliverables.title,
     })
     .from(industrialTasks)
-    .innerJoin(
+    .innerJoin(users, eq(users.id, industrialTasks.assigneeId))
+    .leftJoin(
       projectDeliverables,
       and(
         eq(projectDeliverables.tenantId, actor.tenantId),
@@ -260,6 +315,20 @@ export async function decideIndustrialTask(db: DbExecutor, actor: Actor, raw: un
     if (!choices.includes(decision)) throw new ServiceError("forbidden", 403);
     if (prior.revision !== expectedRevision)
       throw new ServiceError("industrial_task_conflict", 409);
+    if (prior.predecessorId && decision !== "revise" && decision !== "obsolete") {
+      const [dependency] = await tx
+        .select({ status: industrialTasks.status })
+        .from(industrialTasks)
+        .where(
+          and(
+            eq(industrialTasks.id, prior.predecessorId),
+            eq(industrialTasks.projectId, prior.projectId),
+            eq(industrialTasks.tenantId, actor.tenantId),
+          ),
+        )
+        .for("share");
+      if (dependency?.status !== "closed") throw new ServiceError("task_wait", 409);
+    }
     const intermediate = prior.approvalIndex < prior.preliminaryApprovers.length;
     const statuses = {
       submit: prior.verifierId ? "verification" : "approval",
@@ -345,7 +414,22 @@ export async function getIndustrialProjectWork(db: DbExecutor, actor: Actor, pro
         )
         .orderBy(desc(industrialTaskEvents.revision))
     : [];
-  return { project, tasks, team, events, canManage, deliverables };
+  const gates = await db
+    .select({
+      id: projectGateReviews.id,
+      comment: projectGateReviews.comment,
+      date: projectGateReviews.reviewedAt,
+    })
+    .from(projectGateReviews)
+    .where(
+      and(
+        eq(projectGateReviews.tenantId, actor.tenantId),
+        eq(projectGateReviews.projectId, projectId),
+        eq(projectGateReviews.decision, "go_with_conditions"),
+      ),
+    )
+    .orderBy(desc(projectGateReviews.reviewedAt));
+  return { project, tasks, team, events, canManage, deliverables, gates };
 }
 
 export async function listIndustrialWork(db: DbExecutor, actor: Actor) {

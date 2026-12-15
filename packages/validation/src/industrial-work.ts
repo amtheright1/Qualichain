@@ -4,6 +4,8 @@ export const industrialTaskSchema = z
   .object({
     id: z.uuid().optional(),
     projectId: z.uuid(),
+    predecessorId: z.uuid().nullable().optional(),
+    gateReviewId: z.uuid().nullable().optional(),
     deliverableId: z.uuid().nullable().optional(),
     expectedRevision: z.coerce.number().int().positive().optional(),
     title: z.string().trim().min(2).max(160),

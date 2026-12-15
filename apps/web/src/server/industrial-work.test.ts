@@ -3,6 +3,7 @@ import {
   industrialTaskEvents,
   memberships,
   projectDeliverables,
+  projectGateReviews,
   projectPhases,
   projects,
   projectTeamMembers,
@@ -175,6 +176,46 @@ it("restricts task assignment, prevents self-approval and records a staged revie
     await expect(
       saveIndustrialTask(db, manager, { ...input, preliminaryApprovers: [outsider.userId] }),
     ).rejects.toMatchObject({ code: "industrial_task_member" });
+    const gateReviewId = randomUUID();
+    await db
+      .insert(projectGateReviews)
+      .values({
+        id: gateReviewId,
+        projectId,
+        tenantId,
+        phaseId: phase,
+        decision: "go_with_conditions",
+        comment: "Vérifier les écarts",
+        checklistSnapshot: [],
+        actorUserId: manager.userId,
+        actorRole: manager.role,
+        signatureIntent: "Accord conditionnel",
+      });
+    const reserve = await saveIndustrialTask(db, manager, {
+      ...input,
+      gateReviewId,
+      predecessorId: task.id,
+    });
+    const next = await saveIndustrialTask(db, manager, { ...input, predecessorId: reserve.id });
+    expect(
+      (await listLinkedPlanningTasks(db, manager, projectId)).find((t) => t.id === reserve.id)
+        ?.gateReviewId,
+    ).toBe(gateReviewId);
+    await expect(
+      saveIndustrialTask(db, manager, {
+        ...input,
+        id: reserve.id,
+        expectedRevision: 1,
+        predecessorId: next.id,
+      }),
+    ).rejects.toMatchObject({ code: "task_dependency" });
+    await expect(
+      saveIndustrialTask(db, manager, { ...input, gateReviewId: randomUUID() }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      decideIndustrialTask(db, preparer, { ...base, id: next.id, decision: "submit" }),
+    ).rejects.toMatchObject({ code: "task_wait" });
+    await decideIndustrialTask(db, preparer, { ...base, id: reserve.id, decision: "submit" });
     const staged = await saveIndustrialTask(db, manager, {
       ...input,
       title: "Approbation séquentielle",

@@ -46,6 +46,25 @@ export default async function ProjectWorkPage({ params }: { params: Promise<{ id
       })),
     },
     {
+      name: "predecessorId",
+      label: locale === "fr" ? "Tâche à clôturer au préalable" : "Task to close first",
+      type: "select",
+      initial: task?.predecessorId ?? undefined,
+      options: tasks
+        .filter((r) => r.id !== task?.id && r.status !== "obsolete")
+        .map((r) => ({ value: r.id, label: r.title })),
+    },
+    {
+      name: "gateReviewId",
+      label: locale === "fr" ? "Réserve du jalon" : "Gate condition",
+      type: "select",
+      initial: task?.gateReviewId ?? undefined,
+      options: result.gates.map((g) => ({
+        value: g.id,
+        label: formatDateTime(locale, g.date) + " · " + g.comment,
+      })),
+    },
+    {
       name: "priority",
       label: tr.priority,
       type: "select",
@@ -132,7 +151,19 @@ export default async function ProjectWorkPage({ params }: { params: Promise<{ id
                 <p>
                   {tr[task.priority]} · {task.dueOn ?? "—"}
                 </p>
-                {task.deliverableId && (
+                {task.predecessorId && (
+                  <p>
+                    {locale === "fr" ? "Prérequis" : "Prerequisite"} ·{" "}
+                    {tasks.find((r) => r.id === task.predecessorId)?.title ?? "—"}
+                  </p>
+                )}
+                {task.gateReviewId && (
+                  <p>
+                    {locale === "fr" ? "Réserve" : "Condition"} ·{" "}
+                    {result.gates.find((g) => g.id === task.gateReviewId)?.comment}
+                  </p>
+                )}
+                {(task.deliverableId || task.gateReviewId || task.predecessorId) && (
                   <Link href={`/apqp/projects/${project.id}#planning-tasks`}>
                     {locale === "fr"
                       ? "Voir la tâche dans le planning APQP"

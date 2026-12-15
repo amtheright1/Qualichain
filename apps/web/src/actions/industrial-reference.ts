@@ -194,6 +194,8 @@ export async function industrialAction(
         const task = await saveIndustrialTask(db, actor, {
           ...values,
           preliminaryApprovers,
+          predecessorId: data.has("predecessorId") ? (values.predecessorId ?? null) : undefined,
+          gateReviewId: data.has("gateReviewId") ? (values.gateReviewId ?? null) : undefined,
           deliverableId,
         });
         revalidatePath("/my-work");

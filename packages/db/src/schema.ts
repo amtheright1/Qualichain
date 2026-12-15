@@ -3095,6 +3095,8 @@ export const industrialImpactDecisions = pgTable("industrial_impact_decisions", 
 });
 
 export const industrialTasks = pgTable("industrial_tasks", {
+  predecessorId: uuid("predecessor_id"),
+  gateReviewId: uuid("gate_review_id"),
   preliminaryApprovers: uuid("preliminary_approvers").array().notNull().default(sql`'{}'::uuid[]`),
   approvalIndex: integer("approval_index").notNull().default(0),
   id: uuid("id").primaryKey(),

@@ -70,6 +70,14 @@ export function IndustrialForm({
     industrial_specification_fields: tr("specificationFields"),
     industrial_specification_document_invalid: tr("documentDecisionError"),
     industrial_task_conflict: tr("stale"),
+    task_dependency:
+      locale === "fr"
+        ? "Prérequis inaccessible, obsolète ou circulaire."
+        : "Unavailable, obsolete or circular prerequisite.",
+    task_wait:
+      locale === "fr"
+        ? "Clôturez la tâche préalable avant de poursuivre."
+        : "Close the prerequisite task first.",
     industrial_impact_conflict: tr("stale"),
     apqp_draft_conflict: tr("stale"),
     apqp_draft_incomplete:

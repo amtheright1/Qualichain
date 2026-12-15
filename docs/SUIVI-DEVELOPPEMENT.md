@@ -158,3 +158,9 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Les travaux et les résultats figurent dans le [rapport de vérification](CHANTIERS-02-08-RAPPORT-FINAL.md). Les états et refus attendus sont dans le [guide de recette](RECETTE-UTILISATEUR.md). La [matrice](MATRICE-CONFORMITE-CDC.md) conserve 21 exigences partielles, dont 19 obligatoires.
 
 **Prochaine action** · Raccorder les réserves de jalon aux tâches APQP et introduire une dépendance entre tâches du même projet avec contrôle des cycles. Poursuivre les écarts de la matrice avant toute déclaration de clôture globale.
+
+## Reprise après d4f6ea9 · APQP 0049
+
+Un prédécesseur direct par tâche, chaînage sans cycle, contrôle à la soumission et aux décisions. Réserves multiples par jalon via les tâches. Suite industrial-work réussie dans PGlite isolé.
+
+**Prochaine action** · PDS, revue de la version de travail sans publication.

@@ -447,7 +447,23 @@ export default async function ApqpProjectDetailPage({
                           <td>
                             <Link href={`/my-work/${id}#task-${task.id}`}>{task.title}</Link>
                           </td>
-                          <td>{task.deliverable}</td>
+                          <td>
+                            {task.deliverable ?? "—"}
+                            {planningTasks
+                              .filter((p) => p.id === task.predecessorId)
+                              .map((p) => (
+                                <div key={p.id}>
+                                  {locale === "fr" ? "Après" : "After"} · {p.title} ·{" "}
+                                  {work[p.status]}{" "}
+                                  {p.dueOn &&
+                                    task.dueOn &&
+                                    p.dueOn > task.dueOn &&
+                                    (locale === "fr"
+                                      ? "⚠ Échéance incompatible"
+                                      : "⚠ Due date conflict")}
+                                </div>
+                              ))}
+                          </td>
                           <td>{task.dueOn ? formatDate(locale, task.dueOn) : "—"}</td>
                           <td>{work[task.status]}</td>
                         </tr>
@@ -720,6 +736,21 @@ export default async function ApqpProjectDetailPage({
                       </time>
                     </div>
                     <p>{review.comment}</p>
+                    {review.decision === "go_with_conditions" && (
+                      <div>
+                        <Link href={`/my-work/${id}`}>
+                          {locale === "fr" ? "Suivre les réserves" : "Track gate conditions"}
+                        </Link>
+                        {planningTasks
+                          .filter((task) => task.gateReviewId === review.id)
+                          .map((task) => (
+                            <p key={task.id}>
+                              <Link href={`/my-work/${id}#task-${task.id}`}>{task.title}</Link> ·{" "}
+                              {task.assignee} · {task.dueOn ?? "—"} · {work[task.status]}
+                            </p>
+                          ))}
+                      </div>
+                    )}
                     <span className="muted">
                       {review.actorName} · {t(`role.${review.actorRole}` as MessageKey)}
                     </span>
