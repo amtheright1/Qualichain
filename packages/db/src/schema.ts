@@ -3259,3 +3259,25 @@ export const planReviews = pgTable("plan_reviews", {
   digest: text("digest").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const externalPpap = pgTable("external_ppap", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  submissionId: uuid("submission_id").notNull(),
+  issuerId: uuid("issuer_id").notNull(),
+  recipient: text("recipient").notNull(),
+  reason: text("reason").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  inviteHash: text("invite_hash"),
+  sessionHash: text("session_hash"),
+  sessionEnd: timestamp("session_end", { withTimezone: true }),
+  decision: text("decision"),
+  comment: text("comment"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+});
+export const externalArchive = pgTable("external_archive", {
+  grantId: uuid("grant_id").primaryKey(),
+  digest: text("digest").notNull(),
+  content: text("content").notNull(),
+});

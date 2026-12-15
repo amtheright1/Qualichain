@@ -46,6 +46,18 @@ import { removeAttachmentBytes, saveAttachmentBytes } from "./attachment-storage
 import { createPlanPhaseProfile } from "./control-plan-services";
 import { attachIndustrialRevision } from "./industrial-reference";
 import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
+import {
+  decideClient,
+  downloadClient,
+  inviteClient,
+  openClient,
+  readClient,
+  revokeClient,
+} from "./ppap-external";
+
+const mailer = vi.hoisted(() => vi.fn().mockResolvedValue("local"));
+vi.mock("./governance-mail", () => ({ sendGovernanceMail: mailer }));
+
 import { archiveSignedPpap, exportSignedPpap } from "./ppap-export";
 import {
   assemblePpapSubmission,
@@ -698,7 +710,6 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
           and(eq(auditEvents.entityId, ready.id), eq(auditEvents.action, "ppap.dossier.exported")),
         ),
     ).toHaveLength(2);
-
     await expect(
       signPpapPsw(db, f.quality, {
         submissionId: ready.id,
@@ -994,6 +1005,27 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
       const archive = await JSZip.loadAsync(
         await archiveSignedPpap(db, f.quality, created.id, "fr"),
       );
+      const email = "external@example.test";
+      const invite = {
+        email,
+        submissionId: created.id,
+        reason: "Test share",
+        days: 1,
+        locale: "fr" as const,
+      };
+      await expect(inviteClient(db, f.otherTenant, invite)).rejects.toThrow();
+      const grant = await inviteClient(db, f.quality, invite);
+      const token = mailer.mock.calls.at(-1)?.[0].message;
+      await expect(openClient(db, "unknown@example.test", token)).rejects.toThrow();
+      const session = await openClient(db, email, token);
+      await expect(openClient(db, email, token)).rejects.toThrow();
+      expect((await downloadClient(db, session)).subarray(0, 2).toString()).toBe("PK");
+      await decideClient(db, session, "changes_requested", "Proof incomplete");
+      await expect(decideClient(db, session, "acknowledged", "duplicate")).rejects.toThrow();
+      expect((await readClient(db, session)).decision).toBe("changes_requested");
+      await revokeClient(db, f.quality, created.id, grant, "Closed");
+      await expect(readClient(db, session)).rejects.toThrow();
+      await expect(downloadClient(db, session)).rejects.toThrow();
       const entry = `pieces/${attachedId}-recette.txt`;
       expect(await archive.file(entry)?.async("nodebuffer")).toEqual(document);
       expect(await archive.file("manifest.json")?.async("string")).toContain(stored.sha256);

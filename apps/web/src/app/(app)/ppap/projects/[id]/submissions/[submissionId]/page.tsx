@@ -5,6 +5,7 @@ import { AccessDenied, Alert, Badge, Card, PageHeader, StatCard } from "@/compon
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { canUseProjectModule } from "@/server/apqp-services";
+import { clientInvitations } from "@/server/ppap-external";
 import { getPpapSubmission, listPpapManualAttachments } from "@/server/ppap-services";
 import { requireRequestContext } from "@/server/session";
 import { type PpapField, PpapForm } from "../../../../ppap-form";
@@ -32,6 +33,10 @@ export default async function PpapSubmissionPage({
 
   const canSign = hasPermission(actor.role, "ppap:sign");
   const canManage = await canUseProjectModule(db, actor, projectId, "ppap:manage");
+  const external = canManage && submission.submission.status === "psw_signed";
+  const clients = external ? await clientInvitations(db, actor, submissionId) : [];
+  const fr = locale === "fr";
+  const reason: PpapField = { name: "reason", label: fr ? "Motif" : "Reason", required: true };
   const elementLabel = (code: string, fallback: string) => {
     const key = `ppap.element.${code}`;
     const translated = translateDynamic(locale, key);
@@ -98,6 +103,62 @@ export default async function PpapSubmissionPage({
           </Link>
         }
       />
+      {external && (
+        <Card title={fr ? "Partage externe nominatif" : "Named external access"}>
+          <p>
+            {fr
+              ? "Le destinataire reçoit un code à usage unique donnant accès à l’archive complète, pièces incluses, pendant une heure après connexion. La révocation empêche tout nouvel accès."
+              : "A single-use code grants one hour of access to the complete archive including attachments. Revoking access prevents further downloads."}
+          </p>
+          <PpapForm
+            kind="external"
+            locale={locale}
+            label={fr ? "Inviter le client" : "Invite customer"}
+            hidden={{ projectId, submissionId }}
+            fields={[
+              { name: "email", label: "E-mail", required: true },
+              {
+                name: "days",
+                type: "number",
+                label: fr ? "Validité en jours (1–30)" : "Validity in days (1–30)",
+                min: 1,
+                required: true,
+              },
+              reason,
+            ]}
+          />
+          {clients.map((c) => (
+            <section key={c.id}>
+              <p>
+                {c.recipient} · {c.expiresAt.toISOString()} ·{" "}
+                {c.decision ? t(`ppap.external.${c.decision}` as Parameters<typeof t>[0]) : "—"} ·{" "}
+                {c.comment} {c.decidedAt?.toISOString()}
+              </p>
+              {c.revokedAt ? (
+                fr ? (
+                  "Révoqué"
+                ) : (
+                  "Revoked"
+                )
+              ) : c.expiresAt.getTime() <= Date.now() ? (
+                fr ? (
+                  "Expiré"
+                ) : (
+                  "Expired"
+                )
+              ) : (
+                <PpapForm
+                  kind="revoke"
+                  label={fr ? "Révoquer" : "Revoke"}
+                  locale={locale}
+                  hidden={{ submissionId, projectId, id: c.id }}
+                  fields={[reason]}
+                />
+              )}
+            </section>
+          ))}
+        </Card>
+      )}
       <Alert tone="warning" title={t("ppap.demoTitle")}>
         {t("ppap.demoNotice")}{" "}
         {locale === "fr"

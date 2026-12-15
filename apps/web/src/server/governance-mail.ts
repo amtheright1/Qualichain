@@ -9,6 +9,7 @@ export type GovernanceMail = {
   to: string;
   locale: MailLanguage;
   kind:
+    | "external_ppap"
     | "spc_alert"
     | "verify"
     | "organization_active"
@@ -28,6 +29,10 @@ export type GovernanceMail = {
 
 const copy = {
   fr: {
+    external_ppap: [
+      "Accès personnel au dossier PPAP",
+      "Saisissez votre adresse et ce code à usage unique. Ne le transmettez pas.",
+    ],
     spc_alert: [
       "Alerte SPC",
       "Une réaction vous est attribuée. Consultez les alertes SPC dans votre espace.",
@@ -78,6 +83,10 @@ const copy = {
     ],
   },
   en: {
+    external_ppap: [
+      "Personal PPAP dossier access",
+      "Enter your address and this single-use code. Do not forward it.",
+    ],
     spc_alert: [
       "SPC alert",
       "You have been assigned a reaction. Check SPC alerts in your workspace.",
@@ -124,6 +133,7 @@ const copy = {
 } as const;
 
 const routes: Record<GovernanceMail["kind"], string> = {
+  external_ppap: "/client-ppap",
   spc_alert: "/spc/alerts",
   verify: "/verify-email",
   organization_active: "/workspace",

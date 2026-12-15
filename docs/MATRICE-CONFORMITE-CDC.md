@@ -64,7 +64,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | PPAP-02 | M | Partiel | Exploiter les exigences exactes du client et valider ses matrices | Un niveau applique exclusivement la matrice versionnée choisie | CA-08, `ppap-services.test.ts` |
 | PPAP-03 | M | Opérationnel dans l’application | Modèle d’export client autorisé | Signer un dossier complet et figer le PSW et ses preuves | CA-04/08/09, `ppap-services.test.ts` |
 | PPAP-04 | S | Dépendance client | Obtenir les modèles EN9102 autorisés | Produire les trois formulaires avec la bonne caractéristique | `ppap-increment16.test.ts`, FAI générique |
-| PPAP-05 | S | Partiel | Identité client externe, décision et parcours de révocation | Autoriser le seul destinataire, tracer la décision et refuser après révocation | CA-10, `ppap-increment16.test.ts`, partage nominatif aux membres |
+| PPAP-05 | S | Opérationnel côté service | Recetter le fournisseur client et la distribution réelle | Autoriser le seul destinataire, tracer la décision et refuser après révocation | CA-10, `ppap-increment16.test.ts`, partage nominatif aux membres, 0052, PPAP externe testé avec archive binaire, code non rejouable, refus croisé, décision unique et révocation |
 | PPAP-06 | V2 | Hors clôture V1 | Exécuter les règles client versionnées et valider le déclenchement | Décision humaine indépendante avant resoumission | `v2-proposal-services.test.ts`, évènements manuels |
 
 ## Fonctions transverses

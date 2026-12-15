@@ -176,3 +176,9 @@ Trois scénarios PDS passés, dont la décision à deux ingénieurs distincts, l
 27 tests SPC et messagerie réussis. Envoi groupé à l’évaluation quand le responsable est choisi. Reprise manuelle sur incident et nouvelle affectation sur alerte ouverte. Aucun envoi à une adresse réelle.
 
 **Prochaine action** · Partage client nominatif PPAP et décisions.
+
+## PPAP externe 0052
+
+Six tests PPAP réussis. Le partage crée une copie privée et vérifiée du dossier signé. Code à usage unique transmis au seul destinataire, session limitée à une heure. Sans droit organisation ni effet sur le PSW. Le premier essai avec métadonnées seules a refusé le justificatif manquant. Le parcours positif utilise la pièce réelle isolée.
+
+**Prochaine action** · AMDEC par famille et profil, assistant de mesures MSA.

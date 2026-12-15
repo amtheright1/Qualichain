@@ -3,6 +3,8 @@
 import { DEFAULT_PPAP_DEMO_PROFILE } from "@qualichain/db/demo";
 import { revalidatePath } from "next/cache";
 import type { FormState } from "@/lib/form-state";
+import { getLocale } from "@/lib/i18n";
+import { inviteClient, revokeClient } from "@/server/ppap-external";
 import {
   assemblePpapSubmission,
   createPpapProfile,
@@ -36,6 +38,24 @@ export async function ppapAction(_previous: FormState, form: FormData): Promise<
   const kind = field(form, "kind");
   try {
     switch (kind) {
+      case "external":
+        await inviteClient(db, actor, {
+          submissionId: uuid(form, "submissionId"),
+          email: field(form, "email"),
+          reason: field(form, "reason"),
+          locale: await getLocale(),
+          days: Number(field(form, "days")),
+        });
+        break;
+      case "revoke":
+        await revokeClient(
+          db,
+          actor,
+          uuid(form, "submissionId"),
+          uuid(form, "id"),
+          field(form, "reason"),
+        );
+        break;
       case "profile": {
         const levels: {
           level: number;
