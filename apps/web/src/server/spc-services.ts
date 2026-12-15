@@ -38,6 +38,7 @@ import {
 } from "@qualichain/quality";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { assertProjectModulePermission, listApqpProjects } from "./apqp-services";
+import { checkRule, pinRule } from "./customer-rules";
 import { accessibleInstrument, assessInstrumentForSpc } from "./msa-services";
 import {
   type Actor,
@@ -86,6 +87,7 @@ async function accessibleCharacteristic(
       unit: characteristics.unit,
       lowerLimit: characteristics.lowerLimit,
       upperLimit: characteristics.upperLimit,
+      revisionId: productRevisions.id,
       projectId: productRevisions.projectId,
       siteId: projects.siteId,
     })
@@ -204,6 +206,7 @@ export async function createSpcRuleSet(
   db: DbExecutor,
   actor: Actor,
   input: {
+    requirementId?: string;
     code: string;
     version: number;
     chartKind: SpcChartKind;
@@ -214,6 +217,7 @@ export async function createSpcRuleSet(
   },
 ) {
   assertPermission(actor, "quality:write");
+  const binding = await pinRule(db, actor, "spc", input.requirementId);
   const provenance = input.provenance?.trim();
   if (
     (input.chartKind !== "xbar_r" &&
@@ -257,6 +261,7 @@ export async function createSpcRuleSet(
   const id = randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(spcRuleSets).values({
+      ...binding,
       id,
       tenantId: actor.tenantId,
       code: required(input.code, "spc_invalid_rule_set"),
@@ -275,6 +280,7 @@ export async function createSpcRuleSet(
       entityType: "spc_rule_set",
       entityId: id,
       metadata: {
+        ...binding,
         code: input.code,
         version: input.version,
         chartKind: input.chartKind,
@@ -623,6 +629,7 @@ export async function evaluateChart(
     .where(and(eq(spcRuleSets.tenantId, actor.tenantId), eq(spcRuleSets.id, input.ruleSetId)))
     .limit(1);
   if (!ruleSet) throw new ServiceError("spc_rule_set_not_found", 404);
+  await checkRule(db, actor, ruleSet.requirementId, characteristic.revisionId);
   const attributeKind = isAttributeChartKind(ruleSet.chartKind) ? ruleSet.chartKind : null;
   const bounds = {
     characteristicId: input.characteristicId,
@@ -830,6 +837,8 @@ export async function evaluateChart(
         instrumentId: input.instrumentId,
         ruleSetId: ruleSet.id,
         ruleVersion: ruleSet.version,
+        requirementId: ruleSet.requirementId,
+        classificationIds: ruleSet.classificationIds,
         ruleValidated: ruleSet.validated,
         signalCount: signals.length,
         alertCount: alerts.length,
@@ -878,11 +887,12 @@ export async function recordCapabilityStudy(
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   if (input.ruleSetId) {
     const [ruleSet] = await db
-      .select({ id: spcRuleSets.id })
+      .select({ id: spcRuleSets.id, requirementId: spcRuleSets.requirementId })
       .from(spcRuleSets)
       .where(and(eq(spcRuleSets.tenantId, actor.tenantId), eq(spcRuleSets.id, input.ruleSetId)))
       .limit(1);
     if (!ruleSet) throw new ServiceError("spc_rule_set_not_found", 404);
+    await checkRule(db, actor, ruleSet.requirementId, characteristic.revisionId);
   }
   const rows = await loadMeasurements(db, actor, {
     characteristicId: input.characteristicId,

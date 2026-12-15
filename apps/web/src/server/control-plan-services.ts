@@ -26,6 +26,7 @@ import {
 } from "@qualichain/db/schema";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { assertProjectModulePermission, canUseProjectModule } from "./apqp-services";
+import { checkRule, pinRule } from "./customer-rules";
 import { accessibleFmea } from "./fmea-workflow";
 import { assessInstrumentForSpc } from "./msa-services";
 import {
@@ -81,12 +82,14 @@ export async function createPlanPhaseProfile(
   db: DbExecutor,
   actor: Actor,
   input: {
+    requirementId?: string;
     name: string;
     version: number;
     phases: { code: PlanPhase; exitCriteria: string[] }[];
   },
 ) {
   assertPermission(actor, "control_plan:manage");
+  const binding = await pinRule(db, actor, "control_plan", input.requirementId);
   if (actor.role !== "admin_client") throw new ServiceError("forbidden", 403);
   if (
     !Number.isInteger(input.version) ||
@@ -107,6 +110,7 @@ export async function createPlanPhaseProfile(
     id = randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(controlPlanPhaseProfiles).values({
+      ...binding,
       id,
       tenantId: actor.tenantId,
       name,
@@ -137,7 +141,12 @@ export async function createPlanPhaseProfile(
       action: "control_plan.phase_profile.created",
       entityType: "control_plan_phase_profile",
       entityId: id,
-      metadata: { name, version: input.version, phases: input.phases.map((phase) => phase.code) },
+      metadata: {
+        ...binding,
+        name,
+        version: input.version,
+        phases: input.phases.map((phase) => phase.code),
+      },
     });
   });
   return { id };
@@ -353,7 +362,10 @@ export async function createControlPlanFromPfmea(
     )
     .limit(1);
   const [profile] = await db
-    .select({ id: controlPlanPhaseProfiles.id })
+    .select({
+      id: controlPlanPhaseProfiles.id,
+      requirementId: controlPlanPhaseProfiles.requirementId,
+    })
     .from(controlPlanPhaseProfiles)
     .where(
       and(
@@ -363,6 +375,7 @@ export async function createControlPlanFromPfmea(
     )
     .limit(1);
   if (!first || !profile) throw new ServiceError("invalid_control_plan_phase_profile", 400);
+  await checkRule(db, actor, profile.requirementId, source.productRevisionId);
   const controls = await listPfmeaControls(db, actor, source.id);
   if (!controls.length) throw new ServiceError("control_plan_no_pfmea_controls", 400);
   const id = randomUUID(),
@@ -1244,7 +1257,27 @@ export async function getMobilePlanContract(
 
 // An immutable web review covers one exact snapshot. No publication token is issued.
 export async function planReviewState(db: DbExecutor, actor: Actor, revisionId: string) {
-  const { revision, lines, project } = await getControlPlanRevision(db, actor, revisionId);
+  const { revision, lines, project, phase } = await getControlPlanRevision(db, actor, revisionId);
+  if (!phase) throw new ServiceError("invalid_control_plan_phase", 409);
+  const [profile] = await db
+    .select({
+      id: controlPlanPhaseProfiles.id,
+      version: controlPlanPhaseProfiles.version,
+      requirementId: controlPlanPhaseProfiles.requirementId,
+      classificationIds: controlPlanPhaseProfiles.classificationIds,
+    })
+    .from(controlPlanPhaseProfiles)
+    .where(
+      and(
+        eq(controlPlanPhaseProfiles.tenantId, actor.tenantId),
+        eq(controlPlanPhaseProfiles.id, phase.profileId),
+      ),
+    );
+  if (!profile) throw new ServiceError("invalid_control_plan_phase_profile", 409);
+  if (profile.requirementId) {
+    const source = await accessibleFmea(db, actor, revision.sourceFmeaId);
+    await checkRule(db, actor, profile.requirementId, source.productRevisionId);
+  }
   const history = await db
     .select({
       decision: planReviews.decision,
@@ -1302,6 +1335,7 @@ export async function planReviewState(db: DbExecutor, actor: Actor, revisionId: 
   lines.sort((a, b) => a.id.localeCompare(b.id));
   const evidence = await findControlPlanCapability(db, actor, project, lines, specs);
   const snapshot = {
+    profile,
     revision,
     lines,
     checks,
@@ -1379,19 +1413,17 @@ export async function reviewPlan(
       throw new ServiceError("forbidden", 403);
     const id = randomUUID(),
       sequence = input.sequence + 1;
-    await tx
-      .insert(planReviews)
-      .values({
-        id,
-        sequence,
-        tenantId: actor.tenantId,
-        actorId: actor.userId,
-        revisionId,
-        decision,
-        comment,
-        digest: state.digest,
-        snapshot: state.snapshot,
-      });
+    await tx.insert(planReviews).values({
+      id,
+      sequence,
+      tenantId: actor.tenantId,
+      actorId: actor.userId,
+      revisionId,
+      decision,
+      comment,
+      digest: state.digest,
+      snapshot: state.snapshot,
+    });
     await recordAudit(tx, {
       tenantId: actor.tenantId,
       actorUserId: actor.userId,

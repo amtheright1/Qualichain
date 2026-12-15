@@ -45,6 +45,7 @@ export async function controlPlanAction(_previous: FormState, form: FormData): P
           };
         });
         await createPlanPhaseProfile(db, actor, {
+          requirementId: field(form, "requirementId") || undefined,
           name: field(form, "name"),
           version,
           phases,

@@ -11,6 +11,7 @@ import { and, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { IndustrialRoutingDiagram } from "@/components/industrial-routing-diagram";
+import { ToolReferences } from "@/components/tool-references";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
@@ -190,6 +191,7 @@ export default async function FmeaDetailPage({
     ) : null;
   return (
     <>
+      <ToolReferences module="fmea" projectId={id} revisionId={document.productRevisionId} />
       <PageHeader
         eyebrow={`${project.code} / ${document.code}`}
         title={document.name}

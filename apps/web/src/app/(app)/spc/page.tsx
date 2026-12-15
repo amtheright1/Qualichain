@@ -12,6 +12,7 @@ import {
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { listApqpProjects } from "@/server/apqp-services";
+import { customerRules } from "@/server/customer-rules";
 import { requireRequestContext } from "@/server/session";
 import { listAlerts, listSpcRuleSets } from "@/server/spc-services";
 import { listAccessibleCharacteristics } from "@/server/spc-ui";
@@ -49,6 +50,7 @@ export default async function SpcPage() {
   ]);
   const accessibleIds = new Set(characteristics.map((characteristic) => characteristic.id));
   const alerts = openAlerts.filter((alert) => accessibleIds.has(alert.characteristicId));
+  const requirements = await customerRules(db, actor, "spc");
   const canWrite = hasPermission(actor.role, "quality:write");
   return (
     <>
@@ -130,7 +132,9 @@ export default async function SpcPage() {
               <tbody>
                 {ruleSets.map((rule) => (
                   <tr key={rule.id}>
-                    <td>{rule.code}</td>
+                    <td>
+                      {rule.code} · {requirements.find((r) => r.id === rule.requirementId)?.label}
+                    </td>
                     <td>v{rule.version}</td>
                     <td>{translateDynamic(locale, CHART_KINDS[rule.chartKind] ?? "spc.none")}</td>
                     <td>{rule.provenance}</td>
@@ -165,6 +169,13 @@ export default async function SpcPage() {
             locale={locale}
             label={t("common.create")}
             fields={[
+              {
+                name: "requirementId",
+                label:
+                  locale === "fr" ? "Exigence client versionnée" : "Versioned customer requirement",
+                type: "select",
+                options: requirements,
+              },
               { name: "code", label: t("spc.code"), required: true },
               {
                 name: "version",

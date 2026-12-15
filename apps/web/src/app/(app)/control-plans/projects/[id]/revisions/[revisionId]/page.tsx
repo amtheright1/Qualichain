@@ -7,6 +7,7 @@ import {
 import { and, asc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ToolReferences } from "@/components/tool-references";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
@@ -144,6 +145,12 @@ export default async function ControlPlanRevisionPage({
   const nextPhase = detail.phase?.sequence !== 4;
   return (
     <>
+      <ToolReferences
+        module="control_plan"
+        binding={review.snapshot.profile}
+        projectId={id}
+        revisionId={source?.productRevisionId}
+      />
       <PageHeader
         eyebrow={t("controlPlan.title")}
         title={`${detail.plan.code} — ${detail.plan.name} · v${detail.revision.version}`}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ToolReferences } from "@/components/tool-references";
 import { Alert, Card, PageHeader } from "@/components/ui";
 import { getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
@@ -59,6 +60,7 @@ export default async function MsaStudyPage({ params }: { params: Promise<{ id: s
           </div>
         }
       />
+      <ToolReferences module="msa" characteristicId={study.characteristicId} />
       <Alert tone={review?.decision === "approved" ? "success" : "warning"} title={info}>
         {review
           ? `${review.decidedAt.toISOString()} · ${review.reviewerId} · ${review.comment}`

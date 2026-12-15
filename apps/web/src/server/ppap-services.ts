@@ -29,6 +29,7 @@ import {
 import type { Permission } from "@qualichain/domain";
 import { and, asc, desc, eq, exists, getTableColumns, or } from "drizzle-orm";
 import { assertProjectModulePermission } from "./apqp-services";
+import { checkRule, pinRule } from "./customer-rules";
 import { listApprovedProjectReferenceRevisions } from "./industrial-reference";
 import {
   type Actor,
@@ -119,6 +120,7 @@ export async function createPpapProfile(
   db: DbExecutor,
   actor: Actor,
   input: {
+    requirementId?: string;
     code: string;
     name: string;
     version: number;
@@ -131,6 +133,7 @@ export async function createPpapProfile(
   levelRuleIds: Record<number, string>;
 }> {
   assertPermission(actor, "ppap:manage");
+  const binding = await pinRule(db, actor, "ppap", input.requirementId);
   const code = text(input.code, "profile_code");
   const name = text(input.name, "profile_name");
   if (!Number.isInteger(input.version) || input.version < 1)
@@ -176,6 +179,7 @@ export async function createPpapProfile(
   try {
     await db.transaction(async (tx) => {
       await tx.insert(ppapClientProfiles).values({
+        ...binding,
         id: profileId,
         tenantId: actor.tenantId,
         code,
@@ -234,6 +238,7 @@ export async function createPpapProfile(
         entityType: "ppap_client_profile",
         entityId: profileId,
         metadata: {
+          ...binding,
           code,
           version: input.version,
           elements: input.elements.length,
@@ -868,7 +873,7 @@ export async function createPpapSubmission(
   },
 ): Promise<{ id: string }> {
   const project = await assertProjectModulePermission(db, actor, input.projectId, "ppap:manage");
-  const { elements } = await loadProfileElements(db, actor, input.profileId);
+  const { profile, elements } = await loadProfileElements(db, actor, input.profileId);
   const levelRule = await loadLevelRule(db, actor, input.profileId, input.level);
   const requiredIds = await loadRequiredRequirementIds(db, actor, levelRule.id);
   const code = text(input.code, "submission_code");
@@ -882,6 +887,7 @@ export async function createPpapSubmission(
         input.productRevisionId,
         true,
       );
+      await checkRule(tx, actor, profile.requirementId, revision.revisionId);
       await tx.insert(ppapSubmissions).values({
         id,
         tenantId: actor.tenantId,
@@ -944,6 +950,7 @@ export async function assemblePpapSubmission(db: DbExecutor, actor: Actor, submi
       access.project,
       access.submission.productRevisionId,
     );
+    await checkRule(tx, actor, access.profile.requirementId, revision.revisionId);
     const { elements } = await loadProfileElements(tx, actor, access.submission.profileId);
     const requiredIds = await loadRequiredRequirementIds(tx, actor, access.submission.levelRuleId);
     const status = await assembleInTx(
@@ -1186,6 +1193,7 @@ export async function signPpapPsw(
       access.project,
       access.submission.productRevisionId,
     );
+    await checkRule(tx, actor, access.profile.requirementId, revision.revisionId);
     const { elements } = await loadProfileElements(tx, actor, access.submission.profileId);
     const requiredIds = await loadRequiredRequirementIds(tx, actor, access.submission.levelRuleId);
     const status = await assembleInTx(
@@ -1249,6 +1257,9 @@ export async function signPpapPsw(
       entityType: "ppap_psw",
       entityId: pswId,
       metadata: {
+        requirementId: access.profile.requirementId,
+        classificationIds: access.profile.classificationIds,
+        profileId: access.profile.id,
         submissionId: input.submissionId,
         productRevisionId: access.submission.productRevisionId,
         level: access.submission.level,

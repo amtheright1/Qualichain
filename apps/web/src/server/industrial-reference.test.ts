@@ -8,6 +8,7 @@ import {
   industrialProcessSpecificationVersions,
   memberships,
   mobileWorkPackages,
+  ppapClientProfiles,
   productRevisionApplicabilities,
   productRevisionContexts,
   productRevisions,
@@ -24,6 +25,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { industrialAction } from "../actions/industrial-reference";
 import { getCoreToolReference, listCoreToolProjectReferences } from "./core-tool-reference";
+import { checkRule, pinRule } from "./customer-rules";
 import { createFmea } from "./fmea-services";
 import {
   linkIndustrialArticleReference,
@@ -62,6 +64,7 @@ import {
   saveIndustrialView,
 } from "./industrial-table-actions";
 import { assignScopedProjectRole, saveTenantRole } from "./organization-governance";
+import { createPpapProfile } from "./ppap-services";
 import {
   approveProductRevision,
   submitProductRevisionForReview,
@@ -396,6 +399,56 @@ describe("industrial reference foundations on a fresh database", () => {
         .set({ symbol: "D" })
         .where(eq(industrialCustomerClassifications.id, first.id)),
     ).rejects.toThrow();
+    const customerInput = {
+      customerId: client.id,
+      code: "PPAP-REQ",
+      module: "ppap",
+      title: "Client PPAP",
+      content: "Fixture matrix",
+    };
+    const original = await versionIndustrialCustomerRequirement(db, org.admin, {
+      ...customerInput,
+      expectedVersion: 0,
+    });
+    const profile = await createPpapProfile(db, org.admin, {
+      requirementId: original.id,
+      code: "BIND",
+      name: "Test matrix",
+      version: 1,
+      elements: [{ code: "manual", label: "Manual", sourceKind: "manual", sequence: 1 }],
+      levels: [{ level: 1, label: "Test", requiredElementCodes: ["manual"] }],
+    });
+    const updated = await versionIndustrialCustomerRequirement(db, org.admin, {
+      ...customerInput,
+      expectedVersion: 1,
+      content: "New matrix",
+    });
+    const [pinned] = await db
+      .select()
+      .from(ppapClientProfiles)
+      .where(eq(ppapClientProfiles.id, profile.profileId));
+    expect(pinned?.requirementId).toBe(original.id);
+    await expect(
+      db
+        .update(ppapClientProfiles)
+        .set({ requirementId: updated.id })
+        .where(eq(ppapClientProfiles.id, profile.profileId)),
+    ).rejects.toThrow();
+    const binding = await pinRule(db, org.admin, "spc", requirement.id);
+    expect(binding).toEqual({ requirementId: requirement.id, classificationIds: [second.id] });
+    await expect(
+      pinRule(db, { ...org.admin, siteId: org.site1 }, "spc", requirement.id),
+    ).rejects.toThrow("customer_rule_invalid");
+    await expect(pinRule(db, other.admin, "spc", requirement.id)).rejects.toThrow(
+      "customer_rule_invalid",
+    );
+    await expect(pinRule(db, org.admin, "control_plan", requirement.id)).rejects.toThrow(
+      "customer_rule_invalid",
+    );
+    await expect(checkRule(db, org.admin, requirement.id, draft.id)).resolves.toBeUndefined();
+    await expect(checkRule(db, other.admin, requirement.id, draft.id)).rejects.toThrow(
+      "customer_rule_invalid",
+    );
     const input = { projectId: org.p1, contextId: context.id, customerId: client.id };
     await expect(
       listCoreToolProjectReferences(db, org.admin, org.p1, "apqp"),
@@ -420,7 +473,7 @@ describe("industrial reference foundations on a fresh database", () => {
       expect(snapshot.classifications).toMatchObject([
         { id: second.id, version: 2, symbol: "S2", requirementId: requirement.id },
       ]);
-      expect(snapshot.requirements).toHaveLength(0);
+      expect(snapshot.requirements).toHaveLength(module === "ppap" ? 1 : 0);
     }
     const [qualityMembership] = await db
       .select({ id: memberships.id })
@@ -439,6 +492,15 @@ describe("industrial reference foundations on a fresh database", () => {
       { ...input, module: "spc" },
     );
     expect(spc.requirements).toMatchObject([{ id: requirement.id, version: 1 }]);
+    const newer = await versionIndustrialCustomerClassification(db, org.admin, {
+      ...classification,
+      expectedVersion: 2,
+      symbol: "S3",
+    });
+    expect((await pinRule(db, org.admin, "spc", requirement.id)).classificationIds).toEqual([
+      newer.id,
+    ]);
+    expect(binding.classificationIds).toEqual([second.id]);
     await expect(
       getCoreToolReference(db, other.admin, { ...input, module: "ppap" }),
     ).rejects.toMatchObject({ status: 404 });

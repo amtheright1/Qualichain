@@ -5,6 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SpcChartPlot } from "@/components/spc-chart-plot";
 import { SpcImportForm } from "@/components/spc-import-form";
+import { ToolReferences } from "@/components/tool-references";
 import { Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
@@ -175,6 +176,12 @@ export default async function SpcCharacteristicPage({
             {t("spc.back")}
           </Link>
         }
+      />
+      <ToolReferences
+        module="spc"
+        binding={ruleSets.find((r) => r.id === latestEvaluation?.ruleSetId)}
+        projectId={characteristic.projectId}
+        characteristicId={id}
       />
       <Alert tone="warning" title={t("spc.demoTitle")}>
         {t("spc.demoNotice")}

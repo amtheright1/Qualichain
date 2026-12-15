@@ -1,6 +1,7 @@
 import { hasPermission } from "@qualichain/domain";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ToolReferences } from "@/components/tool-references";
 import { AccessDenied, Alert, Badge, Card, PageHeader, StatCard } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
@@ -102,6 +103,12 @@ export default async function PpapSubmissionPage({
             {t("ppap.backToProject")}
           </Link>
         }
+      />
+      <ToolReferences
+        module="ppap"
+        binding={submission.profile}
+        projectId={projectId}
+        revisionId={submission.submission.productRevisionId}
       />
       {external && (
         <Card title={fr ? "Partage externe nominatif" : "Named external access"}>

@@ -84,6 +84,7 @@ export async function spcAction(_previous: FormState, form: FormData): Promise<F
           throw new ServiceError("spc_invalid_rule_set", 400);
         if (!Array.isArray(rules)) throw new ServiceError("spc_invalid_rule_set", 400);
         await createSpcRuleSet(db, actor, {
+          requirementId: field(form, "requirementId") || undefined,
           code: field(form, "code"),
           version: Number(field(form, "version")),
           chartKind,

@@ -76,6 +76,7 @@ export async function ppapAction(_previous: FormState, form: FormData): Promise<
           levels.push({ level, label, requiredElementCodes: codes });
         }
         await createPpapProfile(db, actor, {
+          requirementId: field(form, "requirementId") || undefined,
           code: field(form, "code"),
           name: field(form, "name"),
           version: Number(field(form, "version")),

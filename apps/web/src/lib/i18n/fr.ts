@@ -403,6 +403,7 @@ export const fr = {
   "spc.rule.same_side": "Même côté de la ligne centrale",
   "spc.rule.trend": "Tendance",
   "spc.rule.alternating": "Alternance",
+  "errors.customer_rule_invalid": "Exigence incompatible avec ce module, ce client ou cet article.",
   "ppap.external.acknowledged": "Réception confirmée",
   "ppap.external.changes_requested": "Corrections demandées",
   "ppap.external.rejected": "Refusé",

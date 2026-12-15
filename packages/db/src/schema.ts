@@ -1988,6 +1988,8 @@ export const fmeaLibraryItems = pgTable(
 );
 
 export const controlPlanPhaseProfiles = pgTable("control_plan_phase_profiles", {
+  classificationIds: uuid("classification_ids").array().notNull().default(sql`'{}'::uuid[]`),
+  requirementId: uuid("requirement_id"),
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id")
     .notNull()
@@ -2254,6 +2256,8 @@ export type SpcChartKind = "xbar_r" | "xbar_s" | "individuals" | "p" | "np" | "c
 export const spcRuleSets = pgTable(
   "spc_rule_sets",
   {
+    classificationIds: uuid("classification_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    requirementId: uuid("requirement_id"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -2622,6 +2626,8 @@ export type PpapSubmissionStatus = "draft" | "ready" | "psw_signed";
 export const ppapClientProfiles = pgTable(
   "ppap_client_profiles",
   {
+    classificationIds: uuid("classification_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    requirementId: uuid("requirement_id"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()

@@ -389,6 +389,7 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "spc.rule.same_side": "Same side of the centerline",
   "spc.rule.trend": "Trend",
   "spc.rule.alternating": "Alternating",
+  "errors.customer_rule_invalid": "Requirement does not match this module, customer or product.",
   "ppap.external.acknowledged": "Acknowledged",
   "ppap.external.changes_requested": "Changes requested",
   "ppap.external.rejected": "Rejected",

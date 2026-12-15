@@ -194,3 +194,9 @@ Sept tests AMDEC réussis. Les familles sont sélectionnées à la création et 
 Construction de la grille par pièces, opérateurs et répétitions, avec saisie JSON toujours disponible. Contrôle des cellules, libellés et dimensions côté serveur. Quatre tests réussis.
 
 **Prochaine action** · Exigences et symboles client sur les décisions des modules consommateurs.
+
+## 0054 · Exigences client
+
+Les profils PPAP, PDS et SPC peuvent référencer une exigence exacte et les identifiants des classifications associées. Les versions de travail courantes sont signalées séparément. La lecture des catalogues complets exige un droit organisation. Les décisions vérifient le lien client–article. Les quatre suites ont passé 26 tests puis le test de conservation d’une version de profil a réussi. Migration appliquée sur bases isolées.
+
+**Prochaine action** · Rattachements de gamme et versions autonomes du processus dans les échanges.

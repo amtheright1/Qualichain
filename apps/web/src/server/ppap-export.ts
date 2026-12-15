@@ -215,6 +215,8 @@ export async function archiveSignedPpap(
         productRevisionId: submission.productRevisionId,
         profileId: submission.profileId,
         levelRuleId: submission.levelRuleId,
+        customerRequirementId: dossier.profile.requirementId,
+        classificationIds: dossier.profile.classificationIds,
         items: dossier.items.map((item) => ({
           code: item.requirementCode,
           required: item.required,
