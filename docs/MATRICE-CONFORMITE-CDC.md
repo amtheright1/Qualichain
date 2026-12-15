@@ -40,7 +40,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
 | MSA-01 | M | Opérationnel sur le web | Recetter les échéances et les certificats du client | Tracer la résolution, le certificat et l’échéance d’un instrument, puis signaler la date limite | CA-05/09, `msa-services.test.ts`, alertes d’échéance dans le parc |
-| MSA-02 | M | Partiel | Assistant de plan d’étude et grille de saisie des mesures | Faire concorder ANOVA et moyenne-étendue avec des données de référence indépendantes | `msa-reference.test.ts`, `msa-services.test.ts`, rapport et graphique des composantes de variance, revue indépendante |
+| MSA-02 | M | Opérationnel sur le web | Valider le plan et les constantes client | Faire concorder ANOVA et moyenne-étendue avec des données de référence indépendantes | `msa-reference.test.ts`, `msa-services.test.ts`, rapport et graphique des composantes de variance, revue indépendante, assistant R&R équilibré, quatre tests grille et références indépendantes |
 | MSA-03 | M | Opérationnel | Seuil client et recette utilisateur | Reproduire la matrice de confusion, l’accord et le kappa, y compris le cas indéfini | `msa-reference.test.ts` |
 | MSA-04 | S | Opérationnel en exploration | Valider les données de référence client | Vérifier biais, pente et dérive sur résultats indépendants | `msa-reference.test.ts`, `msa-services.test.ts`, détail et rapports exploratoires |
 | MSA-05 | M | Opérationnel | Valider règles et dérogations du client | Refuser l’ingestion SPC si un instrument échoue à la règle applicable | CA-05, `spc-services.test.ts` |

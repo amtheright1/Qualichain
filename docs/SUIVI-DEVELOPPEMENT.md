@@ -188,3 +188,9 @@ Six tests PPAP réussis. Le partage crée une copie privée et vérifiée du dos
 Sept tests AMDEC réussis. Les familles sont sélectionnées à la création et conservées à la nouvelle version. Les bibliothèques sans famille restent générales. La visibilité du RPN est configurable, son calcul reste traçable.
 
 **Prochaine action** · Assistant R&R et critères versionnés.
+
+## Saisie R&R
+
+Construction de la grille par pièces, opérateurs et répétitions, avec saisie JSON toujours disponible. Contrôle des cellules, libellés et dimensions côté serveur. Quatre tests réussis.
+
+**Prochaine action** · Exigences et symboles client sur les décisions des modules consommateurs.
