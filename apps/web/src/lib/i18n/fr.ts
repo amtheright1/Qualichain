@@ -539,6 +539,8 @@ export const fr = {
     "Capabilité indisponible (échantillon insuffisant ou étendue nulle).",
   "errors.spc_alert_not_found": "Alerte introuvable.",
   "errors.spc_alert_closed": "L'alerte est déjà clôturée.",
+  "errors.spc_reaction_verification_required":
+    "Enregistrez la vérification de la dernière action avant de clôturer l’alerte.",
   "errors.spc_invalid_reaction": "Type de réaction invalide.",
   "errors.spc_reaction_notes_required": "Les notes de réaction sont obligatoires.",
   "errors.spc_invalid_annotation_kind": "Type d'annotation invalide.",

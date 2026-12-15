@@ -66,7 +66,12 @@ import {
   approveProductRevision,
   submitProductRevisionForReview,
 } from "./product-revision-workflow";
-import { createCharacteristic, createProduct, createProductRevision } from "./reference-services";
+import {
+  createCharacteristic,
+  createCustomerSymbol,
+  createProduct,
+  createProductRevision,
+} from "./reference-services";
 import type { Actor } from "./services";
 import { requireRequestContext } from "./session";
 
@@ -320,13 +325,6 @@ describe("industrial reference foundations on a fresh database", () => {
       projectId: org.p1,
       siteId: org.site1,
     });
-    const characteristic = await createCharacteristic(db, org.admin, {
-      productRevisionId: draft.id,
-      classId: org.classId,
-      code: "SPEC-01",
-      name: "Largeur",
-      unit: "mm",
-    });
     const context = await attachIndustrialRevision(db, org.admin, {
       siteId: org.site1,
       projectId: org.p1,
@@ -354,6 +352,19 @@ describe("industrial reference foundations on a fresh database", () => {
       module: "spc",
       title: "Suivi coté",
       content: "Exigence de démonstration",
+    });
+    const symbol = await createCustomerSymbol(db, org.admin, {
+      code: "SIG",
+      label: "Symbole fictif",
+    });
+    const characteristic = await createCharacteristic(db, org.admin, {
+      productRevisionId: draft.id,
+      classId: org.classId,
+      code: "SPEC-01",
+      name: "Largeur",
+      unit: "mm",
+      customerSymbolId: symbol.id,
+      customerRequirementId: requirement.id,
     });
     const classification = {
       customerId: client.id,
@@ -398,6 +409,14 @@ describe("industrial reference foundations on a fresh database", () => {
     for (const module of ["apqp", "fmea", "control_plan", "msa", "ppap"] as const) {
       const snapshot = await getCoreToolReference(db, org.admin, { ...input, module });
       expect(snapshot.specifications.map((row) => row.id)).toEqual([characteristic.id]);
+      expect(snapshot.specifications[0]).toMatchObject({
+        customerSymbol: "SIG",
+        classId: org.classId,
+        requirementId: requirement.id,
+        requirementCode: "PC-01",
+        requirementVersion: 1,
+      });
+      expect(snapshot.availableCustomers).toEqual([{ id: client.id, name: client.name }]);
       expect(snapshot.classifications).toMatchObject([
         { id: second.id, version: 2, symbol: "S2", requirementId: requirement.id },
       ]);

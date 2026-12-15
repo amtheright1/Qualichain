@@ -24,6 +24,8 @@ import {
 import {
   linkIndustrialArticleReference,
   saveIndustrialParty,
+  versionIndustrialCustomerClassification,
+  versionIndustrialCustomerRequirement,
 } from "../src/server/industrial-catalogue";
 import {
   decideIndustrialDocument,
@@ -53,6 +55,7 @@ import {
 } from "../src/server/product-revision-workflow";
 import {
   createCharacteristic,
+  createCustomerSymbol,
   createProduct,
   createProductRevision,
 } from "../src/server/reference-services";
@@ -304,7 +307,35 @@ async function recipe() {
       upperDeviation: 0.1,
       unitId,
     };
-    const dimension = await createCharacteristic(tx, admin, { ...specification, kind: "product" });
+    const customerRequirement = productionFixture
+      ? await versionIndustrialCustomerRequirement(tx, admin, {
+          customerId: customer.id,
+          expectedVersion: 0,
+          code: "MEGA-EXG-01",
+          module: "apqp",
+          title: "Traçabilité du sertissage",
+          content: "Exigence fictive interne à la recette.",
+        })
+      : null;
+    const customerSymbol = productionFixture
+      ? await createCustomerSymbol(tx, admin, { code: "SYM-MEGA", label: "Symbole fictif MEGA" })
+      : null;
+    if (customerRequirement)
+      await versionIndustrialCustomerClassification(tx, admin, {
+        customerId: customer.id,
+        expectedVersion: 0,
+        code: "MEGA-CLASSE",
+        classId,
+        label: "Sertissage critique fictif",
+        symbol: "S-MEGA",
+        requirementId: customerRequirement.id,
+      });
+    const dimension = await createCharacteristic(tx, admin, {
+      ...specification,
+      kind: "product",
+      customerRequirementId: customerRequirement?.id,
+      customerSymbolId: customerSymbol?.id,
+    });
     const visual = await createCharacteristic(tx, admin, {
       productRevisionId: a.id,
       classId,

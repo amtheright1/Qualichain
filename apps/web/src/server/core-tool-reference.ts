@@ -82,26 +82,26 @@ export async function getCoreToolReference(db: DbExecutor, actor: Actor, raw: un
     classId: string;
     requirementId: string | null;
   }[] = [];
+  const availableCustomers = await db
+    .selectDistinct({ id: industrialParties.id, name: industrialParties.name })
+    .from(industrialParties)
+    .innerJoin(
+      industrialArticleReferences,
+      and(
+        eq(industrialArticleReferences.tenantId, industrialParties.tenantId),
+        eq(industrialArticleReferences.partyId, industrialParties.id),
+      ),
+    )
+    .where(
+      and(
+        eq(industrialParties.tenantId, actor.tenantId),
+        eq(industrialParties.kind, "customer"),
+        eq(industrialArticleReferences.productId, definition.context.productId),
+      ),
+    )
+    .orderBy(asc(industrialParties.name));
   if (input.customerId) {
-    const [party] = await db
-      .select({ id: industrialParties.id, name: industrialParties.name })
-      .from(industrialParties)
-      .innerJoin(
-        industrialArticleReferences,
-        and(
-          eq(industrialArticleReferences.tenantId, industrialParties.tenantId),
-          eq(industrialArticleReferences.partyId, industrialParties.id),
-        ),
-      )
-      .where(
-        and(
-          eq(industrialParties.tenantId, actor.tenantId),
-          eq(industrialParties.id, input.customerId),
-          eq(industrialParties.kind, "customer"),
-          eq(industrialArticleReferences.productId, definition.context.productId),
-        ),
-      )
-      .limit(1);
+    const party = availableCustomers.find(({ id }) => id === input.customerId);
     if (!party) throw new ServiceError("industrial_catalogue_reference", 404);
     customer = party;
     const requirementVersions = await db
@@ -183,6 +183,7 @@ export async function getCoreToolReference(db: DbExecutor, actor: Actor, raw: un
     articleId: definition.context.productId,
     revision: definition.revision,
     specifications: definition.specifications,
+    availableCustomers,
     customer,
     requirements,
     classifications,

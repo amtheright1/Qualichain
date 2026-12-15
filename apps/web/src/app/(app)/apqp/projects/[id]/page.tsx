@@ -5,6 +5,7 @@ import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/comp
 import { formatDate } from "@/lib/format";
 import { createTranslator, getLocale, type MessageKey } from "@/lib/i18n";
 import { workLabels } from "@/lib/industrial-work-labels";
+import { UUID_PATTERN } from "@/lib/reference-workspace";
 import {
   canManageApqpProject,
   getApqpProject,
@@ -12,7 +13,7 @@ import {
   listAssignableProjectMemberships,
   listProjectDeliverableDependencies,
 } from "@/server/apqp-services";
-import { listCoreToolProjectReferences } from "@/server/core-tool-reference";
+import { getCoreToolReference, listCoreToolProjectReferences } from "@/server/core-tool-reference";
 import { listIndustrialScopes } from "@/server/industrial-reference";
 import { listLinkedPlanningTasks } from "@/server/industrial-work";
 import { ServiceError } from "@/server/services";
@@ -59,8 +60,10 @@ function ganttStyle(
 
 export default async function ApqpProjectDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ reference?: string; customer?: string }>;
 }) {
   const context = await requireRequestContext();
   const locale = await getLocale();
@@ -144,6 +147,25 @@ export default async function ApqpProjectDetailPage({
   const attachedRevisions = referenceScope
     ? await listCoreToolProjectReferences(context.db, context.actor, project.id, "apqp")
     : [];
+  const selection = await searchParams;
+  const chosen =
+    attachedRevisions.find((item) => item.contextId === selection.reference) ??
+    attachedRevisions[0];
+  const technicalReference = chosen
+    ? await getCoreToolReference(context.db, context.actor, {
+        module: "apqp",
+        projectId: project.id,
+        contextId: chosen.contextId,
+        customerId:
+          selection.customer && UUID_PATTERN.test(selection.customer)
+            ? selection.customer
+            : undefined,
+      }).catch((error: unknown) => {
+        if (error instanceof ServiceError && (error.status === 403 || error.status === 404))
+          return null;
+        throw error;
+      })
+    : null;
   const deliverables = project.phases.flatMap((phase) => phase.deliverables);
   const deliverablesById = new Map(deliverables.map((item) => [item.id, item]));
   const dependencies = project.templateCode
@@ -193,9 +215,109 @@ export default async function ApqpProjectDetailPage({
                 >
                   <code>{row.code}</code> · {row.designation} · {row.revision}
                 </Link>
+                {chosen?.contextId !== row.contextId && (
+                  <>
+                    {" "}
+                    ·{" "}
+                    <Link href={`?reference=${row.contextId}#technical-reference`}>
+                      {locale === "fr" ? "Voir les caractéristiques" : "View characteristics"}
+                    </Link>
+                  </>
+                )}
               </li>
             ))}
           </ul>
+          {technicalReference && (
+            <div id="technical-reference" className="stack">
+              <h3>
+                {locale === "fr"
+                  ? "Caractéristiques et exigences"
+                  : "Characteristics and requirements"}{" "}
+                · {technicalReference.revision.code} / {technicalReference.revision.revision}
+              </h3>
+              {technicalReference.availableCustomers.length > 0 && (
+                <form
+                  method="get"
+                  action={`/apqp/projects/${id}#technical-reference`}
+                  className="inline-actions"
+                >
+                  <input type="hidden" name="reference" value={technicalReference.contextId} />
+                  <label className="field">
+                    <span>{locale === "fr" ? "Client de l’article" : "Item customer"}</span>
+                    <select name="customer" defaultValue={technicalReference.customer?.id ?? ""}>
+                      <option value="">
+                        {locale === "fr"
+                          ? "Classifications du référentiel"
+                          : "Reference classifications"}
+                      </option>
+                      {technicalReference.availableCustomers.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button className="btn btn-secondary" type="submit">
+                    {locale === "fr" ? "Afficher" : "Show"}
+                  </button>
+                </form>
+              )}
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>{locale === "fr" ? "Caractéristique" : "Characteristic"}</th>
+                      <th>{locale === "fr" ? "Classe de référence" : "Reference class"}</th>
+                      <th>
+                        {locale === "fr" ? "Exigence liée à la version" : "Versioned requirement"}
+                      </th>
+                      {technicalReference.customer && <th>{technicalReference.customer.name}</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {technicalReference.specifications.map((specification) => (
+                      <tr key={specification.id}>
+                        <td>
+                          {specification.code} · {specification.name} · v{specification.version}
+                        </td>
+                        <td>
+                          {[specification.classCode, specification.customerSymbol]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </td>
+                        <td>
+                          {specification.requirementCode
+                            ? `${specification.requirementCode} v${specification.requirementVersion} · ${specification.requirementTitle}`
+                            : "—"}
+                        </td>
+                        {technicalReference.customer && (
+                          <td>
+                            {technicalReference.classifications
+                              .filter((item) => item.classId === specification.classId)
+                              .map((item) =>
+                                [`${item.code} v${item.version}`, item.label, item.symbol]
+                                  .filter(Boolean)
+                                  .join(" · "),
+                              )
+                              .join(" / ") || "—"}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {technicalReference.requirements.length > 0 && (
+                <ul className="reference-list">
+                  {technicalReference.requirements.map((item) => (
+                    <li key={item.id}>
+                      {item.code} v{item.version} · {item.title}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </Card>
       )}
 

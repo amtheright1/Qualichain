@@ -986,17 +986,38 @@ export async function addReactionStep(
   input: { alertId: string; kind: ReactionKind; notes: string },
 ) {
   if (!REACTIONS.includes(input.kind)) throw new ServiceError("spc_invalid_reaction", 400);
-  const [alert] = await db
-    .select()
-    .from(spcAlerts)
-    .where(and(eq(spcAlerts.tenantId, actor.tenantId), eq(spcAlerts.id, input.alertId)))
-    .limit(1);
-  if (!alert) throw new ServiceError("spc_alert_not_found", 404);
-  await accessibleCharacteristic(db, actor, alert.characteristicId, true);
-  if (alert.status === "closed") throw new ServiceError("spc_alert_closed", 409);
   const notes = required(input.notes, "spc_reaction_notes_required");
   const id = randomUUID();
   await db.transaction(async (tx) => {
+    const [alert] = await tx
+      .select()
+      .from(spcAlerts)
+      .where(and(eq(spcAlerts.tenantId, actor.tenantId), eq(spcAlerts.id, input.alertId)))
+      .for("update");
+    if (!alert) throw new ServiceError("spc_alert_not_found", 404);
+    await accessibleCharacteristic(tx, actor, alert.characteristicId, true);
+    if (alert.status === "closed") throw new ServiceError("spc_alert_closed", 409);
+    if (input.kind === "closure") {
+      const [previous] = await tx
+        .select({ kind: spcReactionSteps.kind })
+        .from(spcReactionSteps)
+        .where(
+          and(
+            eq(spcReactionSteps.tenantId, actor.tenantId),
+            eq(spcReactionSteps.alertId, alert.id),
+            inArray(spcReactionSteps.kind, [
+              "containment",
+              "investigation",
+              "corrective",
+              "verification",
+            ]),
+          ),
+        )
+        .orderBy(desc(spcReactionSteps.createdAt), desc(spcReactionSteps.id))
+        .limit(1);
+      if (previous?.kind !== "verification")
+        throw new ServiceError("spc_reaction_verification_required", 409);
+    }
     await tx.insert(spcReactionSteps).values({
       id,
       tenantId: actor.tenantId,
@@ -1009,7 +1030,7 @@ export async function addReactionStep(
       await tx
         .update(spcAlerts)
         .set({ status: "closed", closedAt: new Date(), closedByUserId: actor.userId })
-        .where(eq(spcAlerts.id, alert.id));
+        .where(and(eq(spcAlerts.id, alert.id), eq(spcAlerts.tenantId, actor.tenantId)));
     await recordAudit(tx, {
       tenantId: actor.tenantId,
       actorUserId: actor.userId,

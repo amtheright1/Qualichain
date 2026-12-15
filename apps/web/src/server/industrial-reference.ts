@@ -4,6 +4,8 @@ import {
   characteristicIdentities,
   characteristicProcessLinks,
   characteristics,
+  customerSymbols,
+  industrialCustomerRequirements,
   processes,
   processSteps,
   productRevisionApplicabilities,
@@ -512,6 +514,11 @@ export async function getIndustrialRevisionContext(
       classId: characteristics.classId,
       classCode: characteristicClasses.code,
       customerSymbolId: characteristics.customerSymbolId,
+      customerSymbol: customerSymbols.code,
+      requirementId: industrialCustomerRequirements.id,
+      requirementCode: industrialCustomerRequirements.code,
+      requirementVersion: industrialCustomerRequirements.version,
+      requirementTitle: industrialCustomerRequirements.title,
     })
     .from(characteristics)
     .innerJoin(
@@ -526,6 +533,20 @@ export async function getIndustrialRevisionContext(
       and(
         eq(characteristicClasses.tenantId, characteristics.tenantId),
         eq(characteristicClasses.id, characteristics.classId),
+      ),
+    )
+    .leftJoin(
+      customerSymbols,
+      and(
+        eq(customerSymbols.tenantId, actor.tenantId),
+        eq(customerSymbols.id, characteristics.customerSymbolId),
+      ),
+    )
+    .leftJoin(
+      industrialCustomerRequirements,
+      and(
+        eq(industrialCustomerRequirements.tenantId, actor.tenantId),
+        eq(industrialCustomerRequirements.id, characteristics.customerRequirementId),
       ),
     )
     .where(

@@ -453,12 +453,28 @@ describe("SPC incrément 11", () => {
     expect(containment.closed).toBe(false);
     const stillOpen = await listAlerts(db, engineer, { status: "open" });
     expect(stillOpen.some((row) => row.id === alert.id)).toBe(true);
-    const closure = await addReactionStep(db, engineer, {
+    const closureInput = {
       alertId: alert.id,
-      kind: "closure",
+      kind: "closure" as const,
       notes: "DÉMO — clôture non normative",
+    };
+    await expect(addReactionStep(db, engineer, closureInput)).rejects.toMatchObject({
+      code: "spc_reaction_verification_required",
     });
-    expect(closure.closed).toBe(true);
+    await addReactionStep(db, engineer, {
+      alertId: alert.id,
+      kind: "verification",
+      notes: "Vérification des mesures après la mise en sécurité",
+    });
+    const outcomes = await Promise.allSettled([
+      addReactionStep(db, engineer, closureInput),
+      addReactionStep(db, engineer, closureInput),
+    ]);
+    const closure = outcomes.find((result) => result.status === "fulfilled")?.value;
+    expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({
+      reason: { code: "spc_alert_closed" },
+    });
+    expect(closure?.closed).toBe(true);
     await expect(
       addReactionStep(db, engineer, {
         alertId: alert.id,

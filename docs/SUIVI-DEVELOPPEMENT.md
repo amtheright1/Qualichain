@@ -145,4 +145,10 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Le dossier PPAP signé propose une archive avec ses fichiers binaires, leurs empreintes, le manifeste et les exports. L’absence de revue d’une étude MSA obligatoire empêche la signature. Le dossier indique que l’admissibilité industrielle reste à évaluer.
 - La reprise a validé les cinq suites ciblées sur la base fraîche et la restauration historique. Le jeu `.data/mega-02-prod-verifie` a été créé avec une MSA revue par un compte distinct.
 
-**Prochaine action** · Vérifier les formats et les nouveaux parcours dans Edge, puis terminer les écarts transversaux encore ouverts dans la matrice.
+## Clôture web · Classifications et exigences en APQP
+
+- Le projet affiche les caractéristiques de la révision industrielle exacte, avec leur classe canonique, leur symbole et la version de l’exigence explicitement rattachée. Un filtre expose les classifications versionnées d’un client déjà lié à l’article. Le serveur applique les droits sur le projet et la révision et refuse un client sans liaison.
+- La clôture d’une alerte SPC exige que la dernière action ait été suivie d’une vérification. Le serveur verrouille l’alerte pendant l’écriture, ce qui évite une double clôture ou une réaction écrite après la clôture.
+- Les trois suites ciblées ont réussi, avec 23 tests. Elles incluent le symbole et l’exigence exacts dans le contexte autorisé, le refus du client sans liaison et la concurrence de deux clôtures. TypeScript a réussi sur les sept workspaces.
+
+**Prochaine action** · Vérifier la sélection du client et les exports dans Edge, puis reprendre les écarts restants indiqués dans la matrice.

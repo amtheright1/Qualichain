@@ -518,6 +518,8 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
     "Capability unavailable (insufficient sample or zero range).",
   "errors.spc_alert_not_found": "Alert not found.",
   "errors.spc_alert_closed": "The alert is already closed.",
+  "errors.spc_reaction_verification_required":
+    "Record verification of the last action before closing the alert.",
   "errors.spc_invalid_reaction": "Invalid reaction type.",
   "errors.spc_reaction_notes_required": "Reaction notes are required.",
   "errors.spc_invalid_annotation_kind": "Invalid annotation type.",
