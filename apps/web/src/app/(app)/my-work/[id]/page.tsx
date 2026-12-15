@@ -29,12 +29,22 @@ export default async function ProjectWorkPage({ params }: { params: Promise<{ id
         backLabel={t("common.backToDashboard")}
       />
     );
-  const { project, tasks, team, events, canManage } = result;
+  const { project, tasks, team, events, canManage, deliverables } = result;
   const people = team.map((person) => ({ value: person.id, label: person.name }));
   const mapper = (task?: (typeof tasks)[number]): IndustrialField[] => [
     { name: "title", label: tr.name, required: true, initial: task?.title },
     { name: "description", label: tr.description, type: "textarea", initial: task?.description },
     { name: "dueOn", label: tr.due, type: "date", initial: task?.dueOn ?? undefined },
+    {
+      name: "deliverableId",
+      label: locale === "fr" ? "Livrable APQP associé" : "Linked APQP deliverable",
+      type: "select",
+      initial: task?.deliverableId ?? undefined,
+      options: deliverables.map((deliverable) => ({
+        value: deliverable.id,
+        label: `${deliverable.code} · ${deliverable.title}`,
+      })),
+    },
     {
       name: "priority",
       label: tr.priority,
@@ -122,6 +132,13 @@ export default async function ProjectWorkPage({ params }: { params: Promise<{ id
                 <p>
                   {tr[task.priority]} · {task.dueOn ?? "—"}
                 </p>
+                {task.deliverableId && (
+                  <Link href={`/apqp/projects/${project.id}#planning-tasks`}>
+                    {locale === "fr"
+                      ? "Voir la tâche dans le planning APQP"
+                      : "Find the task in the APQP schedule"}
+                  </Link>
+                )}
                 {task.preparation && <p>{task.preparation}</p>}
                 {task.status === "approval" && task.preliminaryApprovers.length > 0 && (
                   <p>

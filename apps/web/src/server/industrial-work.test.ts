@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import {
   industrialTaskEvents,
   memberships,
+  projectDeliverables,
+  projectPhases,
   projects,
   projectTeamMembers,
   sites,
@@ -15,6 +17,7 @@ import {
   decideIndustrialTask,
   getIndustrialProjectWork,
   listIndustrialWork,
+  listLinkedPlanningTasks,
   saveIndustrialTask,
 } from "./industrial-work";
 import type { Actor } from "./services";
@@ -61,6 +64,32 @@ it("restricts task assignment, prevents self-approval and records a staged revie
       verifier = await teamUser("quality_engineer", 3, projectId),
       approver = await teamUser("quality_engineer", 4, projectId),
       outsider = await teamUser("methods", 5);
+    const phase = randomUUID(),
+      foreignPhase = randomUUID();
+    const deliverableId = randomUUID(),
+      foreignDeliverableId = randomUUID();
+    await db.insert(projectPhases).values([
+      { id: phase, tenantId, projectId, sequence: 1, name: "Phase de recette" },
+      { id: foreignPhase, tenantId, projectId: otherProject, sequence: 1, name: "Autre phase" },
+    ]);
+    await db.insert(projectDeliverables).values([
+      {
+        id: deliverableId,
+        tenantId,
+        projectId,
+        phaseId: phase,
+        code: "WORK-01",
+        title: "Étude de tolérance",
+      },
+      {
+        id: foreignDeliverableId,
+        tenantId,
+        projectId: otherProject,
+        phaseId: foreignPhase,
+        code: "WORK-01",
+        title: "Étude externe",
+      },
+    ]);
     const input = {
       projectId,
       title: "Comparer les tolérances",
@@ -68,6 +97,8 @@ it("restricts task assignment, prevents self-approval and records a staged revie
       verifierId: verifier.userId,
       approverId: approver.userId,
       priority: "high",
+      deliverableId,
+      dueOn: "2027-02-01",
     };
     await expect(saveIndustrialTask(db, preparer, input)).rejects.toMatchObject({
       code: "forbidden",
@@ -81,7 +112,15 @@ it("restricts task assignment, prevents self-approval and records a staged revie
     await expect(
       saveIndustrialTask(db, manager, { ...input, projectId: otherProject }),
     ).rejects.toMatchObject({ code: "invalid_project" });
+    await expect(
+      saveIndustrialTask(db, manager, { ...input, deliverableId: foreignDeliverableId }),
+    ).rejects.toMatchObject({ code: "industrial_task_deliverable", status: 404 });
     const task = await saveIndustrialTask(db, manager, input);
+    expect(await listLinkedPlanningTasks(db, manager, projectId)).toMatchObject([
+      { id: task.id, deliverableId, dueOn: "2027-02-01", status: "draft" },
+    ]);
+    expect(await listLinkedPlanningTasks(db, preparer, projectId)).toHaveLength(1);
+    await expect(listLinkedPlanningTasks(db, outsider, projectId)).rejects.toThrow();
     const base = { id: task.id, expectedRevision: 1, reason: "Contrôle sur la gamme" };
     expect((await listIndustrialWork(db, preparer)).tasks).toHaveLength(1);
     expect((await listIndustrialWork(db, outsider)).tasks).toEqual([]);

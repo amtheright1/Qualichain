@@ -293,7 +293,11 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
                           : `%R&R ${shown(percentRr, 2)} · ndc ${shown(ndc)}`;
                   return (
                     <tr key={study.id}>
-                      <td>{translateDynamic(locale, `msa.kind.${study.kind}`)}</td>
+                      <td>
+                        <Link href={`/msa/studies/${study.id}`}>
+                          {translateDynamic(locale, `msa.kind.${study.kind}`)}
+                        </Link>
+                      </td>
                       <td>{characteristicLabel(study.characteristicId)}</td>
                       <td>
                         {rule.code} · v{rule.version}

@@ -2203,6 +2203,17 @@ export const msaStudies = pgTable("msa_studies", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const msaStudyReviews = pgTable("msa_study_reviews", {
+  studyId: uuid("study_id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  decision: text("decision").$type<"approved" | "rejected">().notNull(),
+  comment: text("comment").notNull(),
+  reviewerId: uuid("reviewer_id")
+    .notNull()
+    .references(() => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const msaDerogations = pgTable("msa_derogations", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id")
@@ -3089,6 +3100,7 @@ export const industrialTasks = pgTable("industrial_tasks", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id").notNull(),
   projectId: uuid("project_id").notNull(),
+  deliverableId: uuid("deliverable_id"),
   title: text("title").notNull(),
   description: text("description").notNull().default(""),
   preparation: text("preparation").notNull().default(""),

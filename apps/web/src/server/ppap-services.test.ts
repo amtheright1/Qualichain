@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { hashPassword } from "@qualichain/auth";
 import { ensureApqpDemoTemplate } from "@qualichain/db/apqp-template";
 import type { Database } from "@qualichain/db/client";
@@ -17,6 +20,7 @@ import {
   msaInstruments,
   msaRuleSets,
   msaStudies,
+  msaStudyReviews,
   ppapClientProfiles,
   ppapElementRequirements,
   ppapLevelRules,
@@ -34,13 +38,15 @@ import {
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { and, eq } from "drizzle-orm";
+import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createProjectFromTemplate, listApqpTemplates } from "./apqp-services";
+import { removeAttachmentBytes, saveAttachmentBytes } from "./attachment-storage";
 import { createPlanPhaseProfile } from "./control-plan-services";
 import { attachIndustrialRevision } from "./industrial-reference";
 import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
-import { exportSignedPpap } from "./ppap-export";
+import { archiveSignedPpap, exportSignedPpap } from "./ppap-export";
 import {
   assemblePpapSubmission,
   createPpapProfile,
@@ -364,11 +370,11 @@ async function fixture(slug: string): Promise<Fixture> {
     tenantId,
     code: "MSA-RULE-PPAP",
     version: 1,
-    provenance: "DÉMO — non normative",
-    validated: false,
+    provenance: "Politique synthétique réservée au scénario de recette",
+    validated: true,
     ndcFactor: 1,
-    maxPercentRr: null,
-    minKappa: null,
+    maxPercentRr: 50,
+    minKappa: 0.8,
     allowDerogation: false,
     createdByUserId: qualityId,
   });
@@ -382,7 +388,14 @@ async function fixture(slug: string): Promise<Fixture> {
     inputs: { demo: true },
     result: { demo: true },
     acceptable: true,
-    createdByUserId: qualityId,
+    createdByUserId: adminId,
+  });
+  await db.insert(msaStudyReviews).values({
+    studyId: msaStudyId,
+    tenantId,
+    decision: "approved",
+    reviewerId: qualityId,
+    comment: "Revue fictive",
   });
   await db.insert(spcCapabilityStudies).values({
     id: spcStudyId,
@@ -602,6 +615,36 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
       }),
     ).rejects.toThrow("ppap_required_items_incomplete");
 
+    const [approvedStudy] = await db
+      .select()
+      .from(msaStudies)
+      .where(eq(msaStudies.id, f.msaStudyId));
+    if (!approvedStudy) throw new Error("Missing MSA fixture");
+    const pendingId = randomUUID();
+    await db
+      .insert(msaStudies)
+      .values({ ...approvedStudy, id: pendingId, createdAt: new Date(Date.now() + 1000) });
+    const awaitingReview = await createPpapSubmission(db, f.quality, {
+      projectId: f.projectId,
+      productRevisionId: f.revisionId,
+      profileId: f.profileId,
+      level: 3,
+      code: "PPAP-PENDING-MSA",
+    });
+    const pending = await getPpapSubmission(db, f.quality, awaitingReview.id);
+    expect(pending.items.find((item) => item.sourceEntityId === pendingId)).toMatchObject({
+      required: true,
+      status: "draft",
+    });
+    await expect(
+      signPpapPsw(db, f.quality, {
+        submissionId: awaitingReview.id,
+        statement: "DÉMO",
+        signatureIntent: "DÉMO",
+        confirmed: true,
+      }),
+    ).rejects.toMatchObject({ code: "ppap_required_items_incomplete" });
+
     const ready = await createPpapSubmission(db, f.quality, {
       projectId: f.projectId,
       productRevisionId: f.revisionId,
@@ -627,6 +670,7 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
       demo: true,
     });
     expect(signed.normative).toBe(false);
+    expect(signed.industrialAdmissibility).toBe("not_assessed");
     const pswItem = signed.items.find((item) => item.requirementCode === "psw");
     expect(pswItem).toMatchObject({ status: "available", sourceEntityId: signed.psw?.id });
     await expect(exportSignedPpap(db, f.otherTenant, ready.id, "xlsx", "en")).rejects.toMatchObject(
@@ -922,13 +966,44 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     ).toMatchObject({ status: "available", sourceEntityId: file.id, sourceVersion: "v1" });
     await setPpapManualAttachment(db, f.quality, { ...input, attachmentId: null });
     expect((await getPpapSubmission(db, f.quality, created.id)).submission.status).toBe("draft");
-    await setPpapManualAttachment(db, f.quality, input);
-    await signPpapPsw(db, f.quality, {
-      submissionId: created.id,
-      statement: "DÉMO",
-      signatureIntent: "DÉMO",
-      confirmed: true,
-    });
+    const testDir = await mkdtemp(path.join(tmpdir(), "qualichain-ppap-"));
+    vi.stubEnv("ATTACHMENT_STORAGE_DIR", testDir);
+    const document = Buffer.from("Résultats fictifs de la révision A.");
+    const attachedId = randomUUID();
+    const stored = await saveAttachmentBytes(f.tenantId, attachedId, document);
+    try {
+      await db.insert(attachments).values({
+        ...file,
+        ...stored,
+        id: attachedId,
+        logicalName: "recette.txt",
+        originalName: "recette.txt",
+        mimeType: "text/plain",
+        sizeBytes: document.length,
+      });
+      await setPpapManualAttachment(db, f.quality, { ...input, attachmentId: attachedId });
+      await signPpapPsw(db, f.quality, {
+        submissionId: created.id,
+        statement: "DÉMO",
+        signatureIntent: "DÉMO",
+        confirmed: true,
+      });
+      await expect(archiveSignedPpap(db, f.otherTenant, created.id, "fr")).rejects.toMatchObject({
+        status: 404,
+      });
+      const archive = await JSZip.loadAsync(
+        await archiveSignedPpap(db, f.quality, created.id, "fr"),
+      );
+      const entry = `pieces/${attachedId}-recette.txt`;
+      expect(await archive.file(entry)?.async("nodebuffer")).toEqual(document);
+      expect(await archive.file("manifest.json")?.async("string")).toContain(stored.sha256);
+      expect(await archive.file("manifest.json")?.async("string")).toContain("not_assessed");
+      expect(archive.file("dossier.pdf")).not.toBeNull();
+      expect(archive.file("dossier.xlsx")).not.toBeNull();
+    } finally {
+      await removeAttachmentBytes(f.tenantId, stored.storageKey);
+      vi.unstubAllEnvs();
+    }
     await expect(
       setPpapManualAttachment(db, f.quality, { ...input, attachmentId: null }),
     ).rejects.toMatchObject({ code: "ppap_submission_signed_immutable" });

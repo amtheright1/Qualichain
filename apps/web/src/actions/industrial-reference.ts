@@ -188,15 +188,24 @@ export async function industrialAction(
         const preliminaryApprovers = [values.preliminaryFirst, values.preliminarySecond].filter(
           (item): item is string => Boolean(item),
         );
-        const task = await saveIndustrialTask(db, actor, { ...values, preliminaryApprovers });
+        const deliverableId = data.has("deliverableId")
+          ? (values.deliverableId ?? null)
+          : undefined;
+        const task = await saveIndustrialTask(db, actor, {
+          ...values,
+          preliminaryApprovers,
+          deliverableId,
+        });
         revalidatePath("/my-work");
         revalidatePath(`/my-work/${task.projectId}`);
+        revalidatePath(`/apqp/projects/${task.projectId}`);
         return { success: "saved" };
       }
       case "workDecision": {
         const task = await decideIndustrialTask(db, actor, values);
         revalidatePath("/my-work");
         revalidatePath(`/my-work/${task.projectId}`);
+        revalidatePath(`/apqp/projects/${task.projectId}`);
         return { success: "saved" };
       }
       case "unitCreate":

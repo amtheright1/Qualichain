@@ -16,6 +16,7 @@
     "@qualichain/validation": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
+    "jszip": "3.10.2",
     "next": "^16.5.1",
     "nodemailer": "^10.6.6",
     "pdf-lib": "^1.17.1",

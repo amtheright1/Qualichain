@@ -22,7 +22,9 @@ import {
   calculateVariableRr,
 } from "@qualichain/quality";
 import { eq } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import {
   addCalibration,
   assessInstrumentForSpc,
@@ -31,6 +33,8 @@ import {
   grantInstrumentDerogation,
   recordMsaStudy,
 } from "./msa-services";
+import { exportMsaStudy } from "./msa-study-report";
+import { reviewMsaStudy } from "./msa-study-services";
 import type { Actor } from "./services";
 
 // DÉMO — non normatives : données arithmétiques, aucune limite qualité validée.
@@ -365,6 +369,100 @@ describe("MSA incrément 9", () => {
         })
       ).allowed,
     ).toBe(false);
+  });
+
+  it("attributes independent MSA reviews, blocks rejected evidence and exports the frozen study", async () => {
+    const { db } = testDb;
+    if (!engineer.siteId) throw new Error("Missing metrology site");
+    const instrument = await createInstrument(db, admin, {
+      code: "QC-REVIEW",
+      name: "Review gauge",
+      siteId: engineer.siteId,
+      resolution: 0.01,
+      unit: "mm",
+    });
+    const day = (offset: number) =>
+      new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    await addCalibration(db, admin, {
+      instrumentId: instrument.id,
+      performedAt: day(-1),
+      dueAt: day(30),
+      passed: true,
+      certificate: "Fixture",
+    });
+    const rules = await createMsaRuleSet(db, admin, {
+      code: "QC-REVIEW",
+      version: 1,
+      validated: true,
+      provenance: "Synthetic policy for independent review",
+      ndcFactor: 1.41,
+      maxPercentRr: 50,
+      minKappa: 0.8,
+    });
+    const input = {
+      instrumentId: instrument.id,
+      characteristicId,
+      ruleSetId: rules.id,
+      kind: "attribute" as const,
+      observations: [
+        { part: "A", appraiser: "X", trial: 1, reference: "OK", result: "OK" },
+        { part: "B", appraiser: "X", trial: 1, reference: "KO", result: "KO" },
+      ],
+    };
+    const self = await recordMsaStudy(db, engineer, input);
+    await expect(
+      reviewMsaStudy(db, engineer, {
+        id: self.id,
+        decision: "approved",
+        comment: "Self approval",
+        confirmed: true,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    const created = await recordMsaStudy(db, admin, input);
+    const review = {
+      id: created.id,
+      decision: "rejected",
+      comment: "Échantillonnage à reprendre.",
+      confirmed: true,
+    };
+    expect(
+      (
+        await assessInstrumentForSpc(db, engineer, {
+          instrumentId: instrument.id,
+          characteristicId,
+          at: new Date(),
+        })
+      ).allowed,
+    ).toBe(true);
+    await expect(reviewMsaStudy(db, otherTenant, review)).rejects.toMatchObject({ status: 404 });
+    const rejected = await reviewMsaStudy(db, engineer, review);
+    expect(rejected).toMatchObject({ studyId: created.id, reviewerId: engineer.userId });
+    expect(
+      (
+        await assessInstrumentForSpc(db, engineer, {
+          instrumentId: instrument.id,
+          characteristicId,
+          at: new Date(),
+        })
+      ).allowed,
+    ).toBe(false);
+    await expect(
+      reviewMsaStudy(db, engineer, { ...review, decision: "approved" }),
+    ).rejects.toMatchObject({ code: "msa_review_recorded" });
+    const replacement = await recordMsaStudy(db, admin, input);
+    expect(
+      await reviewMsaStudy(db, engineer, { ...review, id: replacement.id, decision: "approved" }),
+    ).toMatchObject({ decision: "approved" });
+    const pdf = await exportMsaStudy(db, engineer, replacement.id, "pdf", "fr");
+    expect((await PDFDocument.load(pdf)).getTitle()).toBe("QualiChain · Rapport d’étude MSA");
+    const xlsx = await exportMsaStudy(db, engineer, replacement.id, "xlsx", "en");
+    const rows = (await readIndustrialSpreadsheet("msa-report.xlsx", xlsx)).rows.map(
+      (row) => row.values,
+    );
+    expect(rows).toContainEqual(["MSA study report", "Quality review", "Approved"]);
+    await expect(
+      exportMsaStudy(db, otherTenant, replacement.id, "xlsx", "en"),
+    ).rejects.toMatchObject({ status: 404 });
   });
 
   it("n'autorise une dérogation qu'avec une politique configurée et un administrateur, puis expire", async () => {

@@ -137,4 +137,12 @@ Vitest · 183 tests réussis dans 44 fichiers. TypeScript sur tous les workspace
 - Le SPC importe les mesures et comptages CSV sous la même porte métrologique que la saisie. Les identifiants de ligne garantissent la reprise sans duplication. Un lot avec une ligne refusée reste sans écritures. Les cartes de dispersion appliquent les règles de dépassement de limites configurées et conservent les mesures exactes du sous-groupe. L’histogramme fige les fréquences sur l’échantillon de capabilité, exportable en PDF et Excel avec ses limites de spécification.
 - Vingt et un tests ciblés APQP, SPC, PDS et cartes attributaires réussis. Ils couvrent les permissions, les limites de casier d’histogramme, la lecture des exports et les refus. Le contrôle TypeScript web a réussi.
 
-**Prochaine action** · Valider les rapports MSA et PDS et le refus métrologique remanié pour une étude rejetée.
+## Clôture web · Revue MSA, rapports PDS, planning et dossier PPAP
+
+- 0047 consigne la décision qualité MSA en écriture unique avec séparation auteur et relecteur. Le rejet bloque la porte métrologique à compter de sa décision. Les rapports MSA distinguent le résultat selon seuil et la décision de revue. Le parc liste les échéances à trente jours et les étalonnages en anomalie.
+- Les PDF et classeurs PDS contiennent les opérations, limites, preuves et écarts. Les exports restent des copies de travail et D-14 demeure verrouillé.
+- 0048 permet de relier une tâche à un livrable du même projet. Le planning affiche la tâche, l’échéance et l’état sous les mêmes restrictions que « Mon travail ».
+- Le dossier PPAP signé propose une archive avec ses fichiers binaires, leurs empreintes, le manifeste et les exports. L’absence de revue d’une étude MSA obligatoire empêche la signature. Le dossier indique que l’admissibilité industrielle reste à évaluer.
+- La reprise a validé les cinq suites ciblées sur la base fraîche et la restauration historique. Le jeu `.data/mega-02-prod-verifie` a été créé avec une MSA revue par un compte distinct.
+
+**Prochaine action** · Vérifier les formats et les nouveaux parcours dans Edge, puis terminer les écarts transversaux encore ouverts dans la matrice.

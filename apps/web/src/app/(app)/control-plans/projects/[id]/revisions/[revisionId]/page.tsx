@@ -141,9 +141,23 @@ export default async function ControlPlanRevisionPage({
         title={`${detail.plan.code} — ${detail.plan.name} · v${detail.revision.version}`}
         subtitle={`${translateDynamic(locale, `controlPlan.phase.${detail.phase?.phaseCode}`)} · ${t(`controlPlan.${detail.revision.status}`)}`}
         actions={
-          <Link href={`/control-plans/projects/${id}`} className="btn btn-secondary">
-            {t("controlPlan.back")}
-          </Link>
+          <div className="inline-actions">
+            <Link href={`/control-plans/projects/${id}`} className="btn btn-secondary">
+              {t("controlPlan.back")}
+            </Link>
+            <a
+              href={`/api/control-plan-report/${revisionId}?format=pdf`}
+              className="btn btn-secondary"
+            >
+              PDF
+            </a>
+            <a
+              href={`/api/control-plan-report/${revisionId}?format=xlsx`}
+              className="btn btn-secondary"
+            >
+              Excel
+            </a>
+          </div>
         }
       />
       <Card title={t("controlPlan.provenance")}>

@@ -6,6 +6,7 @@ import {
   msaInstruments,
   msaRuleSets,
   msaStudies,
+  msaStudyReviews,
   productRevisions,
   projects,
   sites,
@@ -476,9 +477,17 @@ export async function assessInstrumentForSpc(
     .limit(1);
   if (!calibration?.passed || calibration.dueAt <= today) reasons.push("calibration_invalid");
   const studies = await db
-    .select({ study: msaStudies, rules: msaRuleSets })
+    .select({ study: msaStudies, rules: msaRuleSets, review: msaStudyReviews })
     .from(msaStudies)
     .innerJoin(msaRuleSets, eq(msaStudies.ruleSetId, msaRuleSets.id))
+    .leftJoin(
+      msaStudyReviews,
+      and(
+        eq(msaStudyReviews.tenantId, actor.tenantId),
+        eq(msaStudyReviews.studyId, msaStudies.id),
+        lte(msaStudyReviews.decidedAt, input.at),
+      ),
+    )
     .where(
       and(
         eq(msaStudies.tenantId, actor.tenantId),
@@ -492,7 +501,12 @@ export async function assessInstrumentForSpc(
   const latest = studies.find(
     ({ study }) => study.characteristicId === (input.characteristicId ?? null),
   );
-  if (!latest?.rules.validated || latest.study.acceptable !== true || !input.characteristicId)
+  if (
+    !latest?.rules.validated ||
+    latest.study.acceptable !== true ||
+    latest.review?.decision === "rejected" ||
+    !input.characteristicId
+  )
     reasons.push("msa_unverified");
   const [derogation] = await db
     .select({ grant: msaDerogations, rules: msaRuleSets })
@@ -511,6 +525,7 @@ export async function assessInstrumentForSpc(
   const exception =
     reasons.length > 0 &&
     !reasons.includes("instrument_withdrawn") &&
+    latest?.review?.decision !== "rejected" &&
     !!derogation &&
     derogation.grant.expiresAt > input.at &&
     derogation.rules.validated &&

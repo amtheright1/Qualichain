@@ -7,7 +7,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
 | APQP-01 | M | Opérationnel sur le web | Charger et recetter les contenus client autorisés | Créer un projet depuis une version figée et conserver sa provenance | `apqp-services.test.ts`, création concurrente d’une version et projet conservant son modèle initial |
-| APQP-02 | M | Partiel | Inclure les tâches de l’espace « Mon travail » dans les dépendances | Afficher les phases et l’effet d’une échéance avec un chemin de dépendances valide | `apqp-services.test.ts`, phases, échéances, dépendances interlivrables, refus des cycles concurrents |
+| APQP-02 | M | Partiel | Permettre des dépendances directes entre tâches, en plus des dépendances entre livrables | Afficher les phases et l’effet d’une échéance avec un chemin de dépendances valide | `apqp-services.test.ts`, `industrial-work.test.ts`, tâches rattachées au livrable et visibles dans le planning selon les droits |
 | APQP-03 | M | Partiel | Affecter et suivre séparément les réserves après une décision conditionnelle | Décision signée et auditée avec checklist figée, blocage après Stop | CA-04/09, `apqp-services.test.ts`, checklist issue des livrables configurés dans le modèle |
 | APQP-04 | M | Partiel | Propager la classe, le symbole et l’exigence client dans tous les usages | La même caractéristique exacte circule entre les modules | CA-02, `industrial-reference.test.ts`, recette Edge APQP au lot précédent |
 | APQP-05 | S | Opérationnel | Valider les grilles de risque de l’entreprise | Risques et métriques du seul périmètre accessible | `apqp-risk-services.test.ts` |
@@ -31,7 +31,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 | --- | --- | --- | --- | --- | --- |
 | PDS-01 | M | Opérationnel | Recette utilisateur | Contrôles explicites d’une PFMEA approuvée repris avec leurs identifiants | CA-03, `control-plan-services.test.ts` |
 | PDS-02 | M | Opérationnel sur brouillon | Recette des critères client | Respecter les quatre phases et leur ordre configuré, avec preuve par critère | `control-plan-services.test.ts`, D-13 |
-| PDS-03 | M | Partiel | Workflow de libération avec contrôle exhaustif des champs | Signaler l’incomplétude et l’empêcher à la transition applicable | CA-03, `control-plan-services.test.ts` |
+| PDS-03 | M | Partiel | Revue formelle de libération web avant validation mobile D-14 | Signaler l’incomplétude et l’empêcher à la transition applicable | CA-03, `control-plan-services.test.ts`, export PDF/XLSX de travail avec provenance et écarts |
 | PDS-04 | M | Partiel | Valider les règles d’interprétation client et couvrir les caractéristiques des projets réutilisateurs | Prouver MSA et étalonnage exacts et rendre la capabilité exploratoire à limites exactes | CA-05, `control-plan-services.test.ts` |
 | PDS-05 | M | Verrou D-14 | Validation intégrée sur appareil | Publier les seuls contrôles validés au poste autorisé après contrôle de toutes les preuves | CA-06, `control-plan-services.test.ts`, paquet JSON de travail par poste et contrat de publication fermé |
 
@@ -39,10 +39,10 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
-| MSA-01 | M | Partiel | Alertes d’échéance et rapports | Tracer la résolution, le certificat et l’échéance d’un instrument, puis signaler la date limite | CA-05/09, `msa-services.test.ts` |
-| MSA-02 | M | Partiel | Graphiques et rapport, seuils client | Faire concorder ANOVA et moyenne-étendue avec des données de référence indépendantes | `msa-reference.test.ts`, `msa-services.test.ts` |
+| MSA-01 | M | Opérationnel sur le web | Recetter les échéances et les certificats du client | Tracer la résolution, le certificat et l’échéance d’un instrument, puis signaler la date limite | CA-05/09, `msa-services.test.ts`, alertes d’échéance dans le parc |
+| MSA-02 | M | Partiel | Assistant de plan d’étude et grille de saisie des mesures | Faire concorder ANOVA et moyenne-étendue avec des données de référence indépendantes | `msa-reference.test.ts`, `msa-services.test.ts`, rapport et graphique des composantes de variance, revue indépendante |
 | MSA-03 | M | Opérationnel | Seuil client et recette utilisateur | Reproduire la matrice de confusion, l’accord et le kappa, y compris le cas indéfini | `msa-reference.test.ts` |
-| MSA-04 | S | Partiel | Afficher graphiques et rapports exploratoires | Vérifier biais, pente et dérive sur résultats indépendants | `msa-reference.test.ts` |
+| MSA-04 | S | Opérationnel en exploration | Valider les données de référence client | Vérifier biais, pente et dérive sur résultats indépendants | `msa-reference.test.ts`, `msa-services.test.ts`, détail et rapports exploratoires |
 | MSA-05 | M | Opérationnel | Valider règles et dérogations du client | Refuser l’ingestion SPC si un instrument échoue à la règle applicable | CA-05, `spc-services.test.ts` |
 
 ## SPC
@@ -60,7 +60,7 @@ Les 56 exigences utilisent les identifiants et priorités du [cahier des charges
 
 | ID | Priorité | État | Reste à livrer ou valider | Acceptation | Preuve disponible |
 | --- | --- | --- | --- | --- | --- |
-| PPAP-01 | M | Partiel | Livrer les pièces binaires en un seul dossier exporté | Les preuves automatiques et manuelles correspondent à la révision, au projet et au site | CA-08, `ppap-services.test.ts`, catalogue, justificatif manuel figé et dossier signé exporté avec index probant des pièces |
+| PPAP-01 | M | Opérationnel pour le dossier applicatif | Recetter les profils et preuves autorisés du client | Les preuves automatiques et manuelles correspondent à la révision, au projet et au site | CA-08, `ppap-services.test.ts`, archive PDF/XLSX, manifeste et pièces binaires exactes, refus d’une MSA obligatoire sans revue |
 | PPAP-02 | M | Partiel | Exploiter les exigences exactes du client et valider ses matrices | Un niveau applique exclusivement la matrice versionnée choisie | CA-08, `ppap-services.test.ts` |
 | PPAP-03 | M | Opérationnel dans l’application | Modèle d’export client autorisé | Signer un dossier complet et figer le PSW et ses preuves | CA-04/08/09, `ppap-services.test.ts` |
 | PPAP-04 | S | Dépendance client | Obtenir les modèles EN9102 autorisés | Produire les trois formulaires avec la bonne caractéristique | `ppap-increment16.test.ts`, FAI générique |

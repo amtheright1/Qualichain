@@ -7,6 +7,7 @@ import {
   fmeas,
   msaInstruments,
   msaStudies,
+  msaStudyReviews,
   type PpapItemStatus,
   type PpapSourceKind,
   type PpapSubmissionStatus,
@@ -609,7 +610,7 @@ async function resolveSource(
     case "msa_study": {
       if (!context.siteId) return missing(element.sourceKind, "Aucun site associé au projet.");
       const [row] = await db
-        .select({ study: msaStudies, instrument: msaInstruments })
+        .select({ study: msaStudies, instrument: msaInstruments, review: msaStudyReviews })
         .from(msaStudies)
         .innerJoin(
           characteristics,
@@ -626,6 +627,13 @@ async function resolveSource(
             eq(msaInstruments.siteId, context.siteId),
           ),
         )
+        .leftJoin(
+          msaStudyReviews,
+          and(
+            eq(msaStudyReviews.tenantId, actor.tenantId),
+            eq(msaStudyReviews.studyId, msaStudies.id),
+          ),
+        )
         .where(
           and(
             eq(msaStudies.tenantId, actor.tenantId),
@@ -637,19 +645,23 @@ async function resolveSource(
       if (!row) return missing(element.sourceKind, "Aucune étude MSA liée à la révision.");
       return {
         status:
-          row.study.acceptable === true
-            ? "available"
-            : row.study.acceptable === false
-              ? "rejected"
+          row.review?.decision === "rejected" || row.study.acceptable === false
+            ? "rejected"
+            : row.study.acceptable === true && row.review?.decision === "approved"
+              ? "available"
               : "draft",
         sourceKind: element.sourceKind,
         sourceEntityId: row.study.id,
         sourceVersion: row.study.kind,
         sourceLabel: `${row.instrument?.code ?? "Instrument"} · ${row.study.kind}`,
         note:
-          row.study.acceptable === null
-            ? "Conclusion MSA non validée (aucun seuil client validé)."
-            : null,
+          row.review?.decision === "rejected"
+            ? "Étude rejetée durant la revue qualité."
+            : row.study.acceptable === null
+              ? "Conclusion MSA non validée (aucun seuil client validé)."
+              : row.study.acceptable === true && !row.review
+                ? "Étude conforme aux seuils, en attente de revue qualité."
+                : null,
       };
     }
 
@@ -1107,6 +1119,7 @@ export async function getPpapSubmission(db: DbExecutor, actor: Actor, submission
   return {
     submission: access.submission,
     siteId: access.project.siteId,
+    industrialAdmissibility: "not_assessed" as const,
     profile: access.profile,
     levelRule: access.levelRule,
     revision: revision ?? null,

@@ -99,11 +99,19 @@ export default async function PpapSubmissionPage({
         }
       />
       <Alert tone="warning" title={t("ppap.demoTitle")}>
-        {t("ppap.demoNotice")}
+        {t("ppap.demoNotice")}{" "}
+        {locale === "fr"
+          ? "Admissibilité industrielle non évaluée."
+          : "Industrial admissibility not assessed."}
       </Alert>
       <div className="inline-actions">
         {submission.psw && submission.submission.status === "psw_signed" && (
           <>
+            <a href={`/api/ppap/dossiers/${submissionId}?format=zip`} className="btn btn-secondary">
+              {locale === "fr"
+                ? "Télécharger le dossier et ses pièces"
+                : "Download dossier and attachments"}
+            </a>
             <a href={`/api/ppap/dossiers/${submissionId}?format=pdf`} className="btn btn-secondary">
               {locale === "fr" ? "Télécharger le dossier en PDF" : "Download dossier as PDF"}
             </a>

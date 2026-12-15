@@ -79,7 +79,10 @@ async function eligibleTeam(
 }
 
 async function taskEvent(db: DbExecutor, actor: Actor, task: Task, decision: string, reason = "") {
-  const contentHash = createHash("sha256").update(JSON.stringify(task)).digest("hex");
+  const { deliverableId, ...legacyTask } = task;
+  const contentHash = createHash("sha256")
+    .update(JSON.stringify(deliverableId ? { ...legacyTask, deliverableId } : legacyTask))
+    .digest("hex");
   const entityId = task.id;
   await db.insert(industrialTaskEvents).values({
     id: randomUUID(),
@@ -99,6 +102,7 @@ async function taskEvent(db: DbExecutor, actor: Actor, task: Task, decision: str
     entityId,
     metadata: {
       projectId: task.projectId,
+      ...(deliverableId ? { deliverableId } : {}),
       revision: task.revision,
       status: task.status,
       contentHash,
@@ -118,11 +122,24 @@ export async function listIndustrialTaskCandidates(
 
 export async function saveIndustrialTask(db: DbExecutor, actor: Actor, raw: unknown) {
   activeIndustrialUser(actor);
-  const { id, expectedRevision, projectId, dueOn, verifierId, ...fields } =
+  const { id, expectedRevision, projectId, dueOn, verifierId, deliverableId, ...fields } =
     industrialTaskSchema.parse(raw);
   return db.transaction(async (tx) => {
     const project = await assertProjectManage(tx, actor, projectId);
     if (project.status !== "active") throw new ServiceError("industrial_task_conflict", 409);
+    if (deliverableId) {
+      const [deliverable] = await tx
+        .select({ id: projectDeliverables.id })
+        .from(projectDeliverables)
+        .where(
+          and(
+            eq(projectDeliverables.tenantId, actor.tenantId),
+            eq(projectDeliverables.projectId, project.id),
+            eq(projectDeliverables.id, deliverableId),
+          ),
+        );
+      if (!deliverable) throw new ServiceError("industrial_task_deliverable", 404);
+    }
     const eligible = await eligibleTeam(tx, actor, project);
     if (
       [
@@ -133,7 +150,12 @@ export async function saveIndustrialTask(db: DbExecutor, actor: Actor, raw: unkn
       ].some((userId) => !eligible.some((candidate) => candidate.id === userId))
     )
       throw new ServiceError("industrial_task_member", 403);
-    const values = { ...fields, dueOn: dueOn ?? null, verifierId: verifierId ?? null };
+    const values = {
+      ...fields,
+      dueOn: dueOn ?? null,
+      verifierId: verifierId ?? null,
+      deliverableId,
+    };
     const [task] =
       id && expectedRevision
         ? await tx
@@ -165,6 +187,47 @@ export async function saveIndustrialTask(db: DbExecutor, actor: Actor, raw: unkn
     await taskEvent(tx, actor, task, id ? "edited" : "assigned");
     return task;
   });
+}
+
+function assignedTaskTo(userId: string) {
+  return or(
+    eq(industrialTasks.assigneeId, userId),
+    eq(industrialTasks.verifierId, userId),
+    eq(industrialTasks.approverId, userId),
+    sql`${userId}::uuid = ANY(${industrialTasks.preliminaryApprovers})`,
+  );
+}
+
+export async function listLinkedPlanningTasks(db: DbExecutor, actor: Actor, projectId: string) {
+  activeIndustrialUser(actor);
+  const project = await assertProjectRead(db, actor, projectId);
+  const manage = project.status === "active" && (await canManageApqpProject(db, actor, project));
+  return db
+    .select({
+      id: industrialTasks.id,
+      title: industrialTasks.title,
+      status: industrialTasks.status,
+      dueOn: industrialTasks.dueOn,
+      deliverableId: projectDeliverables.id,
+      deliverable: projectDeliverables.title,
+    })
+    .from(industrialTasks)
+    .innerJoin(
+      projectDeliverables,
+      and(
+        eq(projectDeliverables.tenantId, actor.tenantId),
+        eq(projectDeliverables.projectId, project.id),
+        eq(projectDeliverables.id, industrialTasks.deliverableId),
+      ),
+    )
+    .where(
+      and(
+        eq(industrialTasks.tenantId, actor.tenantId),
+        eq(industrialTasks.projectId, project.id),
+        manage ? undefined : assignedTaskTo(actor.userId),
+      ),
+    )
+    .orderBy(asc(industrialTasks.dueOn), asc(industrialTasks.title));
 }
 
 export function industrialTaskChoices(task: Task, userId: string, canManage: boolean) {
@@ -236,7 +299,7 @@ export async function getIndustrialProjectWork(db: DbExecutor, actor: Actor, pro
   activeIndustrialUser(actor);
   const project = await assertProjectRead(db, actor, projectId);
   const canManage = project.status === "active" && (await canManageApqpProject(db, actor, project));
-  const [tasks, team] = await Promise.all([
+  const [tasks, team, deliverables] = await Promise.all([
     db
       .select()
       .from(industrialTasks)
@@ -244,18 +307,27 @@ export async function getIndustrialProjectWork(db: DbExecutor, actor: Actor, pro
         and(
           eq(industrialTasks.tenantId, actor.tenantId),
           eq(industrialTasks.projectId, projectId),
-          canManage
-            ? undefined
-            : or(
-                eq(industrialTasks.assigneeId, actor.userId),
-                eq(industrialTasks.verifierId, actor.userId),
-                eq(industrialTasks.approverId, actor.userId),
-                sql`${actor.userId}::uuid = ANY(${industrialTasks.preliminaryApprovers})`,
-              ),
+          canManage ? undefined : assignedTaskTo(actor.userId),
         ),
       )
       .orderBy(asc(industrialTasks.dueOn), asc(industrialTasks.title)),
     canManage ? eligibleTeam(db, actor, project) : [],
+    canManage
+      ? db
+          .select({
+            id: projectDeliverables.id,
+            code: projectDeliverables.code,
+            title: projectDeliverables.title,
+          })
+          .from(projectDeliverables)
+          .where(
+            and(
+              eq(projectDeliverables.tenantId, actor.tenantId),
+              eq(projectDeliverables.projectId, project.id),
+            ),
+          )
+          .orderBy(asc(projectDeliverables.code))
+      : [],
   ]);
   const events = tasks.length
     ? await db
@@ -273,7 +345,7 @@ export async function getIndustrialProjectWork(db: DbExecutor, actor: Actor, pro
         )
         .orderBy(desc(industrialTaskEvents.revision))
     : [];
-  return { project, tasks, team, events, canManage };
+  return { project, tasks, team, events, canManage, deliverables };
 }
 
 export async function listIndustrialWork(db: DbExecutor, actor: Actor) {
@@ -292,12 +364,7 @@ export async function listIndustrialWork(db: DbExecutor, actor: Actor) {
             and(
               eq(industrialTasks.tenantId, actor.tenantId),
               inArray(industrialTasks.projectId, projectIds),
-              or(
-                eq(industrialTasks.assigneeId, actor.userId),
-                eq(industrialTasks.verifierId, actor.userId),
-                eq(industrialTasks.approverId, actor.userId),
-                sql`${actor.userId}::uuid = ANY(${industrialTasks.preliminaryApprovers})`,
-              ),
+              assignedTaskTo(actor.userId),
             ),
           )
           .orderBy(asc(industrialTasks.dueOn))

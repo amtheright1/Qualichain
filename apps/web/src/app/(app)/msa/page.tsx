@@ -104,6 +104,28 @@ export default async function MsaPage() {
           hint={t("msa.attentionHint")}
         />
       </div>
+      {attention.length > 0 && (
+        <Card
+          title={locale === "fr" ? "Étalonnages à surveiller" : "Calibrations requiring attention"}
+        >
+          <ul className="reference-list">
+            {attention.map((instrument) => (
+              <li key={instrument.id}>
+                <Link href={`/msa/instruments/${instrument.id}`}>
+                  {instrument.code} · {instrument.name}
+                </Link>
+                {" · "}
+                {instrument.calibrationStatus === "current"
+                  ? locale === "fr"
+                    ? "Échéance dans les 30 jours"
+                    : "Due within 30 days"
+                  : translateDynamic(locale, `msa.calibration.${instrument.calibrationStatus}`)}
+                {instrument.calibrationDueAt && ` · ${instrument.calibrationDueAt}`}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card title={t("msa.fleet")} description={t("msa.fleetHelp")}>
         {instruments.length ? (
           <div className="table-wrap">

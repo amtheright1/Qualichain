@@ -22,6 +22,7 @@ import {
 } from "../src/server/fmea-services";
 import { transitionFmea } from "../src/server/fmea-workflow";
 import { addCalibration, createMsaRuleSet, recordMsaStudy } from "../src/server/msa-services";
+import { reviewMsaStudy } from "../src/server/msa-study-services";
 import {
   createPpapProfile,
   createPpapSubmission,
@@ -182,6 +183,12 @@ export async function createProductionRecipeChain(
       { part: "A", appraiser: "X", trial: 1, reference: "OK", result: "OK" },
       { part: "B", appraiser: "X", trial: 1, reference: "KO", result: "KO" },
     ],
+  });
+  await reviewMsaStudy(db, quality, {
+    id: study.id,
+    decision: "approved",
+    comment: "Étude fictive vérifiée",
+    confirmed: true,
   });
   await verifyControlPlanLine(db, admin, {
     revisionId: planId,

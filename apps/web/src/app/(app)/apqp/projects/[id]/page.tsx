@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import { createTranslator, getLocale, type MessageKey } from "@/lib/i18n";
+import { workLabels } from "@/lib/industrial-work-labels";
 import {
   canManageApqpProject,
   getApqpProject,
@@ -13,6 +14,7 @@ import {
 } from "@/server/apqp-services";
 import { listCoreToolProjectReferences } from "@/server/core-tool-reference";
 import { listIndustrialScopes } from "@/server/industrial-reference";
+import { listLinkedPlanningTasks } from "@/server/industrial-work";
 import { ServiceError } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import {
@@ -90,12 +92,16 @@ export default async function ApqpProjectDetailPage({
   const canManage = await canManageApqpProject(context.db, context.actor, project);
   const canInitialize = hasPermission(context.actor.role, "apqp:manage");
   const canDelegate = context.actor.role === "admin_client" && context.actor.siteId === null;
-  const [templates, assignable] = await Promise.all([
+  const [templates, assignable, planningTasks] = await Promise.all([
     canInitialize ? listApqpTemplates(context.db, context.actor) : Promise.resolve([]),
     canDelegate && project.siteId
       ? listAssignableProjectMemberships(context.db, context.actor, project.siteId)
       : Promise.resolve([]),
+    context.actor.industrialAccess === false
+      ? []
+      : listLinkedPlanningTasks(context.db, context.actor, project.id),
   ]);
+  const work = workLabels(locale);
   const templateOptions = templates.map((template) => ({
     id: template.id,
     label: `${template.name} · v${template.version}`,
@@ -297,6 +303,37 @@ export default async function ApqpProjectDetailPage({
                   );
                 })}
               </div>
+            )}
+            {planningTasks.length > 0 && (
+              <section className="stack" id="planning-tasks">
+                <h3>
+                  {locale === "fr" ? "Tâches liées aux livrables" : "Tasks linked to deliverables"}
+                </h3>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>{work.tasks}</th>
+                        <th>{work.deliverables}</th>
+                        <th>{work.due}</th>
+                        <th>{locale === "fr" ? "Statut" : "Status"}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {planningTasks.map((task) => (
+                        <tr key={task.id}>
+                          <td>
+                            <Link href={`/my-work/${id}#task-${task.id}`}>{task.title}</Link>
+                          </td>
+                          <td>{task.deliverable}</td>
+                          <td>{task.dueOn ? formatDate(locale, task.dueOn) : "—"}</td>
+                          <td>{work[task.status]}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             )}
             {deliverables.length > 0 && (
               <section className="stack">

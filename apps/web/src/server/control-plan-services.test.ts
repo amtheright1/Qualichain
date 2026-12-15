@@ -18,8 +18,10 @@ import {
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { and, eq } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createProjectFromTemplate, listApqpTemplates } from "./apqp-services";
+import { exportControlPlan } from "./control-plan-export";
 import {
   advanceControlPlanPhase,
   analyzeControlPlanImpact,
@@ -56,6 +58,7 @@ import {
   saveIndustrialRoutingOperation,
   sealIndustrialRouting,
 } from "./industrial-routing";
+import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import { addCalibration, createInstrument, createMsaRuleSet, recordMsaStudy } from "./msa-services";
 import { ensureReferenceCatalog } from "./reference-services";
 import type { Actor } from "./services";
@@ -473,6 +476,19 @@ describe("incrément 8 — PDS-01 à PDS-05, TRA-02/03 (backend)", () => {
       plan.revisionId,
       station,
     );
+    const workbook = await exportControlPlan(db, f.quality, plan.revisionId, "xlsx", "fr");
+    const workbookRows = (await readIndustrialSpreadsheet("pds.xlsx", workbook)).rows;
+    expect(workbookRows.some(({ values }) => values[1] === "MSA" && values[2] === study.id)).toBe(
+      true,
+    );
+    expect(
+      workbookRows.some(({ values }) => values[1] === "Étalonnage" && values[2] === calibration.id),
+    ).toBe(true);
+    const pdf = await exportControlPlan(db, f.quality, plan.revisionId, "pdf", "en");
+    expect((await PDFDocument.load(pdf)).getTitle()).toBe("QualiChain · Control plan");
+    await expect(
+      exportControlPlan(db, f.outsider, plan.revisionId, "pdf", "en"),
+    ).rejects.toMatchObject({ status: 403 });
     expect(packageDraft).toMatchObject({
       draft: true,
       publishable: false,

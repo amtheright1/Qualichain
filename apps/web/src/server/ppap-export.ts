@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import { attachments } from "@qualichain/db/schema";
+import { and, eq, inArray } from "drizzle-orm";
+import JSZip from "jszip";
+import { authorizeAttachmentDownload } from "./attachment-services";
+import { sanitizeOriginalName } from "./attachment-storage";
 import { writeRecordPdf } from "./industrial-catalogue-pdf";
 import { writeIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import { getPpapSubmission } from "./ppap-services";
@@ -7,7 +12,8 @@ import { type Actor, type DbExecutor, recordAudit, ServiceError } from "./servic
 const labels = {
   fr: {
     title: "Dossier PPAP signé",
-    notice: "Générique, non normatif. Signature applicative sans valeur juridique.",
+    notice:
+      "Export générique. Admissibilité industrielle non évaluée. Signature applicative sans valeur juridique.",
     dossier: "Dossier",
     revision: "Révision article",
     project: "Projet",
@@ -39,7 +45,8 @@ const labels = {
   },
   en: {
     title: "Signed PPAP dossier",
-    notice: "Generic, non-normative. Application signature without legal effect.",
+    notice:
+      "Generic export. Industrial admissibility not assessed. Application signature without legal effect.",
     dossier: "Dossier",
     revision: "Item revision",
     project: "Project",
@@ -141,6 +148,98 @@ export async function exportSignedPpap(
       projectId: submission.projectId,
       format,
       locale,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    },
+  });
+  return bytes;
+}
+
+export async function archiveSignedPpap(
+  db: DbExecutor,
+  actor: Actor,
+  id: string,
+  locale: "fr" | "en",
+) {
+  const dossier = await getPpapSubmission(db, actor, id);
+  const { submission, psw } = dossier;
+  if (submission.status !== "psw_signed" || !psw) {
+    throw new ServiceError("ppap_export_requires_signature", 409);
+  }
+  const recordedAttachments = dossier.items.flatMap((item) =>
+    item.status === "available" &&
+    (item.sourceKind === "attachment" || item.sourceKind === "manual")
+      ? (item.sourceEntityId ?? [])
+      : [],
+  );
+  const ids = [...new Set(recordedAttachments)];
+  const files = await db
+    .select({ id: attachments.id, hash: attachments.sha256, size: attachments.sizeBytes })
+    .from(attachments)
+    .where(
+      and(
+        eq(attachments.tenantId, actor.tenantId),
+        eq(attachments.projectId, submission.projectId),
+        eq(attachments.productRevisionId, submission.productRevisionId),
+        inArray(attachments.id, ids),
+      ),
+    );
+  if (files.length !== ids.length) throw new ServiceError("ppap_dossier_evidence_unavailable", 409);
+  if (files.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024)
+    throw new ServiceError("ppap_dossier_archive_limit", 409);
+  const archive = new JSZip();
+  const manifest = new Map<string, { file: string; sha256: string }>();
+  for (const file of files) {
+    const { attachment, bytes } = await authorizeAttachmentDownload(db, actor, file.id);
+    if (
+      bytes.length !== file.size ||
+      createHash("sha256").update(bytes).digest("hex") !== file.hash
+    ) {
+      throw new ServiceError("ppap_dossier_evidence_unavailable", 409);
+    }
+    const filename = sanitizeOriginalName(attachment.originalName).replace(/[\\/]/g, "_");
+    const entry = `pieces/${file.id}-${filename}`;
+    archive.file(entry, bytes);
+    manifest.set(file.id, { file: entry, sha256: file.hash });
+  }
+  archive.file("dossier.pdf", await exportSignedPpap(db, actor, id, "pdf", locale));
+  archive.file("dossier.xlsx", await exportSignedPpap(db, actor, id, "xlsx", locale));
+  archive.file(
+    "manifest.json",
+    JSON.stringify(
+      {
+        submissionId: id,
+        pswId: psw.id,
+        projectId: submission.projectId,
+        siteId: dossier.siteId,
+        industrialAdmissibility: dossier.industrialAdmissibility,
+        productRevisionId: submission.productRevisionId,
+        profileId: submission.profileId,
+        levelRuleId: submission.levelRuleId,
+        items: dossier.items.map((item) => ({
+          code: item.requirementCode,
+          required: item.required,
+          status: item.status,
+          sourceKind: item.sourceKind,
+          sourceId: item.sourceEntityId,
+          sourceVersion: item.sourceVersion,
+          sourceLabel: item.sourceLabel,
+          attachment: manifest.get(item.sourceEntityId ?? "") ?? null,
+        })),
+      },
+      null,
+      2,
+    ),
+  );
+  const bytes = await archive.generateAsync({ type: "nodebuffer", compression: "STORE" });
+  await recordAudit(db, {
+    tenantId: actor.tenantId,
+    actorUserId: actor.userId,
+    action: "ppap.dossier.archived",
+    entityType: "ppap_submission",
+    entityId: id,
+    metadata: {
+      pswId: psw.id,
+      attachments: ids,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     },
   });
