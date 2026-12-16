@@ -22,6 +22,7 @@ import { assertProjectModulePermission } from "./apqp-services";
 import { evidenceProject, scopedCharacteristic } from "./evidence-project";
 import {
   type Actor,
+  actorHasPermission,
   assertPermission,
   type DbExecutor,
   recordAudit,
@@ -144,7 +145,7 @@ export async function createInstrument(
     unit: string;
   },
 ) {
-  assertPermission(actor, "msa:manage");
+  if (!actorHasPermission(actor, "msa:manage")) assertPermission(actor, "msa:equipment");
   if (actor.siteId && actor.siteId !== input.siteId) throw new ServiceError("forbidden", 403);
   const [site] = await db
     .select({ id: sites.id })
@@ -183,7 +184,7 @@ export async function withdrawInstrument(
   instrumentId: string,
   reason: string,
 ) {
-  assertPermission(actor, "msa:manage");
+  if (!actorHasPermission(actor, "msa:manage")) assertPermission(actor, "msa:equipment");
   await accessibleInstrument(db, actor, instrumentId);
   await db.transaction(async (tx) => {
     const [updated] = await tx
@@ -219,7 +220,7 @@ export async function addCalibration(
     certificate: string;
   },
 ) {
-  assertPermission(actor, "msa:manage");
+  if (!actorHasPermission(actor, "msa:manage")) assertPermission(actor, "msa:calibrate");
   const instrument = await accessibleInstrument(db, actor, input.instrumentId);
   const performedAt = validDate(input.performedAt),
     dueAt = validDate(input.dueAt);

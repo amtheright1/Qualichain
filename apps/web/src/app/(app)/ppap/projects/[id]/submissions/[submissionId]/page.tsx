@@ -34,7 +34,9 @@ export default async function PpapSubmissionPage({
 
   const canSign = hasPermission(actor.role, "ppap:sign");
   const canManage = await canUseProjectModule(db, actor, projectId, "ppap:manage");
-  const external = canManage && submission.submission.status === "psw_signed";
+  const external =
+    submission.submission.status === "psw_signed" &&
+    (await canUseProjectModule(db, actor, projectId, "ppap:share"));
   const clients = external ? await clientInvitations(db, actor, submissionId) : [];
   const fr = locale === "fr";
   const reason: PpapField = { name: "reason", label: fr ? "Motif" : "Reason", required: true };

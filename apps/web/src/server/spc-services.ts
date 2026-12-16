@@ -79,20 +79,25 @@ async function accessibleCharacteristic(
   db: DbExecutor,
   actor: Actor,
   characteristicId: string,
-  write = false,
+  write: boolean | "quality:measure" | "quality:capability" = false,
   target?: string,
 ) {
   return scopedCharacteristic(
     db,
     actor,
     characteristicId,
-    write ? "quality:write" : "quality:read",
+    typeof write === "string" ? write : write ? "quality:write" : "quality:read",
     target,
   );
 }
 
 export async function measurementProject(db: DbExecutor, actor: Actor, characteristicId: string) {
-  const { projectId } = await accessibleCharacteristic(db, actor, characteristicId, true);
+  const { projectId } = await accessibleCharacteristic(
+    db,
+    actor,
+    characteristicId,
+    "quality:measure",
+  );
   return { id: projectId };
 }
 
@@ -304,7 +309,7 @@ export async function ingestMeasurement(
     db,
     actor,
     input.characteristicId,
-    true,
+    "quality:measure",
     input.projectId,
   );
   const instrument = await accessibleInstrument(
@@ -451,7 +456,12 @@ export async function ingestAttributeSubgroup(
     measuredAt: string | Date;
   },
 ) {
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
+  const characteristic = await accessibleCharacteristic(
+    db,
+    actor,
+    input.characteristicId,
+    "quality:measure",
+  );
   const siteId = characteristic.siteId;
   if (!siteId) throw new ServiceError("spc_site_mismatch", 400);
   const { count, sampleSize, countKind } = input;
@@ -894,7 +904,7 @@ export async function recordCapabilityStudy(
     db,
     actor,
     input.characteristicId,
-    true,
+    "quality:capability",
     input.projectId,
   );
   const instrument = await accessibleInstrument(

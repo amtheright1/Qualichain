@@ -8,6 +8,7 @@ import {
   permissionsFor,
   ROLE_LABEL_KEYS,
   type ROLES,
+  roleCapabilities,
   updatePermissionSelection,
 } from "@qualichain/domain";
 import { SITE_TYPES } from "@qualichain/validation";
@@ -20,19 +21,13 @@ import { type Locale, translateDynamic } from "@/lib/i18n/dictionaries";
 type SiteOption = { id: string; name: string; code: string };
 type RoleOption = Pick<typeof tenantRoles.$inferSelect, "id" | "name" | "scope" | "permissions">;
 
-const permissionLabels = [...PROJECT_PERMISSION_GROUPS, ORGANIZATION_PERMISSION_GROUP].flatMap(
-  ({ capabilities }) => capabilities,
-);
-
 export function PermissionPreview({ role, locale }: { role?: RoleOption; locale: Locale }) {
   if (!role) return null;
   return (
     <ul className="governance-list">
-      {permissionLabels
-        .filter(({ permission }) => role.permissions.includes(permission))
-        .map(({ permission, label }) => (
-          <li key={permission}>{label[locale === "fr" ? 0 : 1]}</li>
-        ))}
+      {roleCapabilities(role).map(({ permission, label }) => (
+        <li key={`${role.scope}:${permission}`}>{label[locale === "fr" ? 0 : 1]}</li>
+      ))}
     </ul>
   );
 }

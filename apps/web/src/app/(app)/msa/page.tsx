@@ -15,6 +15,7 @@ import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { listApqpProjects } from "@/server/apqp-services";
 import { listInstruments } from "@/server/msa-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import { MsaForm } from "./msa-form";
 
@@ -44,14 +45,14 @@ export default async function MsaPage() {
       </ul>
     </Card>
   ) : null;
-  if (!hasPermission(actor.role, "msa:read") && projects.length)
+  if (!actorHasPermission(actor, "msa:read") && projects.length)
     return (
       <>
         <PageHeader title={t("msa.title")} />
         {projectLinks}
       </>
     );
-  if (!hasPermission(actor.role, "msa:read"))
+  if (!actorHasPermission(actor, "msa:read"))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -71,7 +72,8 @@ export default async function MsaPage() {
   const sites = actor.siteId ? siteRows.filter((site) => site.id === actor.siteId) : siteRows;
   const soon = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
   const today = now.toISOString().slice(0, 10);
-  const manage = hasPermission(actor.role, "msa:manage");
+  const manage =
+    hasPermission(actor.role, "msa:manage") || actorHasPermission(actor, "msa:equipment");
   const active = instruments.filter((instrument) => instrument.status === "active");
   const siteName = (siteId: string) => sites.find((site) => site.id === siteId)?.code ?? siteId;
   const attention = active.filter(

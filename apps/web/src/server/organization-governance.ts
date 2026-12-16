@@ -425,7 +425,7 @@ export async function setOrganizationRole(
     const scope = and(
       eq(memberships.tenantId, actor.tenantId),
       eq(memberships.userId, userId),
-      eq(memberships.role, "collaborator"),
+      inArray(memberships.role, ["collaborator", "admin_client"]),
       eq(memberships.status, "active"),
       eq(memberships.scopeEnabled, true),
       isNull(memberships.siteId),

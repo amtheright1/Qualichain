@@ -143,7 +143,10 @@ export default async function ControlPlanRevisionPage({
     !(await canUseProjectModule(db, actor, id, "quality:read"));
   const canMeasure =
     detail.revision.status === "draft" &&
-    (await canUseProjectModule(db, actor, id, "quality:write"));
+    (await canUseProjectModule(db, actor, id, "quality:measure"));
+  const canCalculate =
+    detail.revision.status === "draft" &&
+    (await canUseProjectModule(db, actor, id, "quality:capability"));
   const fr = locale === "fr";
   const labels: Record<string, string> = {
     submitted: fr ? "Soumettre" : "Submit",
@@ -262,67 +265,71 @@ export default async function ControlPlanRevisionPage({
                     </a>
                   </p>
                 )}
-                {canMeasure && line.characteristicId && line.instrumentId && (
+                {(canMeasure || canCalculate) && line.characteristicId && line.instrumentId && (
                   <details>
                     <summary>
                       {fr
                         ? "Mesures et capabilité de ce projet"
                         : "Measurements and capability for this project"}
                     </summary>
-                    <SpcForm
-                      kind="measurement"
-                      label={fr ? "Enregistrer la mesure" : "Record measurement"}
-                      locale={locale}
-                      hidden={{
-                        ...base,
-                        lineId: line.id,
-                        characteristicId: line.characteristicId,
-                        instrumentId: line.instrumentId,
-                        source: "manual",
-                        clientMutationId: randomUUID(),
-                      }}
-                      fields={[
-                        {
-                          name: "value",
-                          label: fr ? "Valeur" : "Value",
-                          type: "number",
-                          step: "any",
-                          required: true,
-                        },
-                        { name: "unit", label: fr ? "Unité" : "Unit", required: true },
-                        {
-                          name: "precision",
-                          label: fr ? "Précision" : "Precision",
-                          type: "number",
-                          step: "any",
-                          required: true,
-                        },
-                        { name: "lot", label: "Lot", required: true },
-                        {
-                          name: "measuredAt",
-                          type: "datetime-local",
-                          label: fr ? "Date de mesure" : "Measurement time",
-                          required: true,
-                        },
-                      ]}
-                    />
-                    <SpcForm
-                      kind="capability"
-                      locale={locale}
-                      label={
-                        fr
-                          ? "Calculer la capabilité exploratoire"
-                          : "Calculate exploratory capability"
-                      }
-                      hidden={{
-                        projectId: id,
-                        characteristicId: line.characteristicId,
-                        instrumentId: line.instrumentId,
-                      }}
-                      fields={[
-                        { name: "d2", type: "number", step: "any", label: "d2", required: true },
-                      ]}
-                    />
+                    {canMeasure && (
+                      <SpcForm
+                        kind="measurement"
+                        label={fr ? "Enregistrer la mesure" : "Record measurement"}
+                        locale={locale}
+                        hidden={{
+                          ...base,
+                          lineId: line.id,
+                          characteristicId: line.characteristicId,
+                          instrumentId: line.instrumentId,
+                          source: "manual",
+                          clientMutationId: randomUUID(),
+                        }}
+                        fields={[
+                          {
+                            name: "value",
+                            label: fr ? "Valeur" : "Value",
+                            type: "number",
+                            step: "any",
+                            required: true,
+                          },
+                          { name: "unit", label: fr ? "Unité" : "Unit", required: true },
+                          {
+                            name: "precision",
+                            label: fr ? "Précision" : "Precision",
+                            type: "number",
+                            step: "any",
+                            required: true,
+                          },
+                          { name: "lot", label: "Lot", required: true },
+                          {
+                            name: "measuredAt",
+                            type: "datetime-local",
+                            label: fr ? "Date de mesure" : "Measurement time",
+                            required: true,
+                          },
+                        ]}
+                      />
+                    )}
+                    {canCalculate && (
+                      <SpcForm
+                        kind="capability"
+                        locale={locale}
+                        label={
+                          fr
+                            ? "Calculer la capabilité exploratoire"
+                            : "Calculate exploratory capability"
+                        }
+                        hidden={{
+                          projectId: id,
+                          characteristicId: line.characteristicId,
+                          instrumentId: line.instrumentId,
+                        }}
+                        fields={[
+                          { name: "d2", type: "number", step: "any", label: "d2", required: true },
+                        ]}
+                      />
+                    )}
                   </details>
                 )}
                 {operation && (

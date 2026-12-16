@@ -40,7 +40,7 @@ async function owner(db: DbExecutor, actor: Actor, id: string) {
     db,
     actor,
     submission.projectId,
-    "ppap:manage",
+    "ppap:share",
   );
   if (project.status !== "active" || submission.status !== "psw_signed") throw denied();
 }

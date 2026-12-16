@@ -7,6 +7,7 @@ import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/comp
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { assessInstrumentForSpc, listInstruments } from "@/server/msa-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import { listAccessibleCharacteristics } from "@/server/spc-ui";
 import { MsaForm } from "../../msa-form";
@@ -30,7 +31,7 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "msa:read"))
+  if (!actorHasPermission(actor, "msa:read"))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -208,7 +209,8 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
         ) : (
           <EmptyState title={t("msa.noCalibration")} body={t("msa.noCalibrationHelp")} />
         )}
-        {manage ? (
+        {manage ||
+        (instrument.status === "active" && actorHasPermission(actor, "msa:calibrate")) ? (
           <MsaForm
             kind="calibration"
             locale={locale}
@@ -443,7 +445,8 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
             <p>{t("msa.noDerogationPolicy")}</p>
           )
         ) : null}
-        {manage ? (
+        {manage ||
+        (instrument.status === "active" && actorHasPermission(actor, "msa:equipment")) ? (
           <MsaForm
             kind="withdraw"
             locale={locale}

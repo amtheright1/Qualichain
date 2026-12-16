@@ -328,6 +328,15 @@ export async function assertProjectModulePermission(
     if (hasLegacyAccess) return project;
   }
   if ((await scopedProjectIds(db, actor, permission, projectId)).length) return project;
+  // Existing full SPC writers retain these operations. Narrow grants never imply full write.
+  if (permission === "quality:measure" || permission === "quality:capability") {
+    if (
+      (hasPermission(actor.role, "quality:write") &&
+        (await canReadLegacyProject(db, actor, project))) ||
+      (await scopedProjectIds(db, actor, "quality:write", projectId)).length
+    )
+      return project;
+  }
   throw new ServiceError(
     hasPermission(actor.role, permission) ? "project_access_denied" : "forbidden",
     403,

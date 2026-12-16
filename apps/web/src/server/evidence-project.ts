@@ -21,7 +21,13 @@ export async function scopedCharacteristic(
   db: DbExecutor,
   actor: Actor,
   id: string,
-  permission: "quality:read" | "quality:write" | "msa:read" | "msa:manage",
+  permission:
+    | "quality:read"
+    | "quality:write"
+    | "quality:measure"
+    | "quality:capability"
+    | "msa:read"
+    | "msa:manage",
   target?: string,
 ) {
   const error = () =>

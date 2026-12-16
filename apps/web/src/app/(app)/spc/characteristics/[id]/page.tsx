@@ -164,6 +164,11 @@ export default async function SpcCharacteristicPage({
   const personName = (userId: string) =>
     people.find((person) => person.id === userId)?.displayName ?? userId;
   const canWrite = await canUseProjectModule(db, actor, characteristic.projectId, "quality:write");
+  const canMeasure =
+    canWrite || (await canUseProjectModule(db, actor, characteristic.projectId, "quality:measure"));
+  const canCalculate =
+    canWrite ||
+    (await canUseProjectModule(db, actor, characteristic.projectId, "quality:capability"));
   const owners = canWrite ? await alertCandidates(db, actor, characteristic.projectId) : [];
   const shown = (value: number | null, digits = 3) =>
     value === null ? t("msa.indeterminate") : value.toFixed(digits);
@@ -233,7 +238,7 @@ export default async function SpcCharacteristicPage({
         <p>{t("spc.refusalDefault")}</p>
       </Card>
       <Card title={t("spc.measurements")} description={t("spc.measurementsHelp")}>
-        {canWrite && siteInstruments.length > 0 && (
+        {canMeasure && siteInstruments.length > 0 && (
           <SpcImportForm locale={locale} characteristicId={id} instruments={siteInstruments} />
         )}
         {measurements.length ? (
@@ -272,7 +277,7 @@ export default async function SpcCharacteristicPage({
         ) : (
           <EmptyState title={t("spc.noMeasurements")} body={t("spc.noMeasurementsHelp")} />
         )}
-        {canWrite ? (
+        {canMeasure ? (
           allowedInstruments.length ? (
             <SpcForm
               kind="measurement"
@@ -354,7 +359,7 @@ export default async function SpcCharacteristicPage({
         ) : null}
       </Card>
       <Card title={t("spc.attributeGroups")} description={t("spc.attributeHelp")}>
-        {canWrite && allowedInstruments.length > 0 && (
+        {canMeasure && allowedInstruments.length > 0 && (
           <SpcForm
             kind="attribute_subgroup"
             locale={locale}
@@ -682,7 +687,7 @@ export default async function SpcCharacteristicPage({
         )}
       </Card>
       <Card title={t("spc.capability")} description={t("spc.capabilityHelp")}>
-        {canWrite && siteInstruments.length ? (
+        {canCalculate && siteInstruments.length ? (
           <SpcForm
             kind="capability"
             locale={locale}

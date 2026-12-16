@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { PROJECT_PERMISSION_GROUPS, updatePermissionSelection } from "./permission-catalog";
+import {
+  PROJECT_PERMISSION_GROUPS,
+  permissionName,
+  roleCapabilities,
+  scopedCapabilities,
+  updatePermissionSelection,
+} from "./permission-catalog";
 import { hasPermission, PERMISSIONS, permissionsFor } from "./permissions";
 import { isRole, ROLES } from "./roles";
 
@@ -122,4 +128,28 @@ describe("permissions", () => {
   it("returns a stable permission list per role", () => {
     expect(permissionsFor("operator")).toEqual(["tenant:read", "project:read", "mobile:use"]);
   });
+});
+
+it("resolves a shared permission only once with its own scope prerequisites", () => {
+  for (const scope of ["project", "organization"] as const) {
+    const all = scopedCapabilities(scope);
+    expect(new Set(all.map((c) => c.permission)).size).toBe(all.length);
+    const list = roleCapabilities({
+      scope,
+      permissions: [
+        "reference:apply",
+        "reference:apply",
+        "reference:reuse",
+        "reference:context_read",
+        "quality:measure",
+        "msa:equipment",
+      ],
+    });
+    expect(list).toHaveLength(4);
+    expect(list.find((c) => c.permission === "reference:context_read")?.requires ?? []).toEqual(
+      scope === "project" ? ["apqp:read"] : [],
+    );
+  }
+  for (const p of PERMISSIONS)
+    for (const locale of ["fr", "en"] as const) expect(permissionName(p, locale)).not.toEqual(p);
 });

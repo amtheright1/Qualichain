@@ -156,10 +156,23 @@ export const PROJECT_PERMISSION_GROUPS: readonly Group[] = [
         requires: ["msa:read"],
       },
       {
+        permission: "quality:measure",
+        label: [
+          "Saisir et importer les mesures et comptages",
+          "Record and import measurements and counts",
+        ],
+        requires: ["quality:read"],
+      },
+      {
+        permission: "quality:capability",
+        label: ["Calculer la capabilité", "Calculate capability"],
+        requires: ["quality:read"],
+      },
+      {
         permission: "quality:write",
         label: [
-          "Enregistrer des mesures et études de capabilité",
-          "Record measurements and capability studies",
+          "Gérer le SPC, les mesures, la capabilité et les réactions",
+          "Manage SPC, measurements, capability and reactions",
         ],
         requires: ["quality:read", "msa:read"],
       },
@@ -171,6 +184,14 @@ export const PROJECT_PERMISSION_GROUPS: readonly Group[] = [
       {
         permission: "ppap:read",
         label: ["Consulter les dossiers PPAP du projet", "View project PPAP submissions"],
+      },
+      {
+        permission: "ppap:share",
+        label: [
+          "Partager et révoquer un dossier signé auprès d’un client",
+          "Share and revoke a signed customer dossier",
+        ],
+        requires: ["ppap:read"],
       },
       {
         permission: "ppap:manage",
@@ -211,7 +232,29 @@ export const ORGANIZATION_PERMISSION_GROUP: Group = {
     },
     ...referenceContextCapabilities,
     {
+      permission: "reference:read",
+      label: ["Consulter le référentiel partagé", "View shared reference data"],
+    },
+    {
+      permission: "msa:read",
+      label: [
+        "Consulter le parc métrologique de l’organisation",
+        "View organization instrument register",
+      ],
+    },
+    {
+      permission: "msa:equipment",
+      label: ["Créer et retirer les instruments", "Register and retire instruments"],
+      requires: ["msa:read"],
+    },
+    {
+      permission: "msa:calibrate",
+      label: ["Enregistrer les étalonnages", "Record calibrations"],
+      requires: ["msa:read"],
+    },
+    {
       permission: "reference:define",
+      requires: ["reference:read"],
       label: ["Créer des versions du référentiel partagé", "Create shared reference versions"],
       description: [
         "Définir les articles et leurs versions partagées au niveau de l’organisation.",
@@ -228,3 +271,45 @@ export const ORGANIZATION_PERMISSION_GROUP: Group = {
     },
   ] satisfies readonly Capability[],
 };
+
+export function scopedCapabilities(scope: "organization" | "project") {
+  const groups = scope === "project" ? PROJECT_PERMISSION_GROUPS : [ORGANIZATION_PERMISSION_GROUP];
+  return groups.flatMap((group) => group.capabilities);
+}
+export function roleCapabilities(role: {
+  scope: "organization" | "project";
+  permissions: readonly Permission[];
+}) {
+  const requested = new Set(role.permissions);
+  return scopedCapabilities(role.scope).filter((entry) => requested.has(entry.permission));
+}
+const systemLabels: Partial<Record<Permission, Labels>> = {
+  "tenant:read": ["Consulter l’organisation", "View organization"],
+  "tenant:manage": ["Administrer l’organisation", "Manage organization"],
+  "site:read": ["Consulter les sites", "View sites"],
+  "site:create": ["Gérer les sites", "Manage sites"],
+  "user:create": ["Inviter des collaborateurs", "Invite members"],
+  "membership:manage": ["Gérer les affectations", "Manage memberships"],
+  "project:read": ["Consulter les projets", "View projects"],
+  "project:create": ["Créer des projets", "Create projects"],
+  "ppap:sign": ["Signer le PSW", "Sign the PSW"],
+  "msa:derogate": ["Valider les règles et dérogations MSA", "Manage MSA policies and waivers"],
+  "msa:manage": [
+    "Gérer le parc, les étalonnages et les études",
+    "Manage instruments, calibrations and studies",
+  ],
+  "reference:write": ["Modifier les données techniques", "Edit engineering data"],
+  "reference:admin": ["Administrer les catalogues", "Manage catalogues"],
+  "workflow:submit": ["Soumettre pour revue", "Submit for review"],
+  "workflow:review": ["Approuver les versions soumises", "Approve submitted versions"],
+  "template:manage": ["Gérer les modèles", "Manage templates"],
+  "report:read": ["Consulter les rapports", "View reports"],
+};
+export function permissionName(permission: Permission, locale: "fr" | "en") {
+  const names =
+    systemLabels[permission] ??
+    [...scopedCapabilities("organization"), ...scopedCapabilities("project")].find(
+      (c) => c.permission === permission,
+    )?.label;
+  return names?.[locale === "fr" ? 0 : 1] ?? permission;
+}

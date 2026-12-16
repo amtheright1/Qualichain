@@ -477,6 +477,23 @@ describe("governance lifecycle", () => {
     await expect(assertProjectRead(db, scope, foreign)).rejects.toMatchObject({
       code: "invalid_project",
     });
+    for (const narrow of ["quality:measure", "quality:capability"] as const) {
+      await saveTenantRole(db, org, {
+        ...lead,
+        permissions: ["apqp:read", "msa:read", "quality:read", narrow],
+      });
+      expect(await canUseProjectModule(db, scope, a, narrow)).toBe(true);
+      expect(await canUseProjectModule(db, scope, a, "quality:write")).toBe(false);
+      expect(
+        await canUseProjectModule(
+          db,
+          scope,
+          a,
+          narrow === "quality:measure" ? "quality:capability" : "quality:measure",
+        ),
+      ).toBe(false);
+      expect(await canUseProjectModule(db, scope, b, narrow)).toBe(false);
+    }
     await saveTenantRole(db, org, { ...lead, status: "inactive" });
     await expect(assertProjectRead(db, scope, a)).rejects.toMatchObject({
       code: "project_access_denied",

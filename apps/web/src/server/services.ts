@@ -113,7 +113,13 @@ function assertSecret(secret: string): void {
 }
 
 export function actorHasPermission(actor: Actor, permission: Permission): boolean {
-  if (actor.industrialAccess === false && permission === "site:read") return false;
+  if (
+    actor.industrialAccess === false &&
+    (permission === "site:read" ||
+      permission.startsWith("msa:") ||
+      permission.startsWith("reference:"))
+  )
+    return false;
   return (
     hasPermission(actor.role, permission) ||
     (actor.siteId === null &&

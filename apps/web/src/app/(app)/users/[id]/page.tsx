@@ -1,5 +1,5 @@
 import { auditEvents, memberships, sites, tenantRoles, users } from "@qualichain/db/schema";
-import { permissionsFor } from "@qualichain/domain";
+import { permissionName, permissionsFor } from "@qualichain/domain";
 import { formUuid } from "@qualichain/validation";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import Link from "next/link";
@@ -74,7 +74,8 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
     ({ id, status }) => id === global?.member.organizationRoleId && status === "active",
   );
   const canManage =
-    global?.member.role === "collaborator" && actorHasPermission(actor, "membership:manage");
+    (global?.member.role === "collaborator" || global?.member.role === "admin_client") &&
+    actorHasPermission(actor, "membership:manage");
   return (
     <>
       <PageHeader
@@ -83,7 +84,10 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
         actions={<Link href="/users">{fr ? "Utilisateurs" : "Users"}</Link>}
       />
       <Card title={fr ? "Appartenances et sites" : "Memberships and sites"}>
-        <p>{person.profile.jobTitle}</p>
+        <p>
+          <strong>{fr ? "Poste professionnel" : "Job title"}</strong> ·{" "}
+          {person.profile.jobTitle || "—"}
+        </p>
         <ul className="governance-list">
           {rows.map(({ member, site }) => (
             <li key={member.id}>
@@ -111,7 +115,8 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
                   <p>
                     {permissionsFor(member.role)
                       .filter((permission) => member.industrialAccess || permission !== "site:read")
-                      .join(", ")}
+                      .map((p) => permissionName(p, locale))
+                      .join(" · ")}
                   </p>
                 </li>
               ))}
