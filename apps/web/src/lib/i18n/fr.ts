@@ -1084,8 +1084,7 @@ export const fr = {
   "role.consultant": "Consultant",
 
   "dashboard.greeting": "Bonjour, {name}",
-  "dashboard.subtitle":
-    "Votre socle est opérationnel et le référentiel produit/process est disponible : identités, isolation multi-tenant, permissions serveur, audit et caractéristiques à identité stable.",
+  "dashboard.subtitle": "Avancement des livrables et activité de votre périmètre.",
   "dashboard.stats.sites": "Sites actifs",
   "dashboard.stats.users": "Membres",
   "dashboard.stats.audit": "Événements d'audit",

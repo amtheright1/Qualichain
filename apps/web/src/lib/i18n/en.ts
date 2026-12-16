@@ -1053,8 +1053,7 @@ export const en: Record<keyof typeof import("./fr").fr, string> = {
   "role.consultant": "Consultant",
 
   "dashboard.greeting": "Hello, {name}",
-  "dashboard.subtitle":
-    "Your foundation is live and the product/process reference is available: identities, multi-tenant isolation, server-side permissions, audit and stable characteristic identity.",
+  "dashboard.subtitle": "Deliverable progress and activity within your scope.",
   "dashboard.stats.sites": "Active sites",
   "dashboard.stats.users": "Members",
   "dashboard.stats.audit": "Audit events",

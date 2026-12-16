@@ -98,7 +98,7 @@ export default async function DashboardPage() {
           </ul>
         </Card>
       )}
-      <div className="stat-grid">
+      <div className="stat-grid dashboard-counts">
         {overview.sites !== undefined ? (
           <StatCard
             label={t("dashboard.stats.sites")}

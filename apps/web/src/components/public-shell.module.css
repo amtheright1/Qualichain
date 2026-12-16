@@ -3,7 +3,11 @@
   min-height: 100svh;
   display: grid;
   grid-template-rows: auto 1fr auto;
-  background: radial-gradient(ellipse at 70% 15%, #e5f3f0, transparent 58%), #f4f7f9;
+  background:
+    linear-gradient(90deg, #15374e06 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(#15374e06 1px, transparent 1px) 0 0 / 48px 48px,
+    radial-gradient(ellipse at 70% 15%, #ddf1ee, transparent 58%),
+    #f4f7f9;
   color: #102536;
 }
 
@@ -200,7 +204,7 @@
   padding: clamp(1rem, 3.8svh, 2rem);
   background: #fff;
   border: 1px solid #cededb;
-  border-top: 3px solid #248675;
+  border-top: 4px solid #08776f;
   border-radius: 13px;
   box-shadow: 0 14px 48px #172d3b12;
 }
@@ -213,7 +217,7 @@
   color: #0d2739;
   line-height: 1.12;
   letter-spacing: -0.035em;
-  font-size: clamp(1.65rem, 4.9svh, 2.55rem);
+  font-size: clamp(1.6rem, 4.4svh, 2.1rem);
 }
 .subtitle {
   margin: 0 0 clamp(0.65rem, 2.4svh, 1.25rem);

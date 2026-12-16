@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { logoutAction, switchSiteAction } from "@/actions/auth";
-import { AppNav, type NavGroup } from "@/components/app-nav";
+import { AppNav, type NavGroup, NavToggle } from "@/components/app-nav";
 import { CompanyMark } from "@/components/company-mark";
 import { LocaleSwitcher } from "@/components/locale-switcher";
 import { SubmitButton } from "@/components/submit-button";
@@ -45,7 +45,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     workspaceItems.push({
       href: "/my-work",
       label: locale === "fr" ? "Mon travail" : "My work",
-      icon: "apqp",
+      icon: "tasks",
     });
   }
   groups.push({ label: t("nav.group.workspace"), items: workspaceItems });
@@ -69,23 +69,23 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     coreItems.push({ href: "/apqp", label: t("nav.apqp"), icon: "apqp" });
   }
   if (has("fmea:read")) {
-    coreItems.push({ href: "/fmea", label: t("nav.fmea"), icon: "apqp" });
+    coreItems.push({ href: "/fmea", label: t("nav.fmea"), icon: "risk" });
   }
   if (has("control_plan:read")) {
     coreItems.push({
       href: "/control-plans",
       label: t("nav.controlPlans"),
-      icon: "apqp",
+      icon: "control",
     });
   }
   if (has("msa:read")) {
-    coreItems.push({ href: "/msa", label: t("nav.msa"), icon: "apqp" });
+    coreItems.push({ href: "/msa", label: t("nav.msa"), icon: "instrument" });
   }
   if (has("quality:read")) {
     coreItems.push({ href: "/spc", label: t("nav.spc"), icon: "trend" });
   }
   if (has("ppap:read")) {
-    coreItems.push({ href: "/ppap", label: t("nav.ppap"), icon: "apqp" });
+    coreItems.push({ href: "/ppap", label: t("nav.ppap"), icon: "dossier" });
   }
   if (coreItems.length) groups.push({ label: tr("core"), items: coreItems });
 
@@ -95,7 +95,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         {
           href: "/organization",
           label: locale === "fr" ? "Organisation" : "Organization",
-          icon: "settings",
+          icon: "organization",
         },
       ]
     : [];
@@ -129,12 +129,16 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const demo = ["ramaqs-demo", "nova-aero-demo"].includes(context.membership.tenantSlug);
   return (
     <div className="shell">
+      <a className="skip-work" href="#workspace">
+        {locale === "fr" ? "Aller au contenu" : "Skip to content"}
+      </a>
       <aside className="sidebar">
         <div className="sidebar-brand">
           <Logo tagline={t("app.tagline")} alt={t("app.name")} />
+          <NavToggle fr={locale === "fr"} />
         </div>
 
-        <AppNav groups={groups} />
+        <AppNav groups={groups} fr={locale === "fr"} />
 
         <div className="sidebar-footer">
           {demo && (
@@ -220,7 +224,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="content">{children}</main>
+        <main id="workspace" tabIndex={-1} className="content">
+          {children}
+        </main>
       </div>
     </div>
   );

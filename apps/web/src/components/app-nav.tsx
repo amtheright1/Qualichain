@@ -2,9 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 export type NavIconName =
+  | "tasks"
+  | "risk"
+  | "control"
+  | "instrument"
+  | "dossier"
+  | "organization"
   | "dashboard"
   | "sites"
   | "users"
@@ -20,6 +26,12 @@ export type NavGroup = {
 };
 
 const ICONS: Record<NavIconName, ReactNode> = {
+  tasks: <path d="M10 6h11M10 12h11M10 18h11M2 5l2 2 3-4M2 11l2 2 3-4M2 17l2 2 3-4" />,
+  risk: <path d="M12 3 2 20h20L12 3Zm0 6v4m0 3v.4" />,
+  control: <path d="M9 4H5v17h14V4h-4M9 2h6v4H9zM8 13l3 3 5-6" />,
+  instrument: <path d="M2 16 16 2l6 6L8 22zM6 12l3 3m0-6 2 2m1-5 3 3" />,
+  dossier: <path d="M2 6V4h8l2 3h10v13H2V6Zm6 7 3 3 5-5" />,
+  organization: <path d="M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4" />,
   dashboard: (
     <>
       <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" />
@@ -70,11 +82,92 @@ const ICONS: Record<NavIconName, ReactNode> = {
   ),
 };
 
-export function AppNav({ groups }: { groups: NavGroup[] }) {
+export function NavToggle({ fr }: { fr: boolean }) {
+  const [expanded, setExpanded] = useState(true);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width:900px)");
+    function sync() {
+      let compact = false;
+      try {
+        compact = localStorage.getItem("qc-nav") === "compact";
+      } catch {
+        /* Storage is optional. */
+      }
+      setExpanded(!narrow.matches && !compact);
+    }
+    function close(e: KeyboardEvent) {
+      if (
+        narrow.matches &&
+        e.key === "Escape" &&
+        button.current?.getAttribute("aria-expanded") === "true"
+      ) {
+        setExpanded(false);
+        button.current.focus();
+      }
+    }
+    function navigate() {
+      if (narrow.matches) setExpanded(false);
+    }
+    const nav = document.getElementById("work-nav");
+    sync();
+    narrow.addEventListener("change", sync);
+    document.addEventListener("keydown", close);
+    nav?.addEventListener("click", navigate);
+    return () => {
+      narrow.removeEventListener("change", sync);
+      document.removeEventListener("keydown", close);
+      nav?.removeEventListener("click", navigate);
+    };
+  }, []);
+  const label = expanded
+    ? fr
+      ? "Réduire le menu"
+      : "Collapse menu"
+    : fr
+      ? "Développer le menu"
+      : "Expand menu";
+  return (
+    <button
+      type="button"
+      className="nav-toggle"
+      ref={button}
+      aria-label={label}
+      title={label}
+      aria-controls="work-nav"
+      aria-expanded={expanded}
+      onClick={() => {
+        setExpanded(!expanded);
+        if (!matchMedia("(max-width:900px)").matches)
+          try {
+            localStorage.setItem("qc-nav", expanded ? "compact" : "full");
+          } catch {
+            /* Storage is optional. */
+          }
+      }}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        aria-hidden="true"
+      >
+        <rect x="2" y="4" width="20" height="16" rx="3" />
+        <path d="M9 4v16M16 9l-3 3 3 3" />
+      </svg>
+    </button>
+  );
+}
+export function AppNav({ groups, fr = true }: { groups: NavGroup[]; fr?: boolean }) {
   const pathname = usePathname();
 
   return (
-    <nav className="nav" aria-label="Navigation principale">
+    <nav
+      className="nav"
+      id="work-nav"
+      aria-label={fr ? "Navigation principale" : "Main navigation"}
+    >
       {groups.map((group) => (
         <div className="nav-group" key={group.label}>
           <span className="nav-group-label">{group.label}</span>
@@ -85,6 +178,8 @@ export function AppNav({ groups }: { groups: NavGroup[] }) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  title={item.label}
+                  aria-label={item.label}
                   className={`nav-link ${active ? "nav-link-active" : ""}`}
                   aria-current={active ? "page" : undefined}
                 >

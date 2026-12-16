@@ -25,3 +25,11 @@ Générateur et lanceur indépendants. Trois projets, deux sites, comptes et jus
 Contrôles · Création isolée complète, deux réutilisations avec --prepare et TypeScript web. Aucun courriel externe.
 
 Reprise · Captures avant/après, contrôle Edge des profils et guide vidéo, puis validation générale et publication.
+
+## Interface web et TRA-07
+
+Menu rétractable, icônes par outil, navigation clavier, focus et formulaires, tableaux et compteurs adaptatifs. Les mesures du portefeuille reposent sur les livrables. Rattachement de TRA-07 à la version web.
+
+Contrôles · Captures locales avant et après de l’accueil entreprise, des partenaires et du référentiel. Edge développement à 1366 et 390 px sur ces pages, accueil public et connexion, zéro erreur console et aucune largeur excédentaire de page. Taux 100 %, 50 %, 10 % vérifiés.
+
+Reprise · Recette des invitations et des écritures manuelles. Compléter les familles et emplacements puis la vérification des profils.
