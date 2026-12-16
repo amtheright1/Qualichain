@@ -8,17 +8,6 @@ import { getReferenceOverview } from "@/server/reference-services";
 import { type AuditRow, actorHasPermission, getTenantOverview, listAudit } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 
-const MODULES: Array<{ key: MessageKey; count: number }> = [
-  { key: "module.apqp", count: 6 },
-  { key: "module.amdec", count: 7 },
-  { key: "module.pds", count: 5 },
-  { key: "module.msa", count: 5 },
-  { key: "module.spc", count: 6 },
-  { key: "module.ppap", count: 6 },
-  { key: "module.tra", count: 11 },
-  { key: "module.mobile", count: 10 },
-];
-
 export default async function DashboardPage() {
   const context = await requireRequestContext();
   const locale = await getLocale();
@@ -29,7 +18,7 @@ export default async function DashboardPage() {
   const canAudit = actorHasPermission(context.actor, "audit:read");
   const canCreateSite = hasPermission(context.actor.role, "site:create");
   const canCreateUser = hasPermission(context.actor.role, "user:create");
-  const canReference = hasPermission(context.actor.role, "reference:read");
+  const canReference = actorHasPermission(context.actor, "reference:read");
   const referenceOverview = canReference
     ? await getReferenceOverview(context.db, context.actor)
     : null;
@@ -43,9 +32,7 @@ export default async function DashboardPage() {
   const roleLabel = t(ROLE_LABEL_KEYS[context.membership.role] as MessageKey);
   const scopeLabel = context.membership.siteName ?? t("common.globalScope");
   const demo = ["ramaqs-demo", "nova-aero-demo"].includes(context.membership.tenantSlug);
-  const stepCurrent = 2;
-  const stepTotal = 21;
-
+  const fr = locale === "fr";
   return (
     <>
       <PageHeader
@@ -65,14 +52,37 @@ export default async function DashboardPage() {
       ) : null}
       {operational.projectLinks.length ? (
         <Card title={locale === "fr" ? "Projets accessibles" : "Accessible projects"}>
-          <ul className="catalog-list">
-            {operational.projectLinks.map((project) => (
-              <li key={project.id}>
-                <Link href={project.url}>
-                  {project.code} · {project.name}
-                </Link>
-              </li>
-            ))}
+          <ul className="portfolio-list">
+            {operational.projectLinks.map((project) => {
+              const data = operational.portfolio.find((p) => p.id === project.id);
+              return (
+                <li key={project.id}>
+                  <Link href={project.url}>
+                    <span className="portfolio-code">{project.code}</span>
+                    <strong>{project.name}</strong>
+                    {data && data.percentage !== null ? (
+                      <>
+                        <span className="portfolio-meter">
+                          <progress aria-label={project.name} max={data.total} value={data.done} />
+                          <b>{data.percentage} %</b>
+                        </span>
+                        <span>
+                          {data.done}/{data.total} {fr ? "livrables" : "deliverables"}
+                          {data.late > 0 && (
+                            <span className="portfolio-delay">
+                              {" "}
+                              · {data.late} {fr ? "en retard" : "overdue"}
+                            </span>
+                          )}
+                        </span>
+                      </>
+                    ) : (
+                      <span>{fr ? "Ouvrir le projet" : "Open project"} →</span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         </Card>
       ) : null}
@@ -198,13 +208,13 @@ export default async function DashboardPage() {
                   </thead>
                   <tbody>
                     {operational.spc.capability.map((row) => (
-                      <tr key={row.code}>
+                      <tr key={row.key}>
                         <td>
                           {row.code} — {row.name}
                         </td>
                         <td>
                           {operational.spc?.alertsByCharacteristic.find(
-                            (alert) => alert.code === row.code,
+                            (alert) => alert.key === row.key,
                           )?.count ?? 0}
                         </td>
                         <td>{row.cpk === null ? "—" : formatNumber(locale, row.cpk)}</td>
@@ -214,10 +224,10 @@ export default async function DashboardPage() {
                     {operational.spc.alertsByCharacteristic
                       .filter(
                         (alert) =>
-                          !operational.spc?.capability.some((row) => row.code === alert.code),
+                          !operational.spc?.capability.some((row) => row.key === alert.key),
                       )
                       .map((row) => (
-                        <tr key={row.code}>
+                        <tr key={row.key}>
                           <td>
                             {row.code} — {row.name}
                           </td>
@@ -247,54 +257,6 @@ export default async function DashboardPage() {
 
       <div className="dashboard-grid">
         <div className="stack">
-          {demo && (
-            <>
-              <Card
-                title={t("dashboard.coverage.title")}
-                description={t("dashboard.coverage.subtitle")}
-                actions={<Badge tone="tone-teal">{t("common.total")} 56</Badge>}
-              >
-                <div className="module-list">
-                  {MODULES.map((module) => (
-                    <div className="module-row" key={module.key}>
-                      <span>{t(module.key)}</span>
-                      <span className="module-count">{module.count}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="progress-block">
-                  <div className="progress-copy">
-                    <span>
-                      {t("dashboard.coverage.step", { current: stepCurrent, total: stepTotal })}
-                    </span>
-                    <strong>{Math.round((stepCurrent / stepTotal) * 100)}%</strong>
-                  </div>
-                  <div
-                    className="progress"
-                    role="progressbar"
-                    aria-valuenow={stepCurrent}
-                    aria-valuemin={0}
-                    aria-valuemax={stepTotal}
-                  >
-                    <span style={{ width: `${(stepCurrent / stepTotal) * 100}%` }} />
-                  </div>
-                </div>
-              </Card>
-
-              <Card title={t("dashboard.next.title")} description={t("dashboard.next.subtitle")}>
-                <p className="prose">{t("dashboard.next.body")}</p>
-                <div className="roadmap-strip" aria-hidden="true">
-                  <span className="roadmap-node roadmap-done">1</span>
-                  <span className="roadmap-line" />
-                  <span className="roadmap-node">2</span>
-                  <span className="roadmap-line" />
-                  <span className="roadmap-node">3</span>
-                  <span className="roadmap-line" />
-                  <span className="roadmap-node">4</span>
-                </div>
-              </Card>
-            </>
-          )}
           {canAudit ? (
             <Card
               title={t("dashboard.recentAudit")}

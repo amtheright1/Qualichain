@@ -1,4 +1,3 @@
-import { hasPermission } from "@qualichain/domain";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { linkCharacteristicFormAction, unlinkCharacteristicFormAction } from "@/actions/reference";
@@ -18,6 +17,7 @@ import {
   listCharacteristics,
   listLinkableProcessSteps,
 } from "@/server/reference-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import { ReferenceBreadcrumb } from "../../industrial-ui";
 
@@ -57,7 +57,7 @@ export default async function CharacteristicDetailPage({
 
   if (
     context.actor.industrialAccess === false ||
-    !hasPermission(context.actor.role, "reference:read")
+    !actorHasPermission(context.actor, "reference:read")
   ) {
     return (
       <AccessDenied
@@ -76,7 +76,7 @@ export default async function CharacteristicDetailPage({
     notFound();
   }
 
-  const canWrite = hasPermission(context.actor.role, "reference:write");
+  const canWrite = actorHasPermission(context.actor, "reference:write");
   const linkableSteps = canWrite
     ? await listLinkableProcessSteps(context.db, context.actor, characteristic.id)
     : [];

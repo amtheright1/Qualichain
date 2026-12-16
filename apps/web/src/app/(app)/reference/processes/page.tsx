@@ -13,7 +13,7 @@ import {
   listWorkElementCategories,
   listWorkElements,
 } from "@/server/reference-services";
-import { listSites } from "@/server/services";
+import { actorHasPermission, listSites } from "@/server/services";
 import { IndustrialTable, ReferenceBreadcrumb, ReferenceScope } from "../industrial-ui";
 import { ProcessForm, ProcessStepForm, WorkElementForm } from "../reference-forms";
 import { ReferenceTabs } from "../reference-tabs";
@@ -92,8 +92,8 @@ export default async function ReferenceProcessesPage({
     );
   }
 
-  const canWrite = hasPermission(context.actor.role, "reference:write");
-  const canAdmin = hasPermission(context.actor.role, "reference:admin");
+  const canWrite = actorHasPermission(context.actor, "reference:write");
+  const canAdmin = actorHasPermission(context.actor, "reference:admin");
   const canReadSites = hasPermission(context.actor.role, "site:read");
 
   const [processList, stepList, elementList, revisions, categories] = await Promise.all([

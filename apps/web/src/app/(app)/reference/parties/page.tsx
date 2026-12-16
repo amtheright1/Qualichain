@@ -28,17 +28,47 @@ export default async function PartiesPage({
       />
     );
   const parties = await listIndustrialParties(db, actor);
+  const fr = locale === "fr";
+  const canAdd = hasOrganizationReferencePermission(actor, "reference:define");
+  const addActions = canAdd ? (
+    <div className="toolbar partner-actions">
+      {(["customer", "supplier"] as const).map((kind) => {
+        const label =
+          kind === "customer"
+            ? fr
+              ? "Ajouter un client"
+              : "Add customer"
+            : fr
+              ? "Ajouter un fournisseur"
+              : "Add supplier";
+        return (
+          <IndustrialPanel key={kind} title={label} locale={locale}>
+            <IndustrialForm
+              operation="party"
+              locale={locale}
+              fields={partyFields(locale).filter((f) => f.name !== "kind")}
+              hidden={{ kind }}
+              submitLabel={label}
+            />
+          </IndustrialPanel>
+        );
+      })}
+    </div>
+  ) : null;
   return (
     <>
       <ReferenceBreadcrumb locale={locale} items={[{ label: tr("parties") }]} />
       <PageHeader
         title={tr("parties")}
-        actions={
-          hasOrganizationReferencePermission(actor, "reference:define") && (
-            <IndustrialPanel title={tr("newParty")} locale={locale}>
-              <IndustrialForm operation="party" locale={locale} fields={partyFields(locale)} />
-            </IndustrialPanel>
-          )
+        actions={addActions}
+        subtitle={
+          canAdd
+            ? fr
+              ? "Créez une fiche ou ouvrez un code pour modifier ses informations."
+              : "Create a record or open its code to edit details."
+            : fr
+              ? "Consultation seule. La création nécessite le droit de définition du référentiel dans l’organisation."
+              : "Read only. Creating partners requires the organization permission to define shared records."
         }
       />
       <IndustrialTable
@@ -46,10 +76,12 @@ export default async function PartiesPage({
         path="/reference/parties"
         query={await searchParams}
         statusFilter
+        filterLabel={fr ? "Type de partenaire" : "Partner type"}
+        emptyAction={addActions}
         columns={[
           { key: "code", label: tr("code") },
           { key: "name", label: tr("companyName") },
-          { key: "kind", label: tr("type") },
+          { key: "kind", label: fr ? "Partenaire" : "Partner" },
           { key: "country", label: tr("country") },
           { key: "status", label: tr("status") },
         ]}

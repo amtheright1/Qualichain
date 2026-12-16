@@ -240,7 +240,7 @@ export async function saveIndustrialTask(db: DbExecutor, actor: Actor, raw: unkn
   });
 }
 
-function assignedTaskTo(userId: string) {
+export function assignedTaskTo(userId: string) {
   return or(
     eq(industrialTasks.assigneeId, userId),
     eq(industrialTasks.verifierId, userId),

@@ -2,6 +2,7 @@ import {
   characteristics,
   fmeaActions,
   fmeas,
+  industrialTasks,
   ppapSubmissions,
   productRevisions,
   projectDeliverables,
@@ -13,6 +14,7 @@ import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { getProgramMetrics } from "./apqp-risk-services";
 import { listApqpProjects } from "./apqp-services";
 import { evidenceProject } from "./evidence-project";
+import { assignedTaskTo } from "./industrial-work";
 import type { Actor, DbExecutor } from "./services";
 
 type CapabilityResult = { capability?: { cpk?: unknown; conclusion?: unknown } };
@@ -65,6 +67,8 @@ export async function getOperationalDashboard(db: DbExecutor, actor: Actor, at =
     ? await db
         .select({
           id: spcAlerts.id,
+          characteristicId: characteristics.id,
+          projectId: productRevisions.projectId,
           status: spcAlerts.status,
           code: characteristics.code,
           name: characteristics.name,
@@ -160,6 +164,38 @@ export async function getOperationalDashboard(db: DbExecutor, actor: Actor, at =
         .orderBy(asc(projectDeliverables.dueDate))
         .limit(8)
     : [];
+  const ids = projects.map((p) => p.id);
+  const progress = ids.length
+    ? await db
+        .select({
+          project: projectDeliverables.projectId,
+          status: projectDeliverables.status,
+          due: projectDeliverables.dueDate,
+        })
+        .from(projectDeliverables)
+        .where(
+          and(
+            eq(projectDeliverables.tenantId, actor.tenantId),
+            inArray(projectDeliverables.projectId, ids),
+          ),
+        )
+    : [];
+  const assigned = ids.length
+    ? await db
+        .select()
+        .from(industrialTasks)
+        .where(
+          and(
+            eq(industrialTasks.tenantId, actor.tenantId),
+            inArray(industrialTasks.projectId, ids),
+            assignedTaskTo(actor.userId),
+            ne(industrialTasks.status, "closed"),
+            ne(industrialTasks.status, "obsolete"),
+          ),
+        )
+        .orderBy(asc(industrialTasks.dueOn))
+        .limit(8)
+    : [];
   const projectLinks = new Map<string, { id: string; code: string; name: string; url: string }>();
   for (const [group, base] of [
     [projects, "/apqp/projects"],
@@ -174,11 +210,13 @@ export async function getOperationalDashboard(db: DbExecutor, actor: Actor, at =
         projectLinks.set(id, { id, code, name, url: base === "/spc" ? base : `${base}/${id}` });
     }
   }
-  const alertCounts = new Map<string, { code: string; name: string; count: number }>();
+  const alertCounts = new Map<string, { key: string; code: string; name: string; count: number }>();
   for (const row of spcRows) {
     if (row.status !== "open") continue;
-    const previous = alertCounts.get(row.code);
-    alertCounts.set(row.code, {
+    const key = `${row.projectId}/${row.characteristicId}`;
+    const previous = alertCounts.get(key);
+    alertCounts.set(key, {
+      key,
       code: row.code,
       name: row.name,
       count: (previous?.count ?? 0) + 1,
@@ -187,8 +225,25 @@ export async function getOperationalDashboard(db: DbExecutor, actor: Actor, at =
   return {
     asOf,
     projects: projects.map(({ id, code, name, siteName }) => ({ id, code, name, siteName })),
+    portfolio: projects.map((project) => {
+      const rows = progress.filter((d) => d.project === project.id);
+      const done = rows.filter((d) => d.status === "complete").length;
+      return {
+        id: project.id,
+        done,
+        total: rows.length,
+        late: rows.filter((d) => d.status !== "complete" && d.due && d.due < asOf).length,
+        percentage: rows.length ? Math.round((done * 100) / rows.length) : null,
+      };
+    }),
     projectLinks: [...projectLinks.values()],
     myWork: [
+      ...assigned.map((task) => ({
+        id: task.id,
+        title: task.title,
+        dueDate: task.dueOn,
+        url: `/my-work/${task.projectId}#task-${task.id}`,
+      })),
       ...deliverables.map((row) => ({ ...row, url: `/apqp/projects/${row.projectId}` })),
       ...openActions
         .filter(({ owner }) => owner === actor.userId)
@@ -217,6 +272,7 @@ export async function getOperationalDashboard(db: DbExecutor, actor: Actor, at =
               const result = row.result as CapabilityResult;
               const value = result.capability?.cpk;
               return {
+                key: `${row.projectId}/${row.characteristicId}`,
                 code: row.code,
                 name: row.name,
                 cpk: typeof value === "number" && Number.isFinite(value) ? value : null,

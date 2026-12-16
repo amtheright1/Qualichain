@@ -1,4 +1,3 @@
-import { hasPermission } from "@qualichain/domain";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale, type MessageKey, translateDynamic } from "@/lib/i18n";
 import {
@@ -6,6 +5,7 @@ import {
   listCustomerSymbols,
   listWorkElementCategories,
 } from "@/server/reference-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import {
   CharacteristicClassForm,
@@ -30,7 +30,7 @@ export default async function ReferenceSettingsPage({
   const t = createTranslator(locale);
   const params = await searchParams;
 
-  if (!hasPermission(context.actor.role, "reference:admin")) {
+  if (!actorHasPermission(context.actor, "reference:admin")) {
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}

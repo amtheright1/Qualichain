@@ -253,6 +253,22 @@ export const ORGANIZATION_PERMISSION_GROUP: Group = {
       requires: ["msa:read"],
     },
     {
+      permission: "reference:write",
+      label: [
+        "Gérer les processus, éléments 4M et caractéristiques",
+        "Manage processes, 4M elements and characteristics",
+      ],
+      requires: ["reference:read"],
+    },
+    {
+      permission: "reference:admin",
+      label: [
+        "Administrer les classes et symboles du référentiel",
+        "Administer reference classes and symbols",
+      ],
+      requires: ["reference:read"],
+    },
+    {
       permission: "reference:define",
       requires: ["reference:read"],
       label: ["Créer des versions du référentiel partagé", "Create shared reference versions"],

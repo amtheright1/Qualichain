@@ -90,6 +90,8 @@ export function IndustrialTable({
   columns,
   rows,
   filters = [],
+  filterLabel,
+  emptyAction,
   columnSelector,
   statusFilter,
   savedViews,
@@ -101,6 +103,8 @@ export function IndustrialTable({
   scope?: string;
   columns: Column[];
   rows: Row[];
+  filterLabel?: string;
+  emptyAction?: ReactNode;
   filters?: { value: string; label: string }[];
   columnSelector?: boolean;
   statusFilter?: boolean;
@@ -148,7 +152,7 @@ export function IndustrialTable({
         </label>
         {filters.length > 0 && (
           <label className="field">
-            <span>{tr("type")}</span>
+            <span>{filterLabel ?? (path === "/reference/articles" ? tr("type") : "Type")}</span>
             <select name="filter" defaultValue={filter}>
               <option value="">{locale === "fr" ? "Tous" : "All"}</option>
               {filters.map((item) => (
@@ -279,7 +283,19 @@ export function IndustrialTable({
           </table>
         </section>
       ) : (
-        <EmptyState title={tr("noRows")} />
+        <div className="empty-guidance">
+          <EmptyState title={tr("noRows")} />
+          {term || filter || status ? (
+            <Link
+              className="btn btn-secondary"
+              href={scope ? `${path}?scope=${encodeURIComponent(scope)}` : path}
+            >
+              {fr ? "Effacer les filtres" : "Clear filters"}
+            </Link>
+          ) : (
+            emptyAction
+          )}
+        </div>
       )}
       {articleBulk && visibleRows.some((row) => row.bulkRevision) && (
         <details>
@@ -305,21 +321,24 @@ export function IndustrialTable({
           />
         </details>
       )}
-      <nav className="industrial-pager" aria-label={tr("pageSize")}>
-        <span>
-          {total} · {page} / {pages}
-        </span>
-        {page > 1 && (
-          <Link className="btn btn-secondary" href={pageUrl(page - 1)}>
-            {tr("previous")}
-          </Link>
-        )}
-        {page < pages && (
-          <Link className="btn btn-secondary" href={pageUrl(page + 1)}>
-            {tr("next")}
-          </Link>
-        )}
-      </nav>
+      {total > 0 && (
+        <nav className="industrial-pager" aria-label={tr("pageSize")}>
+          <span>
+            {(page - 1) * size + 1}–{(page - 1) * size + visibleRows.length} {fr ? "sur" : "of"}{" "}
+            {total}
+          </span>
+          {page > 1 && (
+            <Link className="btn btn-secondary" href={pageUrl(page - 1)}>
+              {tr("previous")}
+            </Link>
+          )}
+          {page < pages && (
+            <Link className="btn btn-secondary" href={pageUrl(page + 1)}>
+              {tr("next")}
+            </Link>
+          )}
+        </nav>
+      )}
     </div>
   );
 }

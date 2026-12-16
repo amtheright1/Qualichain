@@ -9,3 +9,11 @@ Filtrage des droits par périmètre, libellés métier, lecture organisationnell
 Contrôles · 44 tests réussis, cinq suites (permissions, gouvernance, SPC, MSA, PPAP). Rendu et invitations à rejouer sur la nouvelle base.
 
 Reprise · Rubriques de saisie, dashboard et scénario vidéo, puis revue visuelle, validation complète et publication.
+
+## Référentiel et pilotage · TRA-01/07/09
+
+Actions client et fournisseur distinctes, filtre de partenaire, pagination masquée sans résultat et effacement des filtres. Les droits de définition, d’édition et de catalogue sont distincts. Le dashboard calcule les taux par projet accessible sur les livrables et relie les tâches. Les alertes et Cpk utilisent la paire projet et caractéristique au lieu du seul code.
+
+Contrôles · 5 tests ciblés sur cinq suites et TypeScript web réussis. Vérification navigateur à suivre.
+
+Reprise · Générer NEXA sur base exclusive, vérifier les pourcentages et les parcours avant et après la refonte.

@@ -22,7 +22,7 @@ export function partyFields(
       : [
           {
             name: "kind",
-            label: tr("type"),
+            label: locale === "fr" ? "Type de partenaire" : "Partner type",
             type: "select" as const,
             required: true,
             options: (["customer", "supplier"] as const).map((value) => ({

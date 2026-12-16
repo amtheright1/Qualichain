@@ -14,6 +14,7 @@ import {
 } from "@/server/industrial-reference";
 import { getProductRevisionWorkflow } from "@/server/product-revision-workflow";
 import { listCharacteristics, listProductRevisions } from "@/server/reference-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import { ReferenceBreadcrumb } from "../../industrial-ui";
 import { IndustrialUsage, ScopedSpecifications } from "./industrial-usage";
@@ -50,7 +51,7 @@ export default async function ProductRevisionWorkflowPage({
   const contexts = await listVisibleRevisionContexts(context.db, context.actor, id);
   const contextId = refQuery(query.context);
   const legacy =
-    context.actor.industrialAccess !== false && hasPermission(context.actor.role, "reference:read");
+    context.actor.industrialAccess !== false && actorHasPermission(context.actor, "reference:read");
   if (contextId && !contexts.some((entry) => entry.id === contextId)) notFound();
   if (!legacy && !contexts.length) {
     return (
