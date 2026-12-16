@@ -1,5 +1,17 @@
 # QualiChain · Rapport de clôture technique web 02 à 08
 
+## Actualisation web du 16 décembre 2026
+
+Les 56 lignes de la [matrice](MATRICE-CONFORMITE-CDC.md) incluent désormais le tableau de bord TRA-07 dans la recette web. **40 mécanismes sont couverts** dans les limites indiquées par ligne. Deux dépendent des modèles autorisés (AMD-07 et PPAP-04), PDS-05 reste volontairement verrouillé par D-14 et 13 concernent les appareils ou la V2. Cette répartition est une synthèse des preuves techniques cumulées. Elle ne vaut pas recette exhaustive de toutes les combinaisons de rôles, approbation client ou certification.
+
+- La gouvernance distingue les droits d’organisation et de projet et sépare davantage les opérations MSA, SPC et PPAP. Pour les anciens rôles personnalisés de préparation PPAP, vérifier explicitement l’autorisation de partage externe.
+- Les partenaires ont deux actions de création distinctes. Les familles et emplacements peuvent être renommés ou archivés avec motif et contrôle d’utilisation. Le poste reste lié aux révisions et preuves concernées.
+- Les menus rétractables, formulaires, tableaux et compteurs sont communs au web. Le portefeuille présente les livrables réellement terminés par projet. Mon travail distingue les tâches en retard.
+- La migration additive 0056 conserve les identifiants. La 0057 ajoute le stockage privé en base pour le mode PostgreSQL. Le mode local conserve ses fichiers. Aucun transfert automatique entre les deux modes.
+- Lancement et comptes privés dans le [guide de démonstration](SCENARIO-DEMONSTRATION-WEB.md). Le [suivi web](WEB-FINALISATION-SUIVI.md) donne les contrôles de la dernière campagne et les réserves. Pour le déploiement, consulter le [guide HTTPS](RECETTE-UTILISATEUR.md).
+
+## Historique de la campagne 02–08
+
 **15 décembre 2026 · Branche locale `feature/industrial-referential` · Code vérifié `59b4312`**
 
 La reprise part de `5a3ac48`. Les onze exigences partielles ont reçu des compléments ou une preuve d’usage. La [matrice](MATRICE-CONFORMITE-CDC.md) distingue **39 mécanismes opérationnels**, deux dépendances documentaires, un verrou mobile et 14 exigences hors de cette clôture. Aucune ligne n’est classée partielle. Ce résultat concerne le périmètre web sur données fictives. La qualification industrielle, les contenus sous licence et les essais du client restent distincts.

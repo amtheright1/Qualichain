@@ -1,5 +1,9 @@
 # Suivi du développement QualiChain
 
+## Web au 16 décembre 2026
+
+La branche `feature/web-finalization` prolonge le socle 02–08. Les détails courants et les points de reprise sont dans le [suivi web](WEB-FINALISATION-SUIVI.md). Voir aussi le [scénario NEXA](SCENARIO-DEMONSTRATION-WEB.md) et le [guide Windows et HTTPS](RECETTE-UTILISATEUR.md). Les états datés ci-dessous sont historiques. Leurs identifiants de commits locaux sont conservés dans les sauvegardes.
+
 ## État au 15 décembre 2026
 
 Branche `feature/industrial-referential`, reprise depuis `5a3ac48`, dernière révision fonctionnelle `59b4312`. Voir le [rapport final](CHANTIERS-02-08-RAPPORT-FINAL.md), la [matrice des preuves](MATRICE-CONFORMITE-CDC.md) et le [guide Windows](RECETTE-UTILISATEUR.md).

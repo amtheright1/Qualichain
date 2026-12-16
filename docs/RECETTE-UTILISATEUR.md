@@ -1,27 +1,35 @@
 # Guide de recette QualiChain
 
-Version web vérifiée le 15 décembre 2026 au code `59b4312`. Voir le [rapport de campagne](CHANTIERS-02-08-RAPPORT-FINAL.md) pour les limites et les contrôles déjà effectués.
+## Recette web NEXA · 16 décembre 2026
 
-## Ouvrir le jeu préparé sous Windows
+Depuis la racine, une fois les dépendances installées via `pnpm install --frozen-lockfile`, exécuter **`node scripts/nexa.mjs`** et ouvrir [localhost:3130](http://localhost:3130/login). Lire le [scénario vidéo et les instructions d’accès](SCENARIO-DEMONSTRATION-WEB.md). Ce jeu dispose de son propre environnement, de sa base, de ses fichiers et d’un secret aléatoire. Le lanceur ne touche pas à la recette historique. Il faut un seul processus web par répertoire PGlite.
 
-Dans une nouvelle fenêtre PowerShell, utiliser le jeu préparé avec deux organisations, huit comptes, six mesures et un dossier PPAP sans PSW. Le serveur de recette est livré arrêté. Le dossier de la campagne automatisée reste séparé. Ne lancer qu’un serveur à la fois sur cette base.
+### Contrôles manuels prioritaires
 
-```powershell
- # Depuis la racine du dépôt
-$recette = 'mega-02-prod-recette-55'
-$dossier = (Resolve-Path -LiteralPath ".data\$recette").Path
-$fichierEnv = Join-Path $dossier 'recette.env'
-$variables = 'AUTH_SECRET','PGLITE_DATA_DIR','ATTACHMENT_STORAGE_DIR','MAIL_LOCAL_DIR','MAIL_PROVIDER','APP_PUBLIC_URL','NEXT_ISOLATED_BUILD'
-if (Get-ChildItem Env: | Where-Object { $_.Name -in $variables }) { throw 'Variables héritées détectées. Ouvrir une session propre pour préserver les bases.' }
-Push-Location apps/web
-try {
-  node "--env-file=$fichierEnv" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3122
-} finally {
-  Pop-Location
-}
-```
+1. Salma, ouvrir Utilisateurs puis Rôles et permissions. Vérifier poste, type de membre, rôle d’organisation et projet. Dans un jeu jetable en mode développement, créer un rôle d’organisation avec « Créer des versions du référentiel partagé ». Vérifier la sélection de la consultation. Inviter un collaborateur sur tous les sites, accepter dans un autre profil via le courrier local et contrôler le rôle. Le responsable de projet ne peut déléguer que des droits autorisés. Contrôler le retrait puis le refus par accès direct.
+2. Avec un gestionnaire habilité, ouvrir Clients et fournisseurs, saisir un code inédit, créer un fournisseur, le renommer puis l’archiver avec motif. Dans Catalogue des articles, créer une famille puis une sous-famille. L’archivage de la famille utilisée doit échouer. Dans Sites et moyens, tester un poste et une machine du même site. Les anciennes références doivent rester lisibles.
+3. Avec Lina, ouvrir SPC, l’étude MSA, le paquet de préparation PDS et le PPAP. Comparer les identifiants des versions. Tester l’export français puis anglais. Avec le profil opérateur, le téléchargement direct du dossier doit échouer. Avec l’administrateur Atlas, le dossier NEXA doit être introuvable.
+4. Comparer la révision B à A sur NX-DIM. Contrôler le projet concerné avant de décider du traitement. Tester les choix de colonnes, les filtres et l’aperçu des imports du référentiel sur une copie dédiée. La première ligne valide peut être importée. La tentative de modification d’une version déjà approuvée doit rester bloquée.
 
-Ouvrir [la connexion](http://localhost:3122/login). Pour les identifiants, consulter uniquement en local `.data\mega-02-prod-recette-55\acces-fixtures.local.json`. Fermer le serveur avec Ctrl+C avant de changer de jeu. En cas de modification du code, relancer la commande de build ci-dessous depuis `apps/web` avec le même fichier d’environnement avant de redémarrer.
+### Héberger une recette HTTPS
+
+Aucun compte hébergeur ni secret de base distante trouvé dans l’environnement de réalisation. Aucun déploiement effectué. Le choix proposé est un **service Node.js Render et une base dédiée Neon**. Vérifier les quotas, la disponibilité régionale et l’absence de frais avant toute création. Ne déployer que la branche relue.
+
+1. Créer une base distante vide réservée à la recette. Pour la démo, la nommer `qualichain_nexa`. Utiliser une connexion PostgreSQL **directe**, chiffrée, avec certificat valide et un rôle dédié propriétaire du seul schéma de recette. Le pilote vérifie le certificat et utilise un verrou de session pour les migrations. Le [pool transactionnel Neon](https://neon.com/docs/connect/connection-pooling) ne garantit pas cette session. Fournir une URL standard sans paramètres supplémentaires hormis éventuellement `sslmode=require` ou `sslmode=verify-full`. Ne pas désactiver la vérification TLS. Refuser l’accès des rôles anonymes aux tables de l’application.
+2. Dans un terminal de provisionnement de confiance, injecter les secrets via le gestionnaire de secrets. Définir `QUALICHAIN_DB=postgres`, `DATABASE_URL` et `AUTH_SECRET` aléatoire d’au moins 32 octets. Exécuter `pnpm db:migrate`. Choisir ensuite **un seul** des parcours ci-dessous. Ne pas exécuter le seed général en ligne.
+   - Pour la démo, exécuter depuis la racine PowerShell `node node_modules/tsx/dist/cli.mjs apps/web/scripts/chantier-02-recette.ts ("nexa-video-" + [guid]::NewGuid().ToString("N").Substring(0,12)) --nexa-postgres`. Le générateur refuse une base contenant déjà des utilisateurs ou entreprises. Il crée les données fictives depuis le code et écrit les accès dans le répertoire privé local annoncé. Il inclut un administrateur plateforme de démonstration. Garder ce compte réservé à la personne en charge de la recette.
+   - Pour une installation sans jeu fictif, définir temporairement `PLATFORM_ADMIN_EMAIL` et `PLATFORM_ADMIN_PASSWORD` (16 à 72 octets), exécuter `pnpm db:platform-admin` puis retirer les deux variables du terminal. La route réservée est `/platform`.
+3. Dans [Render Web Service](https://render.com/docs/web-services), sélectionner le dépôt à sa racine, la branche `feature/web-finalization`, Node 24 et pnpm 12.26.0. Build `corepack enable && pnpm install --frozen-lockfile && pnpm build`. Démarrage `pnpm --filter @qualichain/web exec next start -H 0.0.0.0 -p "$PORT"`. Contrôle HTTP sur `/login`. Renseigner les trois variables serveur de l’étape 2 et `APP_PUBLIC_URL` avec l’origine HTTPS exacte de l’instance. Garder les variables de test local, `NEXT_ISOLATED_BUILD` et les secrets de provisionnement hors du service.
+4. Pour une démo fermée, conserver `MAIL_PROVIDER=local` sans clé d’envoi. L’application de production désactive alors les expéditions et les inscriptions autonomes ne peuvent pas être vérifiées. Pour activer les invitations réelles après autorisation, choisir `MAIL_PROVIDER=resend`, `MAIL_API_KEY`, `MAIL_FROM_ADDRESS` vérifiée et `MAIL_FROM_NAME`. [Render gratuit](https://render.com/docs/free) coupe les ports SMTP usuels, met le service en veille après 15 minutes sans trafic et ne conserve pas le disque local. Sur un hôte qui autorise SMTP, utiliser `MAIL_PROVIDER=smtp`, `MAIL_SMTP_HOST`, `MAIL_SMTP_PORT=587`, `MAIL_SMTP_TLS=starttls`, `MAIL_SMTP_USER`, `MAIL_SMTP_PASSWORD` et les deux variables d’expéditeur.
+5. Avant partage, vérifier HTTPS, cookie sécurisé, connexion réelle, langue, accès direct refusé sans session, téléchargement d’une preuve et persistance après redémarrage. Si le courrier est autorisé, vérifier les liens vers l’origine HTTPS. Transmettre à chacun seulement son compte via un canal confidentiel. Communiquer l’URL de connexion, puis faire vérifier l’organisation, le site et les projets avant toute saisie.
+
+En mode PostgreSQL les fichiers privés sont conservés dans `private_attachment_bytes` avec clé d’organisation. L’accès aux fichiers reste soumis aux services métier. Prévoir la surcharge Base64 d’environ un tiers et la limite applicative de 10 Mio par fichier. Les [limites des fonctions Vercel](https://vercel.com/docs/functions/limitations) imposent de vérifier séparément les gros imports et les réponses ZIP. Le service Node reste préférable ici. Ne pas charger de documents réels sans protection antivirus opérationnelle et validation de l’hébergement.
+
+**Sauvegarde et reprise.** Arrêter les écritures, conserver un instantané fournisseur et une sauvegarde chiffrée incluant les pièces. Avec les paramètres libpq sécurisés fournis par le gestionnaire de secrets, exécuter `pg_dump --format=custom --no-owner --file=qualichain.dump` hors du dépôt. Restaurer dans une seconde base vide via `pg_restore --exit-on-error --no-owner --dbname=qualichain_restore qualichain.dump`. Pointer une instance isolée sur cette copie, appliquer `pnpm db:migrate`, comparer les comptes, versions, signatures et empreintes de pièces avant de changer la connexion. Ne jamais restaurer par-dessus la source. Pour PGlite, serveur arrêté, copier le dossier complet du jeu et ses pièces avant toute montée de version.
+
+## Recette historique MEGA
+
+Les instructions suivantes sont réservées à un **nouveau jeu**. Ne pas redémarrer le code actuel sur le répertoire historique non sauvegardé. Le premier accès applique automatiquement les migrations, y compris 0056 et 0057. Pour éviter un mélange de moteurs, le terminal doit aussi être exempt de `DATABASE_URL` et `QUALICHAIN_DB` et l’environnement de développement doit rester en PGlite.
 
 ## Créer une nouvelle recette isolée sur Windows
 
@@ -29,7 +37,7 @@ Depuis la racine du dépôt, avec Node.js 22 ou plus récent et pnpm 12.26.0, in
 
 ```powershell
 $recette = 'mega-02-prod-ma-recette'
-$variables = 'AUTH_SECRET','PGLITE_DATA_DIR','ATTACHMENT_STORAGE_DIR','MAIL_LOCAL_DIR','MAIL_PROVIDER','APP_PUBLIC_URL','NEXT_ISOLATED_BUILD'
+$variables = 'QUALICHAIN_DB','DATABASE_URL','AUTH_SECRET','PGLITE_DATA_DIR','ATTACHMENT_STORAGE_DIR','MAIL_LOCAL_DIR','MAIL_PROVIDER','APP_PUBLIC_URL','NEXT_ISOLATED_BUILD'
 if (Get-ChildItem Env: | Where-Object { $_.Name -in $variables }) { throw 'Utiliser une session propre' }
 node node_modules/tsx/dist/cli.mjs apps/web/scripts/chantier-02-recette.ts $recette --production-fixture
 if ($LASTEXITCODE -ne 0) { throw 'Création de la recette interrompue' }

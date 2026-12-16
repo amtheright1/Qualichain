@@ -1,16 +1,16 @@
 # Matrice de conformité du cahier des charges
 
-État du 15 décembre 2026, code `59b4312` sur `feature/industrial-referential`. Les 56 identifiants et priorités proviennent du [cahier des charges](../cahier_des_charges_core_tools.md). Voir les [critères d’acceptation](CRITERES-ACCEPTATION.md) et le [rapport de campagne](CHANTIERS-02-08-RAPPORT-FINAL.md).
+État web du 16 décembre 2026, campagne sur `feature/web-finalization`. Les 56 identifiants et priorités proviennent du [cahier des charges](../cahier_des_charges_core_tools.md). Voir les [critères d’acceptation](CRITERES-ACCEPTATION.md) et le [rapport de campagne](CHANTIERS-02-08-RAPPORT-FINAL.md).
 
 | Verdict | Obligatoire | Souhaitable | V2 | Total |
 | --- | ---: | ---: | ---: | ---: |
-| Opérationnel dans les limites précisées par ligne | 32 | 7 | 0 | 39 |
+| Opérationnel dans les limites précisées par ligne | 33 | 7 | 0 | 40 |
 | Dépendance documentaire client | 1 | 1 | 0 | 2 |
 | Publication sous verrou D-14 | 1 | 0 | 0 | 1 |
-| Hors périmètre de cette clôture | 9 | 2 | 3 | 14 |
+| Hors périmètre de cette clôture | 8 | 2 | 3 | 13 |
 | Total | 43 | 10 | 3 | 56 |
 
-Les onze écarts de la reprise ont une preuve technique dans les lignes correspondantes. Le verdict porte sur le fonctionnement vérifié, y compris les mécanismes configurables éprouvés avec des données fictives. Il ne vaut ni homologation normative, ni qualification des résultats pour le site client. Les tests Edge couvrent des parcours représentatifs. La recette utilisateur des variantes reste à faire.
+TRA-07 est réintégré au web. Les 13 lignes hors campagne couvrent dix usages sur appareil et trois extensions V2. Les autres lignes combinent les preuves de la campagne 02–08 et la [recette web de décembre](WEB-FINALISATION-SUIVI.md). Le verdict porte sur le fonctionnement vérifié, y compris les mécanismes configurables éprouvés avec des données fictives. Il ne vaut ni homologation normative, ni qualification des résultats pour le site client. Les tests Edge couvrent des parcours représentatifs. La recette utilisateur des variantes reste à faire.
 
 ## APQP
 
@@ -87,7 +87,7 @@ Les onze écarts de la reprise ont une preuve technique dans les lignes correspo
 | TRA-04 | M | Opérationnel sur le web | Décisions applicatives, sans signature juridique | Séparer rédacteur et approbateur, geler la version et auditer | CA-04/09, `product-revision-workflow.test.ts`, `fmea-increment7.test.ts`, `industrial-work.test.ts`, revue PDS sur instantané immuable avec séparation des acteurs, ppap-services.test.ts, PSW et décision client unique sur archive immuable, refus du doublon et de la réutilisation |
 | TRA-05 | M | Opérationnel sur le web | Recetter les motifs et la conservation selon la politique client | Retrouver la version, l’auteur et le motif sans mutation historique | CA-04/09, migrations et suites de workflow, ppap-services.test.ts, journal rattaché à l’invitation nominative, acteur interne, motif, dossier, téléchargement, décision, fermeture et révocation sans secret, industrial-reference-migration.test.ts, comparaison complète des données historiques restaurées jusqu’à 0055 |
 | TRA-06 | S | Opérationnel en saisie | Connecteur externe selon contrat de source si demandé | Relier une NC identifiée à une chaîne et à sa proposition | `fmea-increment7.test.ts`, le CDC autorise import ou saisie, formulaire NC et réclamation par chaîne avec référence externe et décision indépendante |
-| TRA-07 | M | Vue web disponible, recette des profils en cours | Progression des livrables par projet, actions AMDEC, alertes SPC et Cpk par caractéristique et projet, PSW signés. Valeurs calculées selon le périmètre actif | Vérifier les droits SPC et les dossiers non admissibles indépendamment de la signature | `dashboard-services.test.ts`, Edge NEXA sur les trois taux APQP |
+| TRA-07 | M | Opérationnel sur le web | Progression des livrables par projet, actions AMDEC, alertes SPC et Cpk par caractéristique et projet, PSW signés. Valeurs calculées selon le périmètre actif | Vérifier les droits SPC et les dossiers non admissibles indépendamment de la signature | `dashboard-services.test.ts`, Edge NEXA sur les trois taux APQP, deux actions AMDEC ouvertes, profils qualité et administration, export PPAP contrôlé |
 | TRA-08 | M | Opérationnel sur le web | Fournir les référentiels normatifs autorisés | Une règle applicable pointe sur la version exacte autorisée | CA-02/09, `industrial-reference.test.ts`, modèles APQP versionnés et consultation des classifications client rattachées, 0054 et industrial-reference.test.ts, profil immuable et refus de contexte étranger |
 | TRA-09 | M | Opérationnel sur le web | Recette utilisateur des variantes et contenus client | Réaliser les parcours des chantiers 02 à 08 dans les deux langues | Edge en production, téléchargements PPAP FR et EN, Edge FR/EN sur les sept modules, soumission EN et approbation FR en AMDEC et PDS, portail client en développement dans les deux langues, `dictionaries.test.ts` |
 | TRA-10 | V2 | Hors clôture V1 | Couverture future des suggestions et validation humaine | Conserver l’acceptation explicite et attribuée | `v2-proposal-services.test.ts` |

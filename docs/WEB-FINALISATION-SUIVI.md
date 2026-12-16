@@ -57,3 +57,11 @@ La plateforme partage le menu rétractable et le focus du web. Mon travail disti
 Contrôles · Build de production en un worker, Edge PostgreSQL sur dix profils en plusieurs passages, 1366, 820 et 390 px. ZIP, PDF et Excel contrôlés. Imports CSV sur révision et gamme brouillons sans écrasement de la version figée. Tâche visible au planning et mesure importée. Nouvelle génération PGlite et réutilisation réussies après corrections des codes.
 
 Reprise · Suite Vitest à un worker en cours. Rejouer verify-nexa complet sur la génération locale, compiler la dernière interface, vérifier la branche publiable puis créer la PR.
+
+## Recette générale et préparation de la publication
+
+Le dossier vidéo est distinct de la copie d’écriture. Le guide contient les parcours de 4 min 20 et 12 min 30, les comptes par fonction, le contrôle Edge et le lien vers la procédure HTTPS. Les 55 commits de travail et leur arborescence finale sont conservés. La branche backup/web-raw-20261216 garde les références locales initiales. Dans la copie de publication, 22 versions du guide ont été nettoyées d’un chemin utilisateur. Le dépôt distant existant est public.
+
+Contrôles · 201 tests réussis dans 50 fichiers en 296,96 s, sans relâcher les délais Vitest. Sept workspaces TypeScript et build Next de production réussis. Un nouvel essai Edge après désignation des responsables a signalé un manque de droits du rôle de démonstration. Correction des seules autorisations du rôle fictif.
+
+Reprise · Génération corrigée validée par le script de vérification complet. Les dix sessions Edge sur PGlite passent avec diagnostics vides, y compris les refus 403/404, le ZIP contenant le relevé du lot et les exports dans les deux langues. Terminer les écritures complémentaires sur la copie, Biome et l’historique avant publication.

@@ -394,8 +394,19 @@ export async function addVideoRecords(db: Database, x: Scenario) {
   await saveTenantRole(db, admin, {
     scope: "project",
     name: leadName,
-    description: "Planning et constitution de l’équipe sur le projet attribué",
-    permissions: ["apqp:read", "apqp:manage", "project:team_manage"],
+    description:
+      "Planning, équipe, AMDEC, plans de surveillance et consultation des preuves du projet",
+    permissions: [
+      "apqp:read",
+      "apqp:manage",
+      "project:team_manage",
+      "fmea:read",
+      "fmea:manage",
+      "control_plan:read",
+      "control_plan:manage",
+      "msa:read",
+      "ppap:read",
+    ],
     status: "active",
   });
   const [leadRole] = await db

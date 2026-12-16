@@ -2,6 +2,10 @@
 
 Documentation de référence pour réaliser un SaaS web et mobile de digitalisation des Core Tools qualité. Le cahier des charges original est conservé dans `sources/CDC- Application web et mobile de digitalisation des Core Tools.pdf` ; sa transcription de travail est [`cahier_des_charges_core_tools.md`](cahier_des_charges_core_tools.md). L'index des identifiants et priorités est dans [`sources/EXIGENCES-ORIGINE.md`](sources/EXIGENCES-ORIGINE.md).
 
+## Démonstration web indépendante
+
+Depuis la racine, avec Node.js 22+ et pnpm 12.26.0, installer les dépendances avec `pnpm install --frozen-lockfile` puis lancer `node scripts/nexa.mjs`. Ouvrir [la connexion locale](http://localhost:3130/login). Consulter le [guide vidéo et les accès privés](docs/SCENARIO-DEMONSTRATION-WEB.md) et le [guide de recette et d’hébergement](docs/RECETTE-UTILISATEUR.md). Le jeu NEXA est indépendant de la base de développement.
+
 ## Démarrage rapide
 
 Prérequis : Node.js ≥ 22 et pnpm 12.26.0. Aucun PostgreSQL ni Docker n'est requis en local : la base est PGlite, stockée dans `.data/pglite`.
