@@ -357,7 +357,11 @@ try {
   // .env is optional for local development.
 }
 
-if (process.env.NODE_ENV === "production") {
+if (
+  process.env.NODE_ENV === "production" ||
+  process.env.QUALICHAIN_DB === "postgres" ||
+  process.env.DATABASE_URL
+) {
   throw new Error("The demonstration seed is restricted to local development.");
 }
 

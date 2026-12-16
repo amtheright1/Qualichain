@@ -20,3 +20,9 @@ coverage/
 Thumbs.db
 *.tsbuildinfo
 docs/DEMO-ACCOUNTS.local.md
+/apps/web/next-env.d.ts
+/QualiChain-demo*.zip
+*.bundle
+*.dump
+*.pfx
+.vercel/

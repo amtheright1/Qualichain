@@ -65,3 +65,11 @@ Le dossier vidéo est distinct de la copie d’écriture. Le guide contient les 
 Contrôles · 201 tests réussis dans 50 fichiers en 296,96 s, sans relâcher les délais Vitest. Sept workspaces TypeScript et build Next de production réussis. Un nouvel essai Edge après désignation des responsables a signalé un manque de droits du rôle de démonstration. Correction des seules autorisations du rôle fictif.
 
 Reprise · Génération corrigée validée par le script de vérification complet. Les dix sessions Edge sur PGlite passent avec diagnostics vides, y compris les refus 403/404, le ZIP contenant le relevé du lot et les exports dans les deux langues. Terminer les écritures complémentaires sur la copie, Biome et l’historique avant publication.
+
+## Intégration web et préparation HTTPS
+
+La [PR nº 2](https://github.com/amtheright1/Qualichain/pull/2) a intégré les 58 commits d’écart, dont les deux commits de gouvernance. Le commit de fusion `c107d46` est identique à la version testée `ce04fc8` pour tous les fichiers. Sauvegarde complète Git vérifiée hors publication. Le fichier Next généré reste local. Retrait du rapport de reprise du 14 décembre, remplacé par le rapport final et la matrice.
+
+Contrôles · CI GitHub réussie sur la PR, Biome local sur 398 fichiers, Edge sur une copie jetable pour les deux projets et leurs responsables, la revue MSA, la DFMEA bilingue, la soumission et l’acceptation PDS par deux profils avec publication mobile bloquée, la création et la signature applicative PPAP, les 18 rubriques et le relevé vérifié dans le ZIP. Trois tests ciblés sur la configuration hébergée et TLS, Biome et TypeScript du paquet de données réussis. Sur un PostgreSQL TLS local vierge, deux démarrages consécutifs ont laissé 58 migrations, zéro compte, zéro entreprise et zéro pièce. Le seed a été refusé et les compteurs sont restés à zéro.
+
+Reprise · [Démarrage et mises à jour HTTPS](RECETTE-UTILISATEUR.md#héberger-qualichain-en-https-depuis-main). Réserver une base et des accès distincts par environnement. Les tests locaux ne prouvent ni la livraison réelle des courriels ni le fonctionnement du site public.

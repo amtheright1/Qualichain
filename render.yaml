@@ -1,0 +1,31 @@
+# Free HTTPS validation only. Select an appropriate host before live use.
+services:
+  - type: web
+    name: qualichain-web
+    runtime: node
+    branch: main
+    plan: free
+    autoDeployTrigger: checksPass
+    healthCheckPath: /login
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build
+    startCommand: >-
+      export APP_PUBLIC_URL="${APP_PUBLIC_URL:-$RENDER_EXTERNAL_URL}" &&
+      node node_modules/tsx/dist/cli.mjs packages/db/src/production-cli.ts &&
+      cd apps/web && exec node node_modules/next/dist/bin/next start -H 0.0.0.0 -p "$PORT"
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: QUALICHAIN_DB
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: MAIL_PROVIDER
+        value: resend
+      - key: MAIL_API_KEY
+        sync: false
+      - key: MAIL_FROM_ADDRESS
+        sync: false
+      - key: MAIL_FROM_NAME
+        value: QualiChain
