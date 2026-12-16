@@ -10,13 +10,18 @@ import { hasPermission } from "@qualichain/domain";
 import { and, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { IndustrialRoutingDiagram } from "@/components/industrial-routing-diagram";
+import { ToolReferences } from "@/components/tool-references";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
-import { getApqpProject } from "@/server/apqp-services";
+import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
+import { getCoreToolReference, listCoreToolProjectReferences } from "@/server/core-tool-reference";
 import { listFmeaExports, listFmeaExportTemplates } from "@/server/fmea-export";
 import {
   FMEA_STEPS,
+  getFmeaRouting,
+  listFmeaActionOwners,
   listFmeaActions,
   listFmeaChains,
   listFmeaLibraries,
@@ -43,7 +48,7 @@ export default async function FmeaDetailPage({
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "fmea:read"))
+  if (!(await canUseProjectModule(db, actor, id, "fmea:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -51,10 +56,17 @@ export default async function FmeaDetailPage({
         backLabel={t("common.backToDashboard")}
       />
     );
-  const project = await getApqpProject(db, actor, id);
+  const project = await assertProjectModulePermission(db, actor, id, "fmea:read", true);
+  const canManage = await canUseProjectModule(db, actor, id, "fmea:manage");
   if (!project) notFound();
   const document = (await listFmeas(db, actor, id)).find((row) => row.id === fmeaId);
   if (!document) notFound();
+  const reference = document.productRevisionId
+    ? (await listCoreToolProjectReferences(db, actor, id, "fmea")).find(
+        (row) => row.revisionId === document.productRevisionId,
+      )
+    : undefined;
+  const actionOwners = canManage ? await listFmeaActionOwners(db, actor, fmeaId) : [];
   const [
     structure,
     functions,
@@ -66,6 +78,7 @@ export default async function FmeaDetailPage({
     canonical,
     files,
     evidence,
+    routing,
   ] = await Promise.all([
     listFmeaStructure(db, actor, fmeaId),
     db
@@ -75,26 +88,32 @@ export default async function FmeaDetailPage({
     listFmeaChains(db, actor, fmeaId),
     listFmeaActions(db, actor, fmeaId, new Date().toISOString().slice(0, 10)),
     listFmeaSteps(db, actor, fmeaId),
-    listFmeaRatingProfiles(db, actor),
-    listFmeaLibraries(db, actor),
-    document.productRevisionId
-      ? db
-          .select({
-            id: characteristics.id,
-            code: characteristics.code,
-            name: characteristics.name,
-          })
-          .from(characteristics)
-          .innerJoin(productRevisions, eq(characteristics.productRevisionId, productRevisions.id))
-          .where(
-            and(
-              eq(characteristics.tenantId, actor.tenantId),
-              eq(productRevisions.tenantId, actor.tenantId),
-              eq(productRevisions.projectId, id),
-              eq(characteristics.productRevisionId, document.productRevisionId),
-            ),
-          )
-      : Promise.resolve([]),
+    listFmeaRatingProfiles(db, actor, id),
+    hasPermission(actor.role, "fmea:read") ? listFmeaLibraries(db, actor) : Promise.resolve([]),
+    reference
+      ? getCoreToolReference(db, actor, {
+          module: "fmea",
+          projectId: id,
+          contextId: reference.contextId,
+        }).then((snapshot) => snapshot.specifications)
+      : document.productRevisionId
+        ? db
+            .select({
+              id: characteristics.id,
+              code: characteristics.code,
+              name: characteristics.name,
+            })
+            .from(characteristics)
+            .innerJoin(productRevisions, eq(characteristics.productRevisionId, productRevisions.id))
+            .where(
+              and(
+                eq(characteristics.tenantId, actor.tenantId),
+                eq(productRevisions.tenantId, actor.tenantId),
+                eq(productRevisions.projectId, id),
+                eq(characteristics.productRevisionId, document.productRevisionId),
+              ),
+            )
+        : Promise.resolve([]),
     document.productRevisionId
       ? db
           .select({ id: attachments.id, name: attachments.originalName })
@@ -122,9 +141,14 @@ export default async function FmeaDetailPage({
           eq(fmeaActions.fmeaId, fmeaId),
         ),
       ),
+    step === 2 ? getFmeaRouting(db, actor, fmeaId) : null,
   ]);
   const libraryItems = (
-    await Promise.all(libraries.map((lib) => listFmeaLibraryItems(db, actor, lib.id)))
+    await Promise.all(
+      libraries
+        .filter((lib) => !lib.processFamily || lib.processFamily === document.processFamily)
+        .map((lib) => listFmeaLibraryItems(db, actor, lib.id)),
+    )
   ).flat();
   const profile = profiles.find((row) => row.id === document.ratingProfileId);
   const [proposals, exports, templates] = await Promise.all([
@@ -132,10 +156,7 @@ export default async function FmeaDetailPage({
     listFmeaExports(db, actor, fmeaId),
     listFmeaExportTemplates(db, actor, fmeaId),
   ]);
-  const editable =
-    hasPermission(actor.role, "fmea:manage") &&
-    document.status !== "approved" &&
-    document.status !== "archived";
+  const editable = canManage && document.status !== "approved" && document.status !== "archived";
   const hidden = { projectId: id, fmeaId };
   const option = (rows: { id: string; name?: string; text?: string; code?: string }[]) =>
     rows.map((row) => ({
@@ -170,6 +191,7 @@ export default async function FmeaDetailPage({
     ) : null;
   return (
     <>
+      <ToolReferences module="fmea" projectId={id} revisionId={document.productRevisionId} />
       <PageHeader
         eyebrow={`${project.code} / ${document.code}`}
         title={document.name}
@@ -205,12 +227,39 @@ export default async function FmeaDetailPage({
       ) : null}
       {step === 2 ? (
         <Card title={t("fmea.step2")}>
-          {structure.map((node) => (
-            <p key={node.id}>
-              {node.name}{" "}
-              {node.currentStepCode ? `— ${node.currentStepCode} ${node.currentStepName}` : ""}
-            </p>
-          ))}
+          {routing && (
+            <IndustrialRoutingDiagram
+              locale={locale}
+              operations={routing.operations}
+              edges={routing.edges}
+              editable={false}
+              version={{ routingVersionId: routing.id, expectedLock: "0" }}
+            />
+          )}
+          <ul className="reference-list">
+            {structure.map((node) => {
+              const operation = routing?.operations.find(
+                (row) => row.id === node.routingOperationId,
+              );
+              const elements =
+                routing?.elements.filter((row) => row.stepId === node.processStepId) ?? [];
+              return (
+                <li key={node.id}>
+                  {operation ? `${operation.code} · ${operation.name}` : node.name}
+                  {node.currentStepCode ? ` · ${node.currentStepCode} ${node.currentStepName}` : ""}
+                  {elements.length > 0 && (
+                    <ul>
+                      {elements.map((element) => (
+                        <li key={element.id}>
+                          {element.category} · {element.name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
           {!structure.length ? <EmptyState title={t("fmea.empty")} /> : null}
           {form("node", [
             { name: "name", label: t("fmea.name"), required: true },
@@ -264,9 +313,11 @@ export default async function FmeaDetailPage({
                   {mode.causes.map((cause) => (
                     <p key={cause.id}>
                       {t("fmea.cause")}: {cause.causeText} · S/O/D {cause.severity}/
-                      {cause.occurrence}/{cause.detection}· RPN{" "}
-                      {cause.rating?.rpn ?? t("fmea.none")} · AP{" "}
-                      {cause.rating?.actionPriority ?? t("fmea.unconfigured")}
+                      {cause.occurrence}/{cause.detection}
+                      {profile?.showRpn !== false && (
+                        <> · RPN {cause.rating?.rpn ?? t("fmea.none")}</>
+                      )}{" "}
+                      · AP {cause.rating?.actionPriority ?? t("fmea.unconfigured")}
                       {cause.characteristicId
                         ? ` · ${t("fmea.characteristic")}: ${canonical.find((c) => c.id === cause.characteristicId)?.code ?? cause.characteristicId}`
                         : ""}
@@ -384,10 +435,7 @@ export default async function FmeaDetailPage({
               label: t("fmea.owner"),
               type: "select",
               required: true,
-              options: project.teamMembers.map((member) => ({
-                id: member.userId,
-                label: member.displayName,
-              })),
+              options: actionOwners,
             },
             { name: "dueDate", label: t("fmea.due"), type: "date", required: true },
           ])}
@@ -450,7 +498,7 @@ export default async function FmeaDetailPage({
           <p>{t("fmea.rerateHelp")}</p>
           {actions.map((action) => (
             <p key={action.id}>
-              {action.description} · {action.status}
+              {action.description} · {translateDynamic(locale, `fmea.${action.status}`)}
             </p>
           ))}
           {editable && profile ? (
@@ -607,7 +655,7 @@ export default async function FmeaDetailPage({
                 ) : null}
               </div>
             ))}
-            {editable ? null : hasPermission(actor.role, "fmea:manage") ? (
+            {editable ? null : canManage ? (
               <FmeaForm
                 review
                 kind="proposal"

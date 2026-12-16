@@ -5,8 +5,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
-import { getApqpProject } from "@/server/apqp-services";
-import { listFmeaRatingProfiles, listFmeas } from "@/server/fmea-services";
+import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
+import {
+  listFmeaLibraries,
+  listFmeaRatingProfiles,
+  listFmeaRoutingChoices,
+  listFmeas,
+} from "@/server/fmea-services";
+import { listApprovedProjectReferenceRevisions } from "@/server/industrial-reference";
 import { requireRequestContext } from "@/server/session";
 import { FmeaForm } from "../../forms";
 
@@ -15,7 +21,7 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "fmea:read"))
+  if (!(await canUseProjectModule(db, actor, id, "fmea:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -23,11 +29,19 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
         backLabel={t("common.backToDashboard")}
       />
     );
-  const project = await getApqpProject(db, actor, id);
+  const project = await assertProjectModulePermission(db, actor, id, "fmea:read", true);
+  const canManage = await canUseProjectModule(db, actor, id, "fmea:manage");
   if (!project) notFound();
-  const [documents, profiles, revisions] = await Promise.all([
+  const families = [
+    ...new Set(
+      (hasPermission(actor.role, "fmea:read") ? await listFmeaLibraries(db, actor) : []).flatMap(
+        (lib) => lib.processFamily ?? [],
+      ),
+    ),
+  ];
+  const [documents, profiles, revisions, attached, routings] = await Promise.all([
     listFmeas(db, actor, id),
-    listFmeaRatingProfiles(db, actor),
+    listFmeaRatingProfiles(db, actor, id),
     db
       .select({
         id: productRevisions.id,
@@ -43,7 +57,12 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
           eq(productRevisions.projectId, id),
         ),
       ),
+    canManage
+      ? listApprovedProjectReferenceRevisions(db, actor, { projectId: id, siteId: project.siteId })
+      : [],
+    canManage ? listFmeaRoutingChoices(db, actor, id) : [],
   ]);
+  const choices = [...new Map([...revisions, ...attached].map((row) => [row.id, row])).values()];
   return (
     <>
       <PageHeader
@@ -68,7 +87,7 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
           <EmptyState title={t("fmea.emptyDocuments")} />
         )}
       </Card>
-      {hasPermission(actor.role, "fmea:manage") ? (
+      {canManage ? (
         <Card title={t("fmea.newDocument")}>
           <FmeaForm
             kind="document"
@@ -92,10 +111,25 @@ export default async function FmeaProjectPage({ params }: { params: Promise<{ id
                 name: "productRevisionId",
                 label: t("fmea.revisionId"),
                 type: "select",
-                options: revisions.map((revision) => ({
+                options: choices.map((revision) => ({
                   id: revision.id,
                   label: `${revision.productCode} — ${revision.revision}`,
                 })),
+              },
+              {
+                name: "routingVersionId",
+                label: t("fmea.routing"),
+                type: "select",
+                options: routings.map((routing) => ({
+                  id: routing.id,
+                  label: `${routing.productCode} · ${routing.revision} / ${routing.code} · ${routing.name} v${routing.version}`,
+                })),
+              },
+              {
+                name: "processFamily",
+                label: t("fmea.family"),
+                type: "select",
+                options: families.map((id) => ({ id, label: id })),
               },
               {
                 name: "ratingProfileId",

@@ -15,13 +15,17 @@
   "scripts": {
     "migrate": "tsx src/migrate-cli.ts",
     "seed": "tsx src/seed.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "platform-admin": "tsx src/provision-platform.ts",
+    "platform-recover": "tsx src/platform-admin-recovery-cli.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.2",
     "@qualichain/auth": "workspace:*",
     "@qualichain/domain": "workspace:*",
-    "drizzle-orm": "^0.45.4"
+    "@types/pg": "8.15.5",
+    "drizzle-orm": "^0.45.4",
+    "pg": "8.16.3"
   },
   "devDependencies": {
     "tsx": "^4.20.0",

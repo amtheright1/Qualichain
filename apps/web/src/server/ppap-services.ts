@@ -7,6 +7,7 @@ import {
   fmeas,
   msaInstruments,
   msaStudies,
+  msaStudyReviews,
   type PpapItemStatus,
   type PpapSourceKind,
   type PpapSubmissionStatus,
@@ -17,6 +18,7 @@ import {
   ppapPsw,
   ppapSubmissionItems,
   ppapSubmissions,
+  productRevisionContexts,
   productRevisions,
   products,
   projectDeliverables,
@@ -25,8 +27,11 @@ import {
   spcCapabilityStudies,
 } from "@qualichain/db/schema";
 import type { Permission } from "@qualichain/domain";
-import { and, asc, desc, eq } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { and, asc, desc, eq, exists, getTableColumns, or } from "drizzle-orm";
+import { assertProjectModulePermission } from "./apqp-services";
+import { checkRule, pinRule } from "./customer-rules";
+import { applicableRevision, evidenceProject } from "./evidence-project";
+import { listApprovedProjectReferenceRevisions } from "./industrial-reference";
 import {
   type Actor,
   assertPermission,
@@ -75,6 +80,7 @@ type SubmissionRow = typeof ppapSubmissions.$inferSelect;
 type ItemRow = typeof ppapSubmissionItems.$inferSelect;
 type RevisionContext = {
   projectId: string;
+  siteId: string | null;
   revisionId: string;
   revisionLabel: string;
   productCode: string;
@@ -115,6 +121,7 @@ export async function createPpapProfile(
   db: DbExecutor,
   actor: Actor,
   input: {
+    requirementId?: string;
     code: string;
     name: string;
     version: number;
@@ -127,6 +134,7 @@ export async function createPpapProfile(
   levelRuleIds: Record<number, string>;
 }> {
   assertPermission(actor, "ppap:manage");
+  const binding = await pinRule(db, actor, "ppap", input.requirementId);
   const code = text(input.code, "profile_code");
   const name = text(input.name, "profile_name");
   if (!Number.isInteger(input.version) || input.version < 1)
@@ -172,6 +180,7 @@ export async function createPpapProfile(
   try {
     await db.transaction(async (tx) => {
       await tx.insert(ppapClientProfiles).values({
+        ...binding,
         id: profileId,
         tenantId: actor.tenantId,
         code,
@@ -230,6 +239,7 @@ export async function createPpapProfile(
         entityType: "ppap_client_profile",
         entityId: profileId,
         metadata: {
+          ...binding,
           code,
           version: input.version,
           elements: input.elements.length,
@@ -245,8 +255,9 @@ export async function createPpapProfile(
   return { profileId, elementIds, levelRuleIds };
 }
 
-export async function listPpapProfiles(db: DbExecutor, actor: Actor) {
-  assertPermission(actor, "ppap:read");
+export async function listPpapProfiles(db: DbExecutor, actor: Actor, projectId?: string) {
+  if (projectId) await assertProjectModulePermission(db, actor, projectId, "ppap:read");
+  else assertPermission(actor, "ppap:read");
   return db
     .select()
     .from(ppapClientProfiles)
@@ -324,9 +335,9 @@ async function submissionAccess(
   actor: Actor,
   submissionId: string,
   permission: Permission,
+  lock = false,
 ) {
-  assertPermission(actor, permission);
-  const [row] = await db
+  const query = db
     .select({
       submission: ppapSubmissions,
       profile: ppapClientProfiles,
@@ -356,17 +367,41 @@ async function submissionAccess(
       ),
     )
     .limit(1);
+  const [row] = await (lock ? query.for("update", { of: ppapSubmissions }) : query);
   if (!row) throw new ServiceError("invalid_ppap_submission", 404);
-  await assertProjectRead(db, actor, row.submission.projectId);
-  return row;
+  const project = await assertProjectModulePermission(
+    db,
+    actor,
+    row.submission.projectId,
+    permission,
+  );
+  return { ...row, project };
 }
 
 async function loadApprovedRevision(
   db: DbExecutor,
   actor: Actor,
-  projectId: string,
+  project: { id: string; siteId: string | null },
   revisionId: string,
-): Promise<{ revisionId: string; revisionLabel: string; productCode: string }> {
+  creating = false,
+): Promise<Pick<RevisionContext, "revisionId" | "revisionLabel" | "productCode" | "siteId">> {
+  const attached = project.siteId
+    ? exists(
+        db
+          .select({ id: productRevisionContexts.id })
+          .from(productRevisionContexts)
+          .where(
+            and(
+              eq(productRevisionContexts.tenantId, actor.tenantId),
+              eq(productRevisionContexts.productRevisionId, productRevisions.id),
+              eq(productRevisionContexts.productId, products.id),
+              eq(productRevisionContexts.siteId, project.siteId),
+              eq(productRevisionContexts.projectId, project.id),
+              eq(productRevisionContexts.origin, "explicit"),
+            ),
+          ),
+      )
+    : undefined;
   const [row] = await db
     .select({
       revision: productRevisions,
@@ -381,17 +416,28 @@ async function loadApprovedRevision(
       and(
         eq(productRevisions.id, revisionId),
         eq(productRevisions.tenantId, actor.tenantId),
-        eq(productRevisions.projectId, projectId),
+        or(eq(productRevisions.projectId, project.id), attached),
       ),
     )
     .limit(1);
   if (!row) throw new ServiceError("invalid_ppap_product_revision", 404);
+  if (creating && row.revision.projectId !== project.id) {
+    const reusable = await listApprovedProjectReferenceRevisions(db, actor, {
+      projectId: project.id,
+      siteId: project.siteId,
+    });
+    if (!reusable.some((item) => item.id === revisionId))
+      throw new ServiceError("invalid_ppap_product_revision", 404);
+  }
+  if (!(await applicableRevision(db, actor, project, revisionId)))
+    throw new ServiceError("revision_not_applicable", 409);
   if (row.revision.status !== "approved")
     throw new ServiceError("ppap_product_revision_approved_required", 409);
   return {
     revisionId: row.revision.id,
     revisionLabel: row.revision.revision,
     productCode: row.product.code,
+    siteId: project.siteId,
   };
 }
 
@@ -413,6 +459,7 @@ async function resolveSource(
   submissionId: string,
   context: RevisionContext,
   element: ElementRow,
+  previousSourceId?: string | null,
 ): Promise<SourceResolution> {
   const selector = element.sourceSelector?.trim() || null;
   switch (element.sourceKind) {
@@ -538,6 +585,15 @@ async function resolveSource(
             eq(controlPlans.tenantId, actor.tenantId),
           ),
         )
+        .innerJoin(
+          fmeas,
+          and(
+            eq(fmeas.tenantId, actor.tenantId),
+            eq(fmeas.id, controlPlanRevisions.sourceFmeaId),
+            eq(fmeas.projectId, context.projectId),
+            eq(fmeas.productRevisionId, context.revisionId),
+          ),
+        )
         .where(
           and(
             eq(controlPlanRevisions.tenantId, actor.tenantId),
@@ -555,13 +611,14 @@ async function resolveSource(
         sourceEntityId: row.revision.id,
         sourceVersion: `v${row.revision.version} · ${row.revision.status}`,
         sourceLabel: `${row.plan.code} · v${row.revision.version}`,
-        note: "Plan non publiable dans l'état actuel ; aucune approbation de plan n'est disponible.",
+        note: "La revue web ne vaut pas publication au poste.",
       };
     }
 
     case "msa_study": {
+      if (!context.siteId) return missing(element.sourceKind, "Aucun site associé au projet.");
       const [row] = await db
-        .select({ study: msaStudies, instrument: msaInstruments })
+        .select({ study: msaStudies, instrument: msaInstruments, review: msaStudyReviews })
         .from(msaStudies)
         .innerJoin(
           characteristics,
@@ -570,17 +627,26 @@ async function resolveSource(
             eq(characteristics.tenantId, actor.tenantId),
           ),
         )
-        .leftJoin(
+        .innerJoin(
           msaInstruments,
           and(
             eq(msaStudies.instrumentId, msaInstruments.id),
             eq(msaInstruments.tenantId, actor.tenantId),
+            eq(msaInstruments.siteId, context.siteId),
+          ),
+        )
+        .leftJoin(
+          msaStudyReviews,
+          and(
+            eq(msaStudyReviews.tenantId, actor.tenantId),
+            eq(msaStudyReviews.studyId, msaStudies.id),
           ),
         )
         .where(
           and(
             eq(msaStudies.tenantId, actor.tenantId),
             eq(characteristics.productRevisionId, context.revisionId),
+            eq(evidenceProject(msaStudies), context.projectId),
           ),
         )
         .orderBy(desc(msaStudies.createdAt))
@@ -588,23 +654,28 @@ async function resolveSource(
       if (!row) return missing(element.sourceKind, "Aucune étude MSA liée à la révision.");
       return {
         status:
-          row.study.acceptable === true
-            ? "available"
-            : row.study.acceptable === false
-              ? "rejected"
+          row.review?.decision === "rejected" || row.study.acceptable === false
+            ? "rejected"
+            : row.study.acceptable === true && row.review?.decision === "approved"
+              ? "available"
               : "draft",
         sourceKind: element.sourceKind,
         sourceEntityId: row.study.id,
         sourceVersion: row.study.kind,
         sourceLabel: `${row.instrument?.code ?? "Instrument"} · ${row.study.kind}`,
         note:
-          row.study.acceptable === null
-            ? "Conclusion MSA non validée (aucun seuil client validé)."
-            : null,
+          row.review?.decision === "rejected"
+            ? "Étude rejetée durant la revue qualité."
+            : row.study.acceptable === null
+              ? "Conclusion MSA non validée (aucun seuil client validé)."
+              : row.study.acceptable === true && !row.review
+                ? "Étude conforme aux seuils, en attente de revue qualité."
+                : null,
       };
     }
 
     case "spc_capability": {
+      if (!context.siteId) return missing(element.sourceKind, "Aucun site associé au projet.");
       const [row] = await db
         .select({ study: spcCapabilityStudies, characteristic: characteristics })
         .from(spcCapabilityStudies)
@@ -615,10 +686,19 @@ async function resolveSource(
             eq(characteristics.tenantId, actor.tenantId),
           ),
         )
+        .innerJoin(
+          msaInstruments,
+          and(
+            eq(spcCapabilityStudies.instrumentId, msaInstruments.id),
+            eq(msaInstruments.tenantId, actor.tenantId),
+            eq(msaInstruments.siteId, context.siteId),
+          ),
+        )
         .where(
           and(
             eq(spcCapabilityStudies.tenantId, actor.tenantId),
             eq(characteristics.productRevisionId, context.revisionId),
+            eq(evidenceProject(spcCapabilityStudies), context.projectId),
           ),
         )
         .orderBy(desc(spcCapabilityStudies.createdAt))
@@ -636,7 +716,13 @@ async function resolveSource(
       };
     }
 
-    case "attachment": {
+    case "attachment":
+    case "manual": {
+      if (element.sourceKind === "manual" && !previousSourceId)
+        return missing(
+          element.sourceKind,
+          "Sélectionnez un justificatif exact du projet et de la révision.",
+        );
       const [attachment] = await db
         .select()
         .from(attachments)
@@ -645,7 +731,11 @@ async function resolveSource(
             eq(attachments.tenantId, actor.tenantId),
             eq(attachments.projectId, context.projectId),
             eq(attachments.productRevisionId, context.revisionId),
-            selector ? eq(attachments.logicalName, selector) : undefined,
+            element.sourceKind === "manual" && previousSourceId
+              ? eq(attachments.id, previousSourceId)
+              : selector
+                ? eq(attachments.logicalName, selector)
+                : undefined,
           ),
         )
         .orderBy(desc(attachments.version), desc(attachments.createdAt))
@@ -683,12 +773,6 @@ async function resolveSource(
       };
     }
 
-    case "manual":
-      return missing(
-        element.sourceKind,
-        "Aucune référence module liée ; une source réelle doit être configurée.",
-      );
-
     default:
       return missing("manual", "Source PPAP non prise en charge.");
   }
@@ -698,7 +782,7 @@ async function assembleInTx(
   db: DbExecutor,
   actor: Actor,
   submission: Pick<SubmissionRow, "id" | "tenantId" | "projectId" | "productRevisionId" | "status">,
-  revision: { revisionId: string; revisionLabel: string; productCode: string },
+  revision: Pick<RevisionContext, "revisionId" | "revisionLabel" | "productCode" | "siteId">,
   elements: ElementRow[],
   requiredIds: Set<string>,
 ): Promise<PpapSubmissionStatus> {
@@ -714,6 +798,7 @@ async function assembleInTx(
   const itemsByRequirement = new Map(existing.map((item) => [item.requirementId, item]));
   const context: RevisionContext = {
     projectId: submission.projectId,
+    siteId: revision.siteId,
     revisionId: revision.revisionId,
     revisionLabel: revision.revisionLabel,
     productCode: revision.productCode,
@@ -721,7 +806,15 @@ async function assembleInTx(
   };
 
   for (const element of elements) {
-    const resolution = await resolveSource(db, actor, submission.id, context, element);
+    const item = itemsByRequirement.get(element.id);
+    const resolution = await resolveSource(
+      db,
+      actor,
+      submission.id,
+      context,
+      element,
+      item?.sourceEntityId,
+    );
     const values = {
       required: requiredIds.has(element.id),
       status: resolution.status,
@@ -732,7 +825,6 @@ async function assembleInTx(
       note: resolution.note,
       updatedAt: new Date(),
     };
-    const item = itemsByRequirement.get(element.id);
     if (item) {
       await db
         .update(ppapSubmissionItems)
@@ -785,16 +877,22 @@ export async function createPpapSubmission(
     code: string;
   },
 ): Promise<{ id: string }> {
-  assertPermission(actor, "ppap:manage");
-  await assertProjectRead(db, actor, input.projectId);
-  const { elements } = await loadProfileElements(db, actor, input.profileId);
+  const project = await assertProjectModulePermission(db, actor, input.projectId, "ppap:manage");
+  const { profile, elements } = await loadProfileElements(db, actor, input.profileId);
   const levelRule = await loadLevelRule(db, actor, input.profileId, input.level);
-  const revision = await loadApprovedRevision(db, actor, input.projectId, input.productRevisionId);
   const requiredIds = await loadRequiredRequirementIds(db, actor, levelRule.id);
   const code = text(input.code, "submission_code");
   const id = randomUUID();
   try {
     await db.transaction(async (tx) => {
+      const revision = await loadApprovedRevision(
+        tx,
+        actor,
+        project,
+        input.productRevisionId,
+        true,
+      );
+      await checkRule(tx, actor, profile.requirementId, revision.revisionId);
       await tx.insert(ppapSubmissions).values({
         id,
         tenantId: actor.tenantId,
@@ -847,17 +945,17 @@ export async function createPpapSubmission(
 }
 
 export async function assemblePpapSubmission(db: DbExecutor, actor: Actor, submissionId: string) {
-  assertPermission(actor, "ppap:manage");
   await db.transaction(async (tx) => {
-    const access = await submissionAccess(tx, actor, submissionId, "ppap:manage");
+    const access = await submissionAccess(tx, actor, submissionId, "ppap:manage", true);
     if (access.submission.status === "psw_signed")
       throw new ServiceError("ppap_submission_signed_immutable", 409);
     const revision = await loadApprovedRevision(
       tx,
       actor,
-      access.submission.projectId,
+      access.project,
       access.submission.productRevisionId,
     );
+    await checkRule(tx, actor, access.profile.requirementId, revision.revisionId);
     const { elements } = await loadProfileElements(tx, actor, access.submission.profileId);
     const requiredIds = await loadRequiredRequirementIds(tx, actor, access.submission.levelRuleId);
     const status = await assembleInTx(
@@ -883,6 +981,88 @@ export async function assemblePpapSubmission(db: DbExecutor, actor: Actor, submi
     });
   });
   return getPpapSubmission(db, actor, submissionId);
+}
+
+function manualAttachmentScope(actor: Actor, submission: SubmissionRow) {
+  return and(
+    eq(attachments.tenantId, actor.tenantId),
+    eq(attachments.projectId, submission.projectId),
+    eq(attachments.productRevisionId, submission.productRevisionId),
+  );
+}
+
+export async function listPpapManualAttachments(
+  db: DbExecutor,
+  actor: Actor,
+  submissionId: string,
+) {
+  const { submission } = await submissionAccess(db, actor, submissionId, "ppap:manage");
+  if (submission.status === "psw_signed") return [];
+  return db
+    .select({ id: attachments.id, name: attachments.originalName, version: attachments.version })
+    .from(attachments)
+    .where(manualAttachmentScope(actor, submission))
+    .orderBy(asc(attachments.originalName), desc(attachments.version));
+}
+
+export async function setPpapManualAttachment(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    submissionId: string;
+    itemId: string;
+    attachmentId: string | null;
+    reason: string;
+  },
+) {
+  const reason = input.reason.trim();
+  if (!reason || reason.length > 2000) throw new ServiceError("ppap_manual_reason_required", 400);
+  await db.transaction(async (tx) => {
+    const { submission, project } = await submissionAccess(
+      tx,
+      actor,
+      input.submissionId,
+      "ppap:manage",
+      true,
+    );
+    if (submission.status === "psw_signed")
+      throw new ServiceError("ppap_submission_signed_immutable", 409);
+    const itemScope = and(
+      eq(ppapSubmissionItems.tenantId, actor.tenantId),
+      eq(ppapSubmissionItems.submissionId, submission.id),
+      eq(ppapSubmissionItems.id, input.itemId),
+      eq(ppapSubmissionItems.sourceKind, "manual"),
+    );
+    const [item] = await tx.select().from(ppapSubmissionItems).where(itemScope);
+    if (!item) throw new ServiceError("ppap_invalid_manual_element", 404);
+    const attachmentId = input.attachmentId;
+    if (attachmentId) {
+      const [file] = await tx
+        .select({ id: attachments.id })
+        .from(attachments)
+        .where(and(manualAttachmentScope(actor, submission), eq(attachments.id, attachmentId)));
+      if (!file) throw new ServiceError("ppap_invalid_manual_attachment", 404);
+    }
+    if (item.sourceEntityId === attachmentId) return;
+    await tx.update(ppapSubmissionItems).set({ sourceEntityId: attachmentId }).where(itemScope);
+    const revision = await loadApprovedRevision(tx, actor, project, submission.productRevisionId);
+    const { elements } = await loadProfileElements(tx, actor, submission.profileId);
+    const requiredIds = await loadRequiredRequirementIds(tx, actor, submission.levelRuleId);
+    await assembleInTx(tx, actor, submission, revision, elements, requiredIds);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "ppap.manual_attachment.changed",
+      entityType: "ppap_submission_item",
+      entityId: item.id,
+      metadata: {
+        submissionId: submission.id,
+        previousAttachmentId: item.sourceEntityId,
+        attachmentId,
+        reason,
+      },
+    });
+  });
 }
 
 export async function getPpapSubmission(db: DbExecutor, actor: Actor, submissionId: string) {
@@ -950,6 +1130,8 @@ export async function getPpapSubmission(db: DbExecutor, actor: Actor, submission
 
   return {
     submission: access.submission,
+    siteId: access.project.siteId,
+    industrialAdmissibility: "not_assessed" as const,
     profile: access.profile,
     levelRule: access.levelRule,
     revision: revision ?? null,
@@ -963,11 +1145,28 @@ export async function getPpapSubmission(db: DbExecutor, actor: Actor, submission
 }
 
 export async function listPpapSubmissions(db: DbExecutor, actor: Actor, projectId: string) {
-  assertPermission(actor, "ppap:read");
-  await assertProjectRead(db, actor, projectId);
+  await assertProjectModulePermission(db, actor, projectId, "ppap:read");
   return db
-    .select()
+    .select({
+      ...getTableColumns(ppapSubmissions),
+      productCode: products.code,
+      revision: productRevisions.revision,
+    })
     .from(ppapSubmissions)
+    .leftJoin(
+      productRevisions,
+      and(
+        eq(productRevisions.tenantId, ppapSubmissions.tenantId),
+        eq(productRevisions.id, ppapSubmissions.productRevisionId),
+      ),
+    )
+    .leftJoin(
+      products,
+      and(
+        eq(products.tenantId, productRevisions.tenantId),
+        eq(products.id, productRevisions.productId),
+      ),
+    )
     .where(
       and(eq(ppapSubmissions.tenantId, actor.tenantId), eq(ppapSubmissions.projectId, projectId)),
     )
@@ -990,15 +1189,16 @@ export async function signPpapPsw(
   const signatureIntent = text(input.signatureIntent, "psw_signature_intent");
 
   return db.transaction(async (tx) => {
-    const access = await submissionAccess(tx, actor, input.submissionId, "ppap:sign");
+    const access = await submissionAccess(tx, actor, input.submissionId, "ppap:sign", true);
     if (access.submission.status === "psw_signed")
       throw new ServiceError("ppap_psw_already_signed", 409);
     const revision = await loadApprovedRevision(
       tx,
       actor,
-      access.submission.projectId,
+      access.project,
       access.submission.productRevisionId,
     );
+    await checkRule(tx, actor, access.profile.requirementId, revision.revisionId);
     const { elements } = await loadProfileElements(tx, actor, access.submission.profileId);
     const requiredIds = await loadRequiredRequirementIds(tx, actor, access.submission.levelRuleId);
     const status = await assembleInTx(
@@ -1062,6 +1262,9 @@ export async function signPpapPsw(
       entityType: "ppap_psw",
       entityId: pswId,
       metadata: {
+        requirementId: access.profile.requirementId,
+        classificationIds: access.profile.classificationIds,
+        profileId: access.profile.id,
         submissionId: input.submissionId,
         productRevisionId: access.submission.productRevisionId,
         level: access.submission.level,

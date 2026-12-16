@@ -1,9 +1,9 @@
-import { hasPermission } from "@qualichain/domain";
 import Link from "next/link";
 import { AccessDenied, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 import { createTranslator, getLocale, translateDynamic } from "@/lib/i18n";
-import { listAudit } from "@/server/services";
+import { readOrganization } from "@/server/organization-governance";
+import { actorHasPermission, listAudit } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 
 function actionTone(action: string): string {
@@ -22,15 +22,23 @@ function actionTone(action: string): string {
 export default async function AuditPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; action?: string; page?: string; order?: string }>;
 }) {
   const context = await requireRequestContext();
   const locale = await getLocale();
+  const fr = locale === "fr";
   const t = createTranslator(locale);
   const params = await searchParams;
-  const query = typeof params.q === "string" ? params.q : "";
+  const query = typeof params.q === "string" ? params.q.trim().slice(0, 120) : "";
+  const action = typeof params.action === "string" ? params.action.slice(0, 100) : "";
+  const order = params.order === "oldest" ? "oldest" : "";
+  const number = Number(params.page);
+  const page = Number.isSafeInteger(number) && number >= 1 && number <= 10000 ? number : 1;
+  const pageSize = 25;
+  const linkTo = (value: number) =>
+    `/audit?${new URLSearchParams({ q: query, action, order, page: String(value) })}`;
 
-  if (!hasPermission(context.actor.role, "audit:read")) {
+  if (!actorHasPermission(context.actor, "audit:read")) {
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -40,9 +48,13 @@ export default async function AuditPage({
     );
   }
 
+  const organization = await readOrganization(context.db, context.actor);
   const events = await listAudit(context.db, context.actor, {
     query,
-    limit: 100,
+    limit: pageSize + 1,
+    action: action || undefined,
+    offset: (page - 1) * pageSize,
+    oldestFirst: order === "oldest",
   });
 
   return (
@@ -51,7 +63,7 @@ export default async function AuditPage({
         eyebrow={t("nav.group.governance")}
         title={t("audit.title")}
         subtitle={t("audit.subtitle")}
-        actions={<Badge tone="tone-slate">{t("audit.count", { count: events.length })}</Badge>}
+        actions={<Badge tone="tone-slate">Page {page}</Badge>}
       />
 
       <Card>
@@ -70,6 +82,30 @@ export default async function AuditPage({
               autoComplete="off"
             />
           </label>
+          <select name="action" aria-label="Action" defaultValue={action}>
+            <option value="">{fr ? "Toutes les actions" : "All actions"}</option>
+            {[
+              "role.created",
+              "role.updated",
+              "project.role_assigned",
+              "project.role_removed",
+              "membership.sites_changed",
+              "membership.organization_role_changed",
+              "invitation.created",
+              "invitation.accepted",
+              "tenant.settings_updated",
+              "platform.tenant.activate",
+              "platform.tenant.suspend",
+            ].map((value) => (
+              <option key={value} value={value}>
+                {translateDynamic(locale, `audit.action.${value}`)}
+              </option>
+            ))}
+          </select>
+          <select name="order" aria-label={fr ? "Tri" : "Sort"} defaultValue={order}>
+            <option value="">{fr ? "Plus récentes" : "Newest first"}</option>
+            <option value="oldest">{fr ? "Plus anciennes" : "Oldest first"}</option>
+          </select>
           <button type="submit" className="btn btn-secondary">
             {t("audit.filter")}
           </button>
@@ -95,7 +131,7 @@ export default async function AuditPage({
                 </tr>
               </thead>
               <tbody>
-                {events.map((event) => (
+                {events.slice(0, pageSize).map((event) => (
                   <tr key={event.id}>
                     <td>
                       <Badge tone={actionTone(event.action)}>
@@ -119,18 +155,40 @@ export default async function AuditPage({
                       </div>
                     </td>
                     <td>
-                      <code className="audit-meta" title={JSON.stringify(event.metadata)}>
-                        {Object.keys(event.metadata).length > 0
-                          ? JSON.stringify(event.metadata)
-                          : "—"}
-                      </code>
+                      <details>
+                        <summary>
+                          {typeof event.metadata.reason === "string"
+                            ? event.metadata.reason
+                            : fr
+                              ? "Détails"
+                              : "Details"}
+                        </summary>
+                        <code>{event.action}</code>
+                        <br />
+                        {event.entityId && <code>{event.entityId}</code>}
+                        {Object.keys(event.metadata).length > 0 && (
+                          <pre className="audit-meta">
+                            {JSON.stringify(event.metadata, null, 2)}
+                          </pre>
+                        )}
+                      </details>
                     </td>
-                    <td className="muted nowrap">{formatDateTime(locale, event.occurredAt)}</td>
+                    <td className="muted nowrap">
+                      {formatDateTime(locale, event.occurredAt, organization.profile.timeZone)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        )}
+        {(page > 1 || events.length > pageSize) && (
+          <nav className="toolbar" aria-label="Pagination">
+            {page > 1 && <Link href={linkTo(page - 1)}>{fr ? "Précédente" : "Previous"}</Link>}
+            {events.length > pageSize && (
+              <Link href={linkTo(page + 1)}>{fr ? "Suivante" : "Next"}</Link>
+            )}
+          </nav>
         )}
       </Card>
     </>

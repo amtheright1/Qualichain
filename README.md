@@ -2,6 +2,10 @@
 
 Documentation de référence pour réaliser un SaaS web et mobile de digitalisation des Core Tools qualité. Le cahier des charges original est conservé dans `sources/CDC- Application web et mobile de digitalisation des Core Tools.pdf` ; sa transcription de travail est [`cahier_des_charges_core_tools.md`](cahier_des_charges_core_tools.md). L'index des identifiants et priorités est dans [`sources/EXIGENCES-ORIGINE.md`](sources/EXIGENCES-ORIGINE.md).
 
+## Démonstration web indépendante
+
+Depuis la racine, avec Node.js 22+ et pnpm 12.26.0, installer les dépendances avec `pnpm install --frozen-lockfile` puis lancer `node scripts/nexa.mjs`. Ouvrir [la connexion locale](http://localhost:3130/login). Consulter le [guide vidéo et les accès privés](docs/SCENARIO-DEMONSTRATION-WEB.md) et le [guide de recette et d’hébergement](docs/RECETTE-UTILISATEUR.md). Le jeu NEXA est indépendant de la base de développement.
+
 ## Démarrage rapide
 
 Prérequis : Node.js ≥ 22 et pnpm 12.26.0. Aucun PostgreSQL ni Docker n'est requis en local : la base est PGlite, stockée dans `.data/pglite`.
@@ -13,7 +17,13 @@ pnpm db:seed
 pnpm dev            # http://localhost:3000
 ```
 
-Mot de passe des comptes de démonstration : `Demo1234!`. Comptes principaux : `admin@demo.qualichain.local` (administrateur), `qualite@demo.qualichain.local` (ingénieur qualité), `operateur@demo.qualichain.local` (opérateur), `auditeur@demo.qualichain.local` (auditeur) et `consultant@demo.qualichain.local` (deux organisations). La liste complète et les commandes de vérification sont dans [`AGENTS.md`](AGENTS.md).
+Lors de la première création des comptes de démonstration, renseignez `DEMO_PASSWORD` dans votre fichier `.env` local ignoré par Git. Le seed conserve les mots de passe des comptes déjà créés. Voir le [guide du chantier Gouvernance](docs/CHANTIER-01-GOUVERNANCE.md).
+
+Sous Windows, le script de démarrage accepte explicitement la base, le port, l’URL publique et le fournisseur de messagerie.
+
+```powershell
+.\scripts\dev-local.ps1 -DataDir '.data/pglite-plateforme-test' -Port 3001 -PublicUrl 'http://localhost:3001' -MailProvider local -LocalMailDir '.data/mail-plateforme-test'
+```
 
 ```bash
 pnpm lint
@@ -30,6 +40,8 @@ Toutes les données et tous les comptes sont fictifs. Aucun calcul, seuil ou for
 - [`AGENTS.md`](AGENTS.md) : consignes à lire par l'agent IA avant toute modification.
 - [`cahier_des_charges_core_tools.md`](cahier_des_charges_core_tools.md) : transcription de travail du cahier des charges.
 - [`docs/PLAN-IMPLEMENTATION.md`](docs/PLAN-IMPLEMENTATION.md) : plan directeur, incréments et couverture des 56 exigences.
+- [Architecture du chantier 02-B](docs/CHANTIER-02-B-ARCHITECTURE.md) et commande de recette sur une base isolée.
+- [Interfaces du chantier 02-C](docs/CHANTIER-02-C-INTERFACES.md) et parcours de recette du référentiel.
 - [`docs/PRD.md`](docs/PRD.md) : besoin produit, utilisateurs, périmètre et priorités.
 - [`docs/TRD.md`](docs/TRD.md) : proposition technique, architecture, sécurité, offline et déploiement.
 - [`docs/MODELE-DONNEES.md`](docs/MODELE-DONNEES.md) : concepts métier et diagramme de données.

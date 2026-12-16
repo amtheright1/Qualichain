@@ -3,6 +3,7 @@ export {
   type AddFmeaLibraryItemInput,
   type AssignProjectMemberInput,
   type AttachmentKind,
+  activateApqpProjectDraftSchema,
   addFmeaActionEvidenceSchema,
   addFmeaLibraryItemSchema,
   assignProjectMemberSchema,
@@ -41,6 +42,7 @@ export {
   type ProjectGateReviewInput,
   type ProjectPhaseScheduleInput,
   type ProjectPhaseStatusInput,
+  projectDeliverableDependencySchema,
   projectDeliverableUpdateSchema,
   projectGateReviewSchema,
   projectPhaseScheduleSchema,
@@ -49,6 +51,8 @@ export {
   type RiskRatingBandInput,
   recoteFmeaCauseSchema,
   riskRatingBandSchema,
+  saveApqpProjectDraftSchema,
+  saveApqpTemplateSchema,
   type UpdateFmeaInput,
   type UpdateProjectRiskInput,
   type UploadAttachmentInput,
@@ -73,7 +77,23 @@ export {
   type RegisterInput,
   registerSchema,
 } from "./auth";
+export { COUNTRY_CODES } from "./countries";
+export * from "./governance";
+export * from "./industrial-bom";
+export * from "./industrial-catalogue";
+export * from "./industrial-documents";
+export * from "./industrial-impact";
+export * from "./industrial-import";
+export * from "./industrial-routing";
+export * from "./industrial-specification";
+export * from "./industrial-table";
+export * from "./industrial-work";
 export {
+  type ArchiveArticleInput,
+  type AttachRevisionInput,
+  archiveArticleSchema,
+  attachRevisionSchema,
+  type CloseApplicabilityInput,
   type CreateCharacteristicClassInput,
   type CreateCharacteristicInput,
   type CreateCustomerSymbolInput,
@@ -83,6 +103,7 @@ export {
   type CreateProductRevisionInput,
   type CreateWorkElementCategoryInput,
   type CreateWorkElementInput,
+  closeApplicabilitySchema,
   createCharacteristicClassSchema,
   createCharacteristicSchema,
   createCustomerSymbolSchema,
@@ -95,9 +116,16 @@ export {
   type LinkCharacteristicInput,
   linkCharacteristicSchema,
   productRevisionSchema,
+  type ResolveApplicabilityInput,
+  type RevisionScopeInput,
   referenceCodeSchema,
+  resolveApplicabilitySchema,
+  revisionScopeSchema,
+  type ScheduleApplicabilityInput,
+  scheduleApplicabilitySchema,
   unlinkCharacteristicSchema,
 } from "./reference";
+export * from "./spc-study";
 export {
   type ApproveProductRevisionInput,
   approveProductRevisionSchema,

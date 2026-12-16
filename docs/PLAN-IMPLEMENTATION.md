@@ -129,6 +129,8 @@ Un jeu de données fictif et cohérent est maintenu dans `db/seeds/demo` et marq
 
 **Incrément 19 (2026-12-10, V2 isolée)** — TRA-11 partiel : quiz fil rouge fictif et versionné `DEMO-RAMAQS-THREAD` v1, trois questions FR/EN/ar, score brut sans seuil de réussite ni certification, tentatives append-only/auditées et idempotentes bornées tenant/site/utilisateur (`0022_v2_training.sql`). Le catalogue est un contenu DÉMO figé en code, sans éditeur administrateur. TRA-09 arabe partiel : `lang="ar"`/`dir="rtl"` sur le contenu `/v2/training?lang=ar`, clés propres au lot, shell et autres écrans FR/EN inchangés ; pas de RTL global ni de CSS refactorisé. La migration a été vérifiée sur PGlite temporaire et tests isolés, mais pas appliquée à `.data/pglite` occupée par des serveurs Next préexistants. Aucun effet qualité, contenu normatif, critère CA global ni couverture arabe complète revendiqués.
 
+Le [chantier 02-B](CHANTIER-02-B-ARCHITECTURE.md) étend la fondation TRA-01 avec les identités d’article et de caractéristique, les spécifications versionnées et l’application datée par site et projet. Les contrôles CA-02, CA-04 et CA-09 sont bornés à cette tranche. Les écrans communs de 02-C et la couverture de publication de CA-03 restent à traiter.
+
 ## 6. Couverture détaillée par exigence
 
 Chaque ligne indique les écrans, les règles métier, les données, les critères d'acceptation, les dépendances et l'incrément. Les IDs `CA-xx` renvoient à `docs/CRITERES-ACCEPTATION.md`. Les exigences S et V2 restent dans le périmètre final ; leur incrément indique seulement l'ordre de livraison.

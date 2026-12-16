@@ -6,6 +6,8 @@ import type {
   ProjectPhaseStatus,
 } from "@qualichain/db/schema";
 import {
+  apqpDeliverableDependencies,
+  apqpProjectDrafts,
   apqpProjectTemplates,
   apqpTemplateDeliverables,
   apqpTemplatePhases,
@@ -21,9 +23,10 @@ import {
   projects,
   projectTeamMembers,
   sites,
+  tenants,
   users,
 } from "@qualichain/db/schema";
-import { hasPermission } from "@qualichain/domain";
+import { hasPermission, type Permission } from "@qualichain/domain";
 import type {
   AssignProjectMemberInput,
   CreateApqpProjectInput,
@@ -32,7 +35,14 @@ import type {
   ProjectPhaseScheduleInput,
   ProjectPhaseStatusInput,
 } from "@qualichain/validation";
+import {
+  activateApqpProjectDraftSchema,
+  createApqpProjectSchema,
+  projectDeliverableDependencySchema,
+  saveApqpProjectDraftSchema,
+} from "@qualichain/validation";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { scopedProjectIds } from "./project-role-access";
 import {
   type Actor,
   assertPermission,
@@ -82,6 +92,8 @@ export type ProjectTeamMemberRow = {
   displayName: string;
   email: string;
   role: string;
+  jobTitle?: string | null;
+  roleManaged?: boolean;
   siteId: string | null;
   siteName: string | null;
 };
@@ -135,6 +147,7 @@ export type ProjectCharacteristicRow = {
 };
 
 export type ApqpProjectDetail = ProjectSummary & {
+  ownerUserId: string | null;
   teamMembers: ProjectTeamMemberRow[];
   phases: ProjectPhaseRow[];
   gateReviews: ProjectGateReviewRow[];
@@ -153,17 +166,19 @@ export async function withAudit<T>(
   });
 }
 
+function activeProjectSiteScope(actor: Actor) {
+  return and(
+    eq(sites.tenantId, actor.tenantId),
+    eq(sites.status, "active"),
+    actor.siteId ? eq(sites.id, actor.siteId) : undefined,
+  );
+}
+
 async function assertSite(db: DbExecutor, actor: Actor, siteId: string): Promise<void> {
   const [site] = await db
     .select({ id: sites.id })
     .from(sites)
-    .where(
-      and(
-        eq(sites.id, siteId),
-        eq(sites.tenantId, actor.tenantId),
-        ...(actor.siteId ? [eq(sites.id, actor.siteId)] : []),
-      ),
-    )
+    .where(and(eq(sites.id, siteId), activeProjectSiteScope(actor)))
     .limit(1);
   if (!site) {
     throw new ServiceError("invalid_site", 400);
@@ -182,6 +197,7 @@ async function getProjectRow(
   code: string;
   name: string;
   ownerUserId: string | null;
+  status: string;
 } | null> {
   const [project] = await db
     .select({
@@ -192,12 +208,16 @@ async function getProjectRow(
       code: projects.code,
       name: projects.name,
       ownerUserId: projects.ownerUserId,
+      status: projects.status,
     })
     .from(projects)
+    .innerJoin(tenants, and(eq(tenants.id, projects.tenantId), eq(tenants.status, "active")))
+    .leftJoin(sites, and(eq(sites.id, projects.siteId), eq(sites.tenantId, projects.tenantId)))
     .where(
       and(
         eq(projects.id, projectId),
         eq(projects.tenantId, actor.tenantId),
+        or(isNull(projects.siteId), eq(sites.status, "active")),
         ...(actor.siteId ? [eq(projects.siteId, actor.siteId)] : []),
       ),
     )
@@ -218,8 +238,12 @@ async function isProjectMember(
       and(
         eq(projectTeamMembers.tenantId, actor.tenantId),
         eq(projectTeamMembers.projectId, project.id),
+        eq(projectTeamMembers.roleManaged, false),
         eq(memberships.tenantId, actor.tenantId),
         eq(memberships.userId, actor.userId),
+        eq(memberships.status, "active"),
+        eq(memberships.scopeEnabled, true),
+        eq(memberships.industrialAccess, true),
         ...(project.siteId
           ? [or(isNull(memberships.siteId), eq(memberships.siteId, project.siteId))]
           : [isNull(memberships.siteId)]),
@@ -232,26 +256,135 @@ async function isProjectMember(
   return rows.length > 0;
 }
 
+async function canReadLegacyProject(
+  db: DbExecutor,
+  actor: Actor,
+  project: { id: string; siteId: string | null; apqpTemplateId: string | null },
+) {
+  if (hasPermission(actor.role, "apqp:read")) {
+    if (actor.role === "admin_client" && actor.siteId === null) return true;
+    if (
+      !project.apqpTemplateId &&
+      hasPermission(actor.role, "apqp:manage") &&
+      !(await hasScopedTeamAssignment(db, actor, project.id))
+    )
+      return true;
+    if (await isProjectMember(db, actor, project)) return true;
+  }
+  return false;
+}
+
+function scopedTeamCondition(actor: Actor) {
+  return sql<boolean>`exists (
+    select 1 from project_team_members tm
+    join memberships member on member.id = tm.membership_id and member.tenant_id = tm.tenant_id
+    where tm.tenant_id = ${actor.tenantId} and tm.project_id = projects.id and tm.role_managed
+      and member.user_id = ${actor.userId}
+      and (member.site_id is null or member.site_id = projects.site_id)
+  )`;
+}
+
+async function hasScopedTeamAssignment(db: DbExecutor, actor: Actor, projectId: string) {
+  const [row] = await db
+    .select({ scoped: scopedTeamCondition(actor) })
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.tenantId, actor.tenantId)));
+  return row?.scoped ?? false;
+}
+
+async function canReadProject(
+  db: DbExecutor,
+  actor: Actor,
+  project: { id: string; siteId: string | null; apqpTemplateId: string | null },
+) {
+  return (
+    (await canReadLegacyProject(db, actor, project)) ||
+    (await scopedProjectIds(db, actor, "apqp:read", project.id)).length > 0
+  );
+}
+
 export async function assertProjectRead(db: DbExecutor, actor: Actor, projectId: string) {
-  assertPermission(actor, "apqp:read");
   const project = await getProjectRow(db, actor, projectId);
-  if (!project) {
-    throw new ServiceError("invalid_project", 404);
-  }
-  const isTenantAdmin = actor.role === "admin_client" && actor.siteId === null;
-  const canInitializeProject =
-    project.apqpTemplateId === null && hasPermission(actor.role, "apqp:manage");
-  if (!isTenantAdmin && !canInitializeProject && !(await isProjectMember(db, actor, project))) {
+  if (!project) throw new ServiceError("invalid_project", 404);
+  if (!(await canReadProject(db, actor, project)))
     throw new ServiceError("project_access_denied", 403);
-  }
   return project;
 }
 
+export async function assertProjectModulePermission(
+  db: DbExecutor,
+  actor: Actor,
+  projectId: string,
+  permission: Permission,
+  legacyTeamOnly = false,
+) {
+  const project = await getProjectRow(db, actor, projectId);
+  if (!project) throw new ServiceError("invalid_project", 404);
+  if (hasPermission(actor.role, permission)) {
+    const hasLegacyAccess = legacyTeamOnly
+      ? (actor.role === "admin_client" && !actor.siteId) ||
+        (await isProjectMember(db, actor, project))
+      : await canReadLegacyProject(db, actor, project);
+    if (hasLegacyAccess) return project;
+  }
+  if ((await scopedProjectIds(db, actor, permission, projectId)).length) return project;
+  // Existing full SPC writers retain these operations. Narrow grants never imply full write.
+  if (permission === "quality:measure" || permission === "quality:capability") {
+    if (
+      (hasPermission(actor.role, "quality:write") &&
+        (await canReadLegacyProject(db, actor, project))) ||
+      (await scopedProjectIds(db, actor, "quality:write", projectId)).length
+    )
+      return project;
+  }
+  throw new ServiceError(
+    hasPermission(actor.role, permission) ? "project_access_denied" : "forbidden",
+    403,
+  );
+}
+
+export async function canUseProjectModule(
+  db: DbExecutor,
+  actor: Actor,
+  projectId: string,
+  permission: Permission,
+) {
+  try {
+    await assertProjectModulePermission(
+      db,
+      actor,
+      projectId,
+      permission,
+      permission.startsWith("fmea:"),
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof ServiceError && (error.status === 403 || error.status === 404))
+      return false;
+    throw error;
+  }
+}
+
+export async function canManageApqpProject(
+  db: DbExecutor,
+  actor: Actor,
+  project: { id: string; siteId: string | null },
+) {
+  if (
+    hasPermission(actor.role, "apqp:manage") &&
+    (actor.role === "admin_client" || (await isProjectMember(db, actor, project)))
+  )
+    return true;
+  return (await scopedProjectIds(db, actor, "apqp:manage", project.id)).length > 0;
+}
+
 export async function assertProjectManage(db: DbExecutor, actor: Actor, projectId: string) {
-  assertPermission(actor, "apqp:manage");
   const project = await assertProjectRead(db, actor, projectId);
-  if (actor.role !== "admin_client" && !(await isProjectMember(db, actor, project))) {
-    throw new ServiceError("project_access_denied", 403);
+  if (!(await canManageApqpProject(db, actor, project))) {
+    throw new ServiceError(
+      hasPermission(actor.role, "apqp:manage") ? "project_access_denied" : "forbidden",
+      403,
+    );
   }
   return project;
 }
@@ -270,6 +403,8 @@ async function validateTeamMemberships(
       and(
         eq(memberships.tenantId, actor.tenantId),
         eq(memberships.userId, actor.userId),
+        eq(memberships.status, "active"),
+        eq(memberships.scopeEnabled, true),
         eq(memberships.role, actor.role),
         actor.siteId ? eq(memberships.siteId, actor.siteId) : isNull(memberships.siteId),
       ),
@@ -284,10 +419,16 @@ async function validateTeamMemberships(
     ? await db
         .select({ id: memberships.id, userId: memberships.userId, role: memberships.role })
         .from(memberships)
+        .innerJoin(users, eq(users.id, memberships.userId))
         .where(
           and(
             eq(memberships.tenantId, actor.tenantId),
             inArray(memberships.id, requested),
+            eq(memberships.status, "active"),
+            eq(memberships.scopeEnabled, true),
+            eq(memberships.industrialAccess, true),
+            eq(users.isActive, true),
+            eq(users.platformAdmin, false),
             or(isNull(memberships.siteId), eq(memberships.siteId, siteId)),
             inArray(memberships.role, [...ASSIGNABLE_ROLES]),
           ),
@@ -360,6 +501,8 @@ export async function assignProjectMember(
   actor: Actor,
   input: AssignProjectMemberInput,
 ): Promise<void> {
+  if (actor.role !== "admin_client" || actor.siteId !== null)
+    throw new ServiceError("forbidden", 403);
   const project = await assertProjectManage(db, actor, input.projectId);
   if (!project.siteId) {
     throw new ServiceError("apqp_project_site_required", 400);
@@ -406,44 +549,64 @@ export async function assignProjectMember(
   );
 }
 
-export async function listApqpProjects(db: DbExecutor, actor: Actor): Promise<ProjectSummary[]> {
-  assertPermission(actor, "apqp:read");
-  const isTenantAdmin = actor.role === "admin_client" && actor.siteId === null;
-  const memberRows = isTenantAdmin
-    ? []
-    : await db
-        .select({ projectId: projectTeamMembers.projectId })
-        .from(projectTeamMembers)
-        .innerJoin(
-          memberships,
-          and(
-            eq(memberships.id, projectTeamMembers.membershipId),
-            eq(memberships.tenantId, actor.tenantId),
-          ),
-        )
-        .innerJoin(
-          projects,
-          and(eq(projects.id, projectTeamMembers.projectId), eq(projects.tenantId, actor.tenantId)),
-        )
-        .where(
-          and(
-            eq(projectTeamMembers.tenantId, actor.tenantId),
-            eq(memberships.userId, actor.userId),
-            or(isNull(memberships.siteId), eq(memberships.siteId, projects.siteId)),
-          ),
-        );
-  const conditions = [eq(projects.tenantId, actor.tenantId)];
+export async function listApqpProjects(
+  db: DbExecutor,
+  actor: Actor,
+  permission: Permission = "apqp:read",
+): Promise<ProjectSummary[]> {
+  const scopedIds = await scopedProjectIds(db, actor, permission);
+  const teamOnly = permission.startsWith("fmea:");
+  const legacyRead =
+    hasPermission(actor.role, permission) && (teamOnly || hasPermission(actor.role, "apqp:read"));
+  const isTenantAdmin = legacyRead && actor.role === "admin_client" && actor.siteId === null;
+  const memberRows =
+    isTenantAdmin || !legacyRead
+      ? []
+      : await db
+          .select({ projectId: projectTeamMembers.projectId })
+          .from(projectTeamMembers)
+          .innerJoin(
+            memberships,
+            and(
+              eq(memberships.id, projectTeamMembers.membershipId),
+              eq(memberships.tenantId, actor.tenantId),
+            ),
+          )
+          .innerJoin(
+            projects,
+            and(
+              eq(projects.id, projectTeamMembers.projectId),
+              eq(projects.tenantId, actor.tenantId),
+            ),
+          )
+          .where(
+            and(
+              eq(projectTeamMembers.tenantId, actor.tenantId),
+              eq(projectTeamMembers.roleManaged, false),
+              eq(memberships.userId, actor.userId),
+              eq(memberships.status, "active"),
+              eq(memberships.scopeEnabled, true),
+              eq(memberships.industrialAccess, true),
+              or(isNull(memberships.siteId), eq(memberships.siteId, projects.siteId)),
+            ),
+          );
+  const conditions = [
+    eq(projects.tenantId, actor.tenantId),
+    or(isNull(projects.siteId), eq(sites.status, "active")),
+  ];
   if (actor.siteId) {
     conditions.push(eq(projects.siteId, actor.siteId));
   }
   if (isTenantAdmin) {
     // Tenant administrators can see all tenant projects.
   } else {
-    const allowedIds = memberRows.map((row) => row.projectId);
+    const allowedIds = [...new Set([...memberRows.map((row) => row.projectId), ...scopedIds])];
     conditions.push(
       or(
         ...(allowedIds.length > 0 ? [inArray(projects.id, allowedIds)] : []),
-        ...(canInitializeProjects(actor) ? [isNull(projects.apqpTemplateId)] : []),
+        ...(legacyRead && !teamOnly && canInitializeProjects(actor)
+          ? [and(isNull(projects.apqpTemplateId), sql`not (${scopedTeamCondition(actor)})`)]
+          : []),
       ) ?? sql`false`,
     );
   }
@@ -464,6 +627,7 @@ export async function listApqpProjects(db: DbExecutor, actor: Actor): Promise<Pr
       ownerName: users.displayName,
     })
     .from(projects)
+    .innerJoin(tenants, and(eq(tenants.id, projects.tenantId), eq(tenants.status, "active")))
     .leftJoin(sites, and(eq(sites.id, projects.siteId), eq(sites.tenantId, actor.tenantId)))
     .leftJoin(apqpProjectTemplates, eq(apqpProjectTemplates.id, projects.apqpTemplateId))
     .leftJoin(users, eq(users.id, projects.ownerUserId))
@@ -641,12 +805,150 @@ export async function createProjectFromTemplate(
   return { id: projectId, code };
 }
 
+function projectDraftScope(actor: Actor) {
+  if (actor.industrialAccess === false) throw new ServiceError("forbidden", 403);
+  assertPermission(actor, "apqp:manage");
+  return and(
+    eq(apqpProjectDrafts.tenantId, actor.tenantId),
+    eq(apqpProjectDrafts.ownerUserId, actor.userId),
+    actor.siteId ? eq(apqpProjectDrafts.siteId, actor.siteId) : undefined,
+  );
+}
+
+export async function listApqpProjectDrafts(db: DbExecutor, actor: Actor) {
+  return db
+    .select()
+    .from(apqpProjectDrafts)
+    .where(and(projectDraftScope(actor), isNull(apqpProjectDrafts.activatedProjectId)))
+    .orderBy(desc(apqpProjectDrafts.updatedAt))
+    .limit(50);
+}
+
+export async function listApqpDraftSites(db: DbExecutor, actor: Actor) {
+  projectDraftScope(actor);
+  return db
+    .select({ id: sites.id, code: sites.code, name: sites.name })
+    .from(sites)
+    .where(activeProjectSiteScope(actor))
+    .orderBy(asc(sites.code));
+}
+
+export async function getApqpProjectDraft(db: DbExecutor, actor: Actor, id: string) {
+  const [row] = await db
+    .select()
+    .from(apqpProjectDrafts)
+    .where(and(projectDraftScope(actor), eq(apqpProjectDrafts.id, id)))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function saveApqpProjectDraft(db: DbExecutor, actor: Actor, raw: unknown) {
+  const scope = projectDraftScope(actor);
+  const input = saveApqpProjectDraftSchema.parse(raw);
+  const siteId = input.siteId ?? actor.siteId;
+  const { id, expectedRevision, name, notes } = input;
+  return db.transaction(async (tx) => {
+    if (siteId) await assertSite(tx, actor, siteId);
+    if (input.templateId) {
+      const [template] = await tx
+        .select({ id: apqpProjectTemplates.id })
+        .from(apqpProjectTemplates)
+        .where(
+          and(
+            eq(apqpProjectTemplates.id, input.templateId),
+            eq(apqpProjectTemplates.tenantId, actor.tenantId),
+            eq(apqpProjectTemplates.isActive, true),
+          ),
+        );
+      if (!template) throw new ServiceError("invalid_apqp_template", 400);
+    }
+    const values = {
+      name,
+      notes,
+      siteId,
+      code: input.code ?? null,
+      templateId: input.templateId ?? null,
+    };
+    const [row] =
+      id && expectedRevision !== undefined
+        ? await tx
+            .update(apqpProjectDrafts)
+            .set({ ...values, revision: expectedRevision + 1, updatedAt: new Date() })
+            .where(
+              and(
+                scope,
+                eq(apqpProjectDrafts.id, id),
+                eq(apqpProjectDrafts.revision, expectedRevision),
+                isNull(apqpProjectDrafts.activatedProjectId),
+              ),
+            )
+            .returning()
+        : await tx
+            .insert(apqpProjectDrafts)
+            .values({
+              ...values,
+              id: randomUUID(),
+              tenantId: actor.tenantId,
+              ownerUserId: actor.userId,
+            })
+            .returning();
+    if (!row) throw new ServiceError("apqp_draft_conflict", 409);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: id ? "apqp.draft.updated" : "apqp.draft.created",
+      entityType: "apqp_project_draft",
+      entityId: row.id,
+      metadata: {
+        revision: row.revision,
+        siteId: row.siteId,
+        templateId: row.templateId,
+        code: row.code,
+      },
+    });
+    return row;
+  });
+}
+
+export async function activateApqpProjectDraft(db: DbExecutor, actor: Actor, raw: unknown) {
+  const scope = projectDraftScope(actor);
+  const { id, expectedRevision } = activateApqpProjectDraftSchema.parse(raw);
+  return db.transaction(async (tx) => {
+    const [draft] = await tx
+      .select()
+      .from(apqpProjectDrafts)
+      .where(and(scope, eq(apqpProjectDrafts.id, id)))
+      .for("update");
+    if (!draft) throw new ServiceError("apqp_draft_conflict", 404);
+    if (draft.activatedProjectId) return draft.activatedProjectId;
+    if (draft.revision !== expectedRevision) throw new ServiceError("apqp_draft_conflict", 409);
+    const data = createApqpProjectSchema.safeParse(draft);
+    if (!data.success) throw new ServiceError("apqp_draft_incomplete", 400);
+    const project = await createProjectFromTemplate(tx, actor, data.data);
+    await tx
+      .update(apqpProjectDrafts)
+      .set({ activatedProjectId: project.id, updatedAt: new Date() })
+      .where(and(scope, eq(apqpProjectDrafts.id, id)));
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "apqp.draft.activated",
+      entityType: "apqp_project_draft",
+      entityId: id,
+      metadata: { projectId: project.id, revision: draft.revision },
+    });
+    return project.id;
+  });
+}
+
 export async function initializeProjectFromTemplate(
   db: DbExecutor,
   actor: Actor,
   input: { projectId: string; templateId: string; teamMembershipIds: string[] },
 ): Promise<void> {
   assertPermission(actor, "apqp:manage");
+  if (input.teamMembershipIds.length && (actor.role !== "admin_client" || actor.siteId !== null))
+    throw new ServiceError("forbidden", 403);
   const project = await getProjectRow(db, actor, input.projectId);
   if (!project) {
     throw new ServiceError("invalid_project", 404);
@@ -723,15 +1025,9 @@ export async function getApqpProject(
   actor: Actor,
   projectId: string,
 ): Promise<ApqpProjectDetail | null> {
-  assertPermission(actor, "apqp:read");
   const project = await getProjectRow(db, actor, projectId);
-  if (!project) {
-    return null;
-  }
-  const isTenantAdmin = actor.role === "admin_client" && actor.siteId === null;
-  const canInitializeProject =
-    project.apqpTemplateId === null && hasPermission(actor.role, "apqp:manage");
-  if (!isTenantAdmin && !canInitializeProject && !(await isProjectMember(db, actor, project))) {
+  if (!project) return null;
+  if (!(await canReadProject(db, actor, project))) {
     throw new ServiceError("project_access_denied", 403);
   }
 
@@ -749,6 +1045,7 @@ export async function getApqpProject(
         templateName: apqpProjectTemplates.name,
         templateVersion: apqpProjectTemplates.version,
         isNonNormative: apqpProjectTemplates.isDemo,
+        ownerUserId: projects.ownerUserId,
         ownerName: users.displayName,
       })
       .from(projects)
@@ -771,6 +1068,8 @@ export async function getApqpProject(
         displayName: users.displayName,
         email: users.email,
         role: memberships.role,
+        jobTitle: sql<string | null>`${users.profile}->>'jobTitle'`,
+        roleManaged: projectTeamMembers.roleManaged,
         siteId: memberships.siteId,
         siteName: sites.name,
       })
@@ -788,6 +1087,14 @@ export async function getApqpProject(
         and(
           eq(projectTeamMembers.tenantId, actor.tenantId),
           eq(projectTeamMembers.projectId, project.id),
+          or(
+            eq(projectTeamMembers.roleManaged, false),
+            sql`exists (
+            select 1 from project_team_roles tr
+            where tr.tenant_id = ${projectTeamMembers.tenantId}
+              and tr.team_member_id = ${projectTeamMembers.id}
+          )`,
+          ),
         ),
       )
       .orderBy(asc(users.displayName)),
@@ -909,6 +1216,105 @@ export async function getApqpProject(
     })),
     characteristics: characteristicRows,
   };
+}
+
+export async function listProjectDeliverableDependencies(
+  db: DbExecutor,
+  actor: Actor,
+  projectId: string,
+) {
+  await assertProjectRead(db, actor, projectId);
+  return db
+    .select({
+      predecessorId: apqpDeliverableDependencies.predecessorId,
+      successorId: apqpDeliverableDependencies.successorId,
+    })
+    .from(apqpDeliverableDependencies)
+    .where(
+      and(
+        eq(apqpDeliverableDependencies.tenantId, actor.tenantId),
+        eq(apqpDeliverableDependencies.projectId, projectId),
+      ),
+    );
+}
+
+export async function changeProjectDeliverableDependency(
+  db: DbExecutor,
+  actor: Actor,
+  raw: unknown,
+) {
+  const { projectId, predecessorId, successorId, operation } =
+    projectDeliverableDependencySchema.parse(raw);
+  if (predecessorId === successorId) throw new ServiceError("apqp_dependency_cycle", 409);
+  await db.transaction(async (tx) => {
+    const project = await assertProjectManage(tx, actor, projectId);
+    const [locked] = await tx
+      .select({ status: projects.status })
+      .from(projects)
+      .where(and(eq(projects.tenantId, actor.tenantId), eq(projects.id, project.id)))
+      .for("update");
+    if (locked?.status !== "active") throw new ServiceError("invalid_project", 409);
+    const parts = await tx
+      .select({ id: projectDeliverables.id })
+      .from(projectDeliverables)
+      .where(
+        and(
+          eq(projectDeliverables.tenantId, actor.tenantId),
+          eq(projectDeliverables.projectId, project.id),
+          inArray(projectDeliverables.id, [predecessorId, successorId]),
+        ),
+      );
+    if (parts.length !== 2) throw new ServiceError("invalid_project_deliverable", 404);
+    const scope = and(
+      eq(apqpDeliverableDependencies.tenantId, actor.tenantId),
+      eq(apqpDeliverableDependencies.projectId, project.id),
+    );
+    const identity = {
+      tenantId: actor.tenantId,
+      projectId: project.id,
+      predecessorId,
+      successorId,
+    };
+    if (operation === "add") {
+      const links = await tx.select().from(apqpDeliverableDependencies).where(scope);
+      const successors = new Map<string, string[]>();
+      for (const edge of links) {
+        const children = successors.get(edge.predecessorId) ?? [];
+        children.push(edge.successorId);
+        successors.set(edge.predecessorId, children);
+      }
+      if (successors.get(predecessorId)?.includes(successorId)) return;
+      const frontier = [successorId],
+        visited = new Set<string>();
+      for (const next of frontier) {
+        if (next === predecessorId) throw new ServiceError("apqp_dependency_cycle", 409);
+        if (visited.has(next)) continue;
+        visited.add(next);
+        frontier.push(...(successors.get(next) ?? []));
+      }
+      await tx.insert(apqpDeliverableDependencies).values(identity);
+    } else {
+      const [removed] = await tx
+        .delete(apqpDeliverableDependencies)
+        .where(
+          and(
+            scope,
+            eq(apqpDeliverableDependencies.predecessorId, predecessorId),
+            eq(apqpDeliverableDependencies.successorId, successorId),
+          ),
+        )
+        .returning({ predecessorId: apqpDeliverableDependencies.predecessorId });
+      if (!removed) return;
+    }
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: `apqp.dependency.${operation}`,
+      entityType: "project_deliverable",
+      entityId: successorId,
+      metadata: identity,
+    });
+  });
 }
 
 export async function updateProjectDeliverable(

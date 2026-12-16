@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   characteristicClasses,
   characteristics,
@@ -11,13 +11,25 @@ import {
   controlPlans,
   controlPlanTransitions,
   fmeaCauses,
+  fmeaFailureChains,
   fmeaFailureModes,
+  fmeaFunctions,
+  fmeaStructureNodes,
   fmeas,
   fmeaWorkflowEvents,
+  industrialLocations,
+  industrialRoutingOperations,
+  msaInstruments,
+  msaStudyReviews,
+  planReviews,
+  spcCapabilityStudies,
 } from "@qualichain/db/schema";
-import { and, asc, eq, inArray } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { assertProjectModulePermission, canUseProjectModule } from "./apqp-services";
+import { checkRule, pinRule } from "./customer-rules";
+import { applicableRevision, evidenceProject } from "./evidence-project";
 import { accessibleFmea } from "./fmea-workflow";
+import { assessInstrumentForSpc } from "./msa-services";
 import {
   type Actor,
   assertPermission,
@@ -35,11 +47,15 @@ export type SourceControl = {
   sourceControlText: string;
   characteristicId: string | null;
   processStepId: string | null;
+  routingOperationId: string | null;
 };
 export type PlanIssue = {
   code:
+    | "revision_not_applicable"
+    | "specification_mismatch"
     | "missing_pfmea_control"
     | "source_text_changed"
+    | "routing_operation_changed"
     | "missing_required_field"
     | "instrument_msa_unverified"
     | "workstation_unverified"
@@ -49,15 +65,6 @@ export type PlanIssue = {
   sourceEntityId?: string;
   controlKind?: "prevention" | "detection";
   field?: string;
-};
-// Reserved for increments 9/13. A UUID alone is not proof of calibration or MSA acceptability.
-export type InstrumentVerification = {
-  instrumentId: string;
-  msaStudyId: string;
-  calibrationId: string;
-  acceptable: boolean;
-  verifiedAt: string;
-  policyVersion: string;
 };
 export type MobilePlanContract = {
   planRevisionId: string;
@@ -78,12 +85,14 @@ export async function createPlanPhaseProfile(
   db: DbExecutor,
   actor: Actor,
   input: {
+    requirementId?: string;
     name: string;
     version: number;
     phases: { code: PlanPhase; exitCriteria: string[] }[];
   },
 ) {
   assertPermission(actor, "control_plan:manage");
+  const binding = await pinRule(db, actor, "control_plan", input.requirementId);
   if (actor.role !== "admin_client") throw new ServiceError("forbidden", 403);
   if (
     !Number.isInteger(input.version) ||
@@ -104,6 +113,7 @@ export async function createPlanPhaseProfile(
     id = randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(controlPlanPhaseProfiles).values({
+      ...binding,
       id,
       tenantId: actor.tenantId,
       name,
@@ -134,14 +144,20 @@ export async function createPlanPhaseProfile(
       action: "control_plan.phase_profile.created",
       entityType: "control_plan_phase_profile",
       entityId: id,
-      metadata: { name, version: input.version, phases: input.phases.map((phase) => phase.code) },
+      metadata: {
+        ...binding,
+        name,
+        version: input.version,
+        phases: input.phases.map((phase) => phase.code),
+      },
     });
   });
   return { id };
 }
 
-export async function listPlanPhaseProfiles(db: DbExecutor, actor: Actor) {
-  assertPermission(actor, "control_plan:read");
+export async function listPlanPhaseProfiles(db: DbExecutor, actor: Actor, projectId?: string) {
+  if (projectId) await assertProjectModulePermission(db, actor, projectId, "control_plan:read");
+  else assertPermission(actor, "control_plan:read");
   const profiles = await db
     .select()
     .from(controlPlanPhaseProfiles)
@@ -188,10 +204,29 @@ export async function listPfmeaControls(
   fmeaId: string,
 ): Promise<SourceControl[]> {
   await approvedPfmea(db, actor, fmeaId);
-  const [modes, causes] = await Promise.all([
+  const [modes, causes, nodes] = await Promise.all([
     db
-      .select()
+      .select({
+        mode: fmeaFailureModes,
+        structureNodeId: fmeaFunctions.structureNodeId,
+      })
       .from(fmeaFailureModes)
+      .leftJoin(
+        fmeaFailureChains,
+        and(
+          eq(fmeaFailureChains.id, fmeaFailureModes.failureChainId),
+          eq(fmeaFailureChains.tenantId, actor.tenantId),
+          eq(fmeaFailureChains.fmeaId, fmeaId),
+        ),
+      )
+      .leftJoin(
+        fmeaFunctions,
+        and(
+          eq(fmeaFunctions.id, fmeaFailureChains.functionId),
+          eq(fmeaFunctions.tenantId, actor.tenantId),
+          eq(fmeaFunctions.fmeaId, fmeaId),
+        ),
+      )
       .where(
         and(eq(fmeaFailureModes.tenantId, actor.tenantId), eq(fmeaFailureModes.fmeaId, fmeaId)),
       ),
@@ -199,16 +234,42 @@ export async function listPfmeaControls(
       .select()
       .from(fmeaCauses)
       .where(and(eq(fmeaCauses.tenantId, actor.tenantId), eq(fmeaCauses.fmeaId, fmeaId))),
+    db
+      .select({
+        id: fmeaStructureNodes.id,
+        parentId: fmeaStructureNodes.parentId,
+        routingOperationId: fmeaStructureNodes.routingOperationId,
+        processStepId: fmeaStructureNodes.processStepId,
+      })
+      .from(fmeaStructureNodes)
+      .where(
+        and(eq(fmeaStructureNodes.tenantId, actor.tenantId), eq(fmeaStructureNodes.fmeaId, fmeaId)),
+      ),
   ]);
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const operationsByMode = new Map(
+    modes.map(({ mode, structureNodeId }) => {
+      const visited = new Set<string>();
+      let id = structureNodeId;
+      while (id && !visited.has(id)) {
+        visited.add(id);
+        const node = nodesById.get(id);
+        if (node?.routingOperationId) return [mode.id, node] as const;
+        id = node?.parentId ?? null;
+      }
+      return [mode.id, null] as const;
+    }),
+  );
   const result: SourceControl[] = [];
   for (const row of [
-    ...modes.map((mode) => ({
+    ...modes.map(({ mode }) => ({
       sourceKind: "mode" as const,
       id: mode.id,
       prevention: mode.preventionControl,
       detection: mode.detectionControl,
       characteristicId: null,
-      processStepId: null,
+      processStepId: operationsByMode.get(mode.id)?.processStepId ?? null,
+      routingOperationId: operationsByMode.get(mode.id)?.routingOperationId ?? null,
     })),
     ...causes.map((cause) => ({
       sourceKind: "cause" as const,
@@ -216,7 +277,9 @@ export async function listPfmeaControls(
       prevention: cause.preventionControl,
       detection: cause.detectionControl,
       characteristicId: cause.characteristicId,
-      processStepId: cause.processStepId,
+      processStepId:
+        operationsByMode.get(cause.failureModeId)?.processStepId ?? cause.processStepId,
+      routingOperationId: operationsByMode.get(cause.failureModeId)?.routingOperationId ?? null,
     })),
   ]) {
     for (const controlKind of ["prevention", "detection"] as const) {
@@ -229,6 +292,7 @@ export async function listPfmeaControls(
           sourceControlText: value,
           characteristicId: row.characteristicId,
           processStepId: row.processStepId,
+          routingOperationId: row.routingOperationId,
         });
     }
   }
@@ -236,7 +300,6 @@ export async function listPfmeaControls(
 }
 
 async function planRevisionAccess(db: DbExecutor, actor: Actor, revisionId: string, write = false) {
-  assertPermission(actor, write ? "control_plan:manage" : "control_plan:read");
   const [found] = await db
     .select({ revision: controlPlanRevisions, plan: controlPlans })
     .from(controlPlanRevisions)
@@ -250,11 +313,16 @@ async function planRevisionAccess(db: DbExecutor, actor: Actor, revisionId: stri
     )
     .limit(1);
   if (!found) throw new ServiceError("invalid_control_plan_revision", 404);
-  await assertProjectRead(db, actor, found.plan.projectId);
+  const project = await assertProjectModulePermission(
+    db,
+    actor,
+    found.plan.projectId,
+    write ? "control_plan:manage" : "control_plan:read",
+  );
   await accessibleFmea(db, actor, found.revision.sourceFmeaId);
   if (write && found.revision.status !== "draft")
     throw new ServiceError("control_plan_revision_immutable", 409);
-  return found;
+  return { ...found, project };
 }
 
 async function insertSourceLines(
@@ -283,9 +351,8 @@ export async function createControlPlanFromPfmea(
     name: string;
   },
 ) {
-  assertPermission(actor, "control_plan:manage");
   const source = await approvedPfmea(db, actor, input.fmeaId);
-  await assertProjectRead(db, actor, source.projectId);
+  await assertProjectModulePermission(db, actor, source.projectId, "control_plan:manage");
   const [first] = await db
     .select()
     .from(controlPlanPhaseRules)
@@ -298,7 +365,10 @@ export async function createControlPlanFromPfmea(
     )
     .limit(1);
   const [profile] = await db
-    .select({ id: controlPlanPhaseProfiles.id })
+    .select({
+      id: controlPlanPhaseProfiles.id,
+      requirementId: controlPlanPhaseProfiles.requirementId,
+    })
     .from(controlPlanPhaseProfiles)
     .where(
       and(
@@ -308,6 +378,7 @@ export async function createControlPlanFromPfmea(
     )
     .limit(1);
   if (!first || !profile) throw new ServiceError("invalid_control_plan_phase_profile", 400);
+  await checkRule(db, actor, profile.requirementId, source.productRevisionId);
   const controls = await listPfmeaControls(db, actor, source.id);
   if (!controls.length) throw new ServiceError("control_plan_no_pfmea_controls", 400);
   const id = randomUUID(),
@@ -417,26 +488,204 @@ export async function updateControlPlanLine(
   });
 }
 
+async function planWorkstations(db: DbExecutor, actor: Actor, siteId: string | null) {
+  if (!siteId) return [];
+  return db
+    .select({
+      id: industrialLocations.id,
+      code: industrialLocations.code,
+      name: industrialLocations.name,
+    })
+    .from(industrialLocations)
+    .where(
+      and(
+        eq(industrialLocations.tenantId, actor.tenantId),
+        eq(industrialLocations.siteId, siteId),
+        eq(industrialLocations.kind, "station"),
+        eq(industrialLocations.archived, false),
+      ),
+    )
+    .orderBy(asc(industrialLocations.code))
+    .for("share");
+}
+
+export async function listControlPlanVerificationOptions(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+) {
+  const { project } = await planRevisionAccess(db, actor, revisionId, true);
+  if (project.status !== "active" || !project.siteId) return { instruments: [], workstations: [] };
+  if (!(await canUseProjectModule(db, actor, project.id, "msa:read")))
+    return { instruments: [], workstations: [] };
+  const [instruments, workstations] = await Promise.all([
+    db
+      .select({ id: msaInstruments.id, code: msaInstruments.code, name: msaInstruments.name })
+      .from(msaInstruments)
+      .where(
+        and(
+          eq(msaInstruments.tenantId, actor.tenantId),
+          eq(msaInstruments.siteId, project.siteId),
+          eq(msaInstruments.status, "active"),
+        ),
+      )
+      .orderBy(asc(msaInstruments.code)),
+    planWorkstations(db, actor, project.siteId),
+  ]);
+  return { instruments, workstations };
+}
+
+async function verifyPlanInstrument(
+  db: DbExecutor,
+  actor: Actor,
+  projectId: string,
+  siteId: string,
+  instrumentId: string,
+  characteristicId: string,
+  at: Date,
+) {
+  const [instrument] = await db
+    .select({ id: msaInstruments.id })
+    .from(msaInstruments)
+    .where(
+      and(
+        eq(msaInstruments.id, instrumentId),
+        eq(msaInstruments.tenantId, actor.tenantId),
+        eq(msaInstruments.siteId, siteId),
+      ),
+    );
+  if (!instrument) return null;
+  try {
+    const evidence = await assessInstrumentForSpc(db, actor, {
+      projectId,
+      instrumentId,
+      characteristicId,
+      at,
+    });
+    if (!evidence.allowed || evidence.derogationId || !evidence.studyId || !evidence.calibrationId)
+      return null;
+    return { msaStudyId: evidence.studyId, calibrationId: evidence.calibrationId };
+  } catch (error) {
+    if (error instanceof ServiceError && [403, 404].includes(error.status)) return null;
+    throw error;
+  }
+}
+
+export async function verifyControlPlanLine(
+  db: DbExecutor,
+  actor: Actor,
+  input: { revisionId: string; lineId: string; instrumentId?: string; workstationId: string },
+) {
+  await db.transaction(async (tx) => {
+    const { project, revision } = await planRevisionAccess(tx, actor, input.revisionId, true);
+    const [locked] = await tx
+      .select({ status: controlPlanRevisions.status })
+      .from(controlPlanRevisions)
+      .where(
+        and(
+          eq(controlPlanRevisions.id, revision.id),
+          eq(controlPlanRevisions.tenantId, actor.tenantId),
+        ),
+      )
+      .for("update");
+    if (locked?.status !== "draft" || project.status !== "active" || !project.siteId)
+      throw new ServiceError("control_plan_revision_immutable", 409);
+    await assertProjectModulePermission(tx, actor, project.id, "msa:read");
+    const filter = and(
+      eq(controlPlanLines.id, input.lineId),
+      eq(controlPlanLines.tenantId, actor.tenantId),
+      eq(controlPlanLines.revisionId, revision.id),
+    );
+    const [line] = await tx.select().from(controlPlanLines).where(filter);
+    if (!line) throw new ServiceError("invalid_control_plan_line", 404);
+    const workstations = await planWorkstations(tx, actor, project.siteId);
+    if (!workstations.some((station) => station.id === input.workstationId))
+      throw new ServiceError("control_plan_workstation_invalid", 400);
+    if (line.routingOperationId) {
+      const [operation] = await tx
+        .select({ workstationId: industrialRoutingOperations.workstationId })
+        .from(industrialRoutingOperations)
+        .where(
+          and(
+            eq(industrialRoutingOperations.id, line.routingOperationId),
+            eq(industrialRoutingOperations.tenantId, actor.tenantId),
+            eq(industrialRoutingOperations.siteId, project.siteId),
+          ),
+        );
+      if (
+        !operation ||
+        (operation.workstationId && operation.workstationId !== input.workstationId)
+      )
+        throw new ServiceError("control_plan_workstation_invalid", 400);
+    }
+    const at = new Date();
+    const evidence =
+      line.characteristicId && input.instrumentId
+        ? await verifyPlanInstrument(
+            tx,
+            actor,
+            project.id,
+            project.siteId,
+            input.instrumentId,
+            line.characteristicId,
+            at,
+          )
+        : null;
+    if (
+      !evidence &&
+      (line.characteristicId || line.controlKind !== "prevention" || input.instrumentId)
+    )
+      throw new ServiceError("control_plan_measurement_evidence_invalid", 409);
+    const values = {
+      instrumentId: input.instrumentId ?? null,
+      workstationId: input.workstationId,
+      ...evidence,
+    };
+    await tx.update(controlPlanLines).set(values).where(filter);
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "control_plan.line.verified",
+      entityType: "control_plan_line",
+      entityId: line.id,
+      metadata: { revisionId: revision.id, ...values, verifiedAt: at.toISOString() },
+    });
+  });
+}
+
 export async function listControlPlanIssues(
   db: DbExecutor,
   actor: Actor,
   revisionId: string,
 ): Promise<PlanIssue[]> {
-  const { revision, lines } = await getControlPlanRevision(db, actor, revisionId);
+  const { revision, lines, project } = await getControlPlanRevision(db, actor, revisionId);
   const controls = await listPfmeaControls(db, actor, revision.sourceFmeaId);
   const issues: PlanIssue[] = [];
+  const sourceFmea = await accessibleFmea(db, actor, revision.sourceFmeaId);
+  if (
+    sourceFmea.productRevisionId &&
+    !(await applicableRevision(db, actor, project, sourceFmea.productRevisionId))
+  )
+    issues.push({ code: "revision_not_applicable" });
+  const characteristicIds = [...new Set(lines.flatMap((line) => line.characteristicId ?? []))];
   const special = await db
-    .select({ id: characteristics.id })
+    .select({
+      id: characteristics.id,
+      lowerSpec: characteristics.lowerLimit,
+      upperSpec: characteristics.upperLimit,
+    })
     .from(characteristics)
     .innerJoin(characteristicClasses, eq(characteristics.classId, characteristicClasses.id))
     .where(
       and(
         eq(characteristics.tenantId, actor.tenantId),
         eq(characteristicClasses.tenantId, actor.tenantId),
+        inArray(characteristics.id, characteristicIds),
         inArray(characteristicClasses.code, ["CC", "SC", "KC"]),
       ),
     );
   const specialIds = new Set(special.map((row) => row.id));
+  const capability = await findControlPlanCapability(db, actor, project, lines, special);
   for (const source of controls) {
     const line = lines.find(
       (item) =>
@@ -445,9 +694,20 @@ export async function listControlPlanIssues(
         item.controlKind === source.controlKind,
     );
     if (!line) issues.push({ code: "missing_pfmea_control", ...source });
+    else if (
+      line.characteristicId !== source.characteristicId ||
+      line.processStepId !== source.processStepId
+    )
+      issues.push({ code: "specification_mismatch", lineId: line.id, ...source });
     else if (line.sourceControlText !== source.sourceControlText)
       issues.push({ code: "source_text_changed", lineId: line.id, ...source });
+    else if (line.routingOperationId !== source.routingOperationId)
+      issues.push({ code: "routing_operation_changed", lineId: line.id, ...source });
   }
+  const at = new Date();
+  const workstations = new Set(
+    (await planWorkstations(db, actor, project.siteId)).map((row) => row.id),
+  );
   for (const line of lines) {
     for (const field of [
       "measurementMethod",
@@ -459,13 +719,209 @@ export async function listControlPlanIssues(
       if (!line[field]?.trim())
         issues.push({ code: "missing_required_field", lineId: line.id, field });
     }
-    // Contracts only: the MSA/calibration and workstation services do not exist yet.
-    issues.push({ code: "instrument_msa_unverified", lineId: line.id });
-    issues.push({ code: "workstation_unverified", lineId: line.id });
-    if (line.characteristicId && specialIds.has(line.characteristicId))
+    const evidence =
+      project.siteId &&
+      line.instrumentId &&
+      line.characteristicId &&
+      (await verifyPlanInstrument(
+        db,
+        actor,
+        project.id,
+        project.siteId,
+        line.instrumentId,
+        line.characteristicId,
+        at,
+      ));
+    if (
+      (line.characteristicId || line.controlKind !== "prevention") &&
+      (!evidence ||
+        evidence.msaStudyId !== line.msaStudyId ||
+        evidence.calibrationId !== line.calibrationId)
+    )
+      issues.push({ code: "instrument_msa_unverified", lineId: line.id });
+    if (!line.workstationId || !workstations.has(line.workstationId))
+      issues.push({ code: "workstation_unverified", lineId: line.id });
+    if (line.characteristicId && specialIds.has(line.characteristicId) && !capability.has(line.id))
       issues.push({ code: "ppk_unavailable", lineId: line.id });
   }
   return issues;
+}
+
+type ControlLine = typeof controlPlanLines.$inferSelect;
+type CapabilitySpec = { id: string; lowerSpec: number | null; upperSpec: number | null };
+
+async function findControlPlanCapability(
+  db: DbExecutor,
+  actor: Actor,
+  project: { id: string; siteId: string | null },
+  lines: ControlLine[],
+  specs: CapabilitySpec[],
+) {
+  const evidence = new Map<string, { studyId: string; ppk: number; exploratory: true }>();
+  if (
+    !project.siteId ||
+    !specs.length ||
+    !(await canUseProjectModule(db, actor, project.id, "quality:read"))
+  )
+    return evidence;
+  const rows = await db
+    .select({
+      id: spcCapabilityStudies.id,
+      characteristicId: spcCapabilityStudies.characteristicId,
+      instrumentId: spcCapabilityStudies.instrumentId,
+      inputs: spcCapabilityStudies.inputs,
+      result: spcCapabilityStudies.result,
+    })
+    .from(spcCapabilityStudies)
+    .innerJoin(
+      msaInstruments,
+      and(
+        eq(msaInstruments.id, spcCapabilityStudies.instrumentId),
+        eq(msaInstruments.tenantId, actor.tenantId),
+        eq(msaInstruments.siteId, project.siteId),
+      ),
+    )
+    .where(
+      and(
+        eq(spcCapabilityStudies.tenantId, actor.tenantId),
+        eq(evidenceProject(spcCapabilityStudies), project.id),
+        inArray(
+          spcCapabilityStudies.characteristicId,
+          specs.map((spec) => spec.id),
+        ),
+        inArray(spcCapabilityStudies.instrumentId, [
+          ...new Set(lines.flatMap((line) => line.instrumentId ?? [])),
+        ]),
+      ),
+    )
+    .orderBy(desc(spcCapabilityStudies.createdAt), desc(spcCapabilityStudies.id));
+  for (const line of lines) {
+    const spec = specs.find((item) => item.id === line.characteristicId);
+    if (!spec || !line.instrumentId || (spec.lowerSpec === null && spec.upperSpec === null))
+      continue;
+    const row = rows.find((study) => {
+      if (study.characteristicId !== spec.id || study.instrumentId !== line.instrumentId)
+        return false;
+      const inputs = study.inputs as { lowerSpec?: unknown; upperSpec?: unknown } | null;
+      return inputs?.lowerSpec === spec.lowerSpec && inputs?.upperSpec === spec.upperSpec;
+    });
+    const result = row?.result as { capability?: { ppk?: unknown } } | null;
+    const ppk = result?.capability?.ppk;
+    if (row && typeof ppk === "number" && Number.isFinite(ppk))
+      evidence.set(line.id, { studyId: row.id, ppk, exploratory: true });
+  }
+  return evidence;
+}
+
+export async function getDraftControlPlanWorkstations(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+) {
+  const detail = await getControlPlanRevision(db, actor, revisionId);
+  if (!detail.project.siteId) return { detail, stations: [], assigned: new Map<string, string>() };
+  const operations = await db
+    .select({
+      id: industrialRoutingOperations.id,
+      stationId: industrialRoutingOperations.workstationId,
+    })
+    .from(industrialRoutingOperations)
+    .where(
+      and(
+        eq(industrialRoutingOperations.tenantId, actor.tenantId),
+        eq(industrialRoutingOperations.siteId, detail.project.siteId),
+        inArray(
+          industrialRoutingOperations.id,
+          detail.lines.flatMap((line) => line.routingOperationId ?? []),
+        ),
+      ),
+    );
+  const routed = new Map(operations.map((operation) => [operation.id, operation.stationId]));
+  const assigned = new Map<string, string>();
+  for (const line of detail.lines) {
+    const stationId =
+      line.workstationId ??
+      (line.routingOperationId ? routed.get(line.routingOperationId) : undefined);
+    if (stationId) assigned.set(line.id, stationId);
+  }
+  const ids = new Set(assigned.values());
+  const stations = (await planWorkstations(db, actor, detail.project.siteId)).filter((row) =>
+    ids.has(row.id),
+  );
+  return { detail, stations, assigned };
+}
+
+export async function prepareDraftControlPlanPackage(
+  db: DbExecutor,
+  actor: Actor,
+  revisionId: string,
+  stationId: string,
+) {
+  const { detail, stations, assigned } = await getDraftControlPlanWorkstations(
+    db,
+    actor,
+    revisionId,
+  );
+  const station = stations.find((item) => item.id === stationId);
+  if (!station) throw new ServiceError("control_plan_workstation_invalid", 404);
+  const lines = detail.lines.filter((line) => assigned.get(line.id) === station.id);
+  const specs = await db
+    .select({
+      id: characteristics.id,
+      code: characteristics.code,
+      name: characteristics.name,
+      version: characteristics.specificationVersion,
+      unit: characteristics.unit,
+      nominal: characteristics.nominalValue,
+      lowerSpec: characteristics.lowerLimit,
+      upperSpec: characteristics.upperLimit,
+    })
+    .from(characteristics)
+    .where(
+      and(
+        eq(characteristics.tenantId, actor.tenantId),
+        inArray(
+          characteristics.id,
+          lines.flatMap((line) => line.characteristicId ?? []),
+        ),
+      ),
+    );
+  const byId = new Map(specs.map((spec) => [spec.id, spec]));
+  const [issues, capability] = await Promise.all([
+    listControlPlanIssues(db, actor, revisionId),
+    findControlPlanCapability(db, actor, detail.project, lines, specs),
+  ]);
+  const lineIds = new Set(lines.map((line) => line.id));
+  return {
+    schemaVersion: 1,
+    publishable: false,
+    draft: true,
+    projectId: detail.project.id,
+    siteId: detail.project.siteId,
+    workstation: station,
+    revisionId,
+    version: detail.revision.version,
+    sourceFmeaId: detail.revision.sourceFmeaId,
+    issues: issues.filter((issue) => !issue.lineId || lineIds.has(issue.lineId)),
+    controls: lines.map((line) => ({
+      lineId: line.id,
+      operationId: line.routingOperationId,
+      stepId: line.processStepId,
+      specification: line.characteristicId ? (byId.get(line.characteristicId) ?? null) : null,
+      sourceEntityId: line.sourceEntityId,
+      control: line.sourceControlText,
+      kind: line.controlKind,
+      method: line.measurementMethod,
+      means: line.measurementMeans,
+      sample: line.sample,
+      frequency: line.frequency,
+      reactionPlan: line.reactionPlan,
+      instrumentId: line.instrumentId,
+      studyId: line.msaStudyId,
+      calibrationId: line.calibrationId,
+      capability: capability.get(line.id) ?? null,
+    })),
+  };
 }
 
 export async function listPlanExitCriteria(db: DbExecutor, actor: Actor, revisionId: string) {
@@ -682,9 +1138,14 @@ export async function advanceControlPlanPhase(
     const issues = await listControlPlanIssues(tx, actor, fresh.id);
     if (
       issues.some((issue) =>
-        ["missing_pfmea_control", "source_text_changed", "missing_required_field"].includes(
-          issue.code,
-        ),
+        [
+          "revision_not_applicable",
+          "specification_mismatch",
+          "missing_pfmea_control",
+          "source_text_changed",
+          "routing_operation_changed",
+          "missing_required_field",
+        ].includes(issue.code),
       )
     )
       throw new ServiceError("control_plan_coherence_unresolved", 409);
@@ -698,8 +1159,8 @@ export async function advanceControlPlanPhase(
 }
 
 export async function analyzeControlPlanImpact(db: DbExecutor, actor: Actor, newFmeaId: string) {
-  assertPermission(actor, "control_plan:read");
   const source = await approvedPfmea(db, actor, newFmeaId);
+  await assertProjectModulePermission(db, actor, source.projectId, "control_plan:read");
   const familyId = source.parentFmeaId ?? source.id;
   const versions = await db
     .select({ id: fmeas.id })
@@ -796,7 +1257,7 @@ export async function publishControlPlanRevision(
   revisionId: string,
 ): Promise<never> {
   await planRevisionAccess(db, actor, revisionId, true);
-  // No trusted MSA/calibration/workstation services yet. Never publish a phantom package.
+  // Publication requires a validated mobile package for the workstation (D-14).
   throw new ServiceError("control_plan_publish_blocked_dependencies", 409);
 }
 
@@ -815,4 +1276,185 @@ export async function getMobilePlanContract(
     publishable: false,
     issues,
   };
+}
+
+// An immutable web review covers one exact snapshot. No publication token is issued.
+export async function planReviewState(db: DbExecutor, actor: Actor, revisionId: string) {
+  const { revision, lines, project, phase } = await getControlPlanRevision(db, actor, revisionId);
+  if (!phase) throw new ServiceError("invalid_control_plan_phase", 409);
+  const [profile] = await db
+    .select({
+      id: controlPlanPhaseProfiles.id,
+      version: controlPlanPhaseProfiles.version,
+      requirementId: controlPlanPhaseProfiles.requirementId,
+      classificationIds: controlPlanPhaseProfiles.classificationIds,
+    })
+    .from(controlPlanPhaseProfiles)
+    .where(
+      and(
+        eq(controlPlanPhaseProfiles.tenantId, actor.tenantId),
+        eq(controlPlanPhaseProfiles.id, phase.profileId),
+      ),
+    );
+  if (!profile) throw new ServiceError("invalid_control_plan_phase_profile", 409);
+  if (profile.requirementId) {
+    const source = await accessibleFmea(db, actor, revision.sourceFmeaId);
+    await checkRule(db, actor, profile.requirementId, source.productRevisionId);
+  }
+  const history = await db
+    .select({
+      decision: planReviews.decision,
+      comment: planReviews.comment,
+      sequence: planReviews.sequence,
+      actorId: planReviews.actorId,
+      digest: planReviews.digest,
+      createdAt: planReviews.createdAt,
+    })
+    .from(planReviews)
+    .where(and(eq(planReviews.tenantId, actor.tenantId), eq(planReviews.revisionId, revisionId)))
+    .orderBy(asc(planReviews.sequence));
+  const criteria = await listPlanExitCriteria(db, actor, revisionId);
+  const checks = await db
+    .select()
+    .from(controlPlanCriterionChecks)
+    .where(
+      and(
+        eq(controlPlanCriterionChecks.tenantId, actor.tenantId),
+        eq(controlPlanCriterionChecks.revisionId, revisionId),
+      ),
+    )
+    .orderBy(asc(controlPlanCriterionChecks.occurredAt), asc(controlPlanCriterionChecks.id));
+  const issues = await listControlPlanIssues(db, actor, revisionId);
+  const studies = lines.flatMap((l) => l.msaStudyId ?? []);
+  const reviews = studies.length
+    ? await db
+        .select()
+        .from(msaStudyReviews)
+        .where(
+          and(
+            eq(msaStudyReviews.tenantId, actor.tenantId),
+            inArray(msaStudyReviews.studyId, studies),
+          ),
+        )
+        .orderBy(asc(msaStudyReviews.studyId))
+    : [];
+  const specs = await db
+    .select({
+      id: characteristics.id,
+      lowerSpec: characteristics.lowerLimit,
+      upperSpec: characteristics.upperLimit,
+    })
+    .from(characteristics)
+    .where(
+      and(
+        eq(characteristics.tenantId, actor.tenantId),
+        inArray(
+          characteristics.id,
+          lines.flatMap((l) => l.characteristicId ?? []),
+        ),
+      ),
+    )
+    .orderBy(asc(characteristics.id));
+  lines.sort((a, b) => a.id.localeCompare(b.id));
+  const evidence = await findControlPlanCapability(db, actor, project, lines, specs);
+  const snapshot = {
+    profile,
+    revision,
+    lines,
+    checks,
+    reviews,
+    specs,
+    capability: lines.map((l) => evidence.get(l.id) ?? null),
+    publishable: false,
+  };
+  const digest = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
+  const criteriaMet =
+    criteria.length > 0 &&
+    criteria.every((c) => checks.filter((row) => row.criterionId === c.id).at(-1)?.met);
+  const msaApproved = studies.every((id) =>
+    reviews.some((r) => r.studyId === id && r.decision === "approved"),
+  );
+  const ready =
+    revision.status === "draft" &&
+    project.status === "active" &&
+    lines.length > 0 &&
+    !issues.length &&
+    criteriaMet &&
+    msaApproved;
+  const last = history.at(-1);
+  return {
+    history,
+    ready,
+    criteriaMet,
+    msaApproved,
+    snapshot,
+    digest,
+    current: ready && last?.digest === digest ? last.decision : null,
+    publishable: false,
+  };
+}
+export async function reviewPlan(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    revisionId: string;
+    decision: string;
+    comment: string;
+    sequence: number;
+    digest: string;
+  },
+) {
+  const { revisionId, decision } = input;
+  const comment = text(input.comment, "comment");
+  if (!["submitted", "accepted", "rejected"].includes(decision) || comment.length > 2000)
+    throw new ServiceError("invalid_control_plan_input", 400);
+  return db.transaction(async (tx) => {
+    await planRevisionAccess(tx, actor, revisionId, true);
+    await tx
+      .select({ id: controlPlanRevisions.id })
+      .from(controlPlanRevisions)
+      .where(
+        and(
+          eq(controlPlanRevisions.tenantId, actor.tenantId),
+          eq(controlPlanRevisions.id, revisionId),
+        ),
+      )
+      .for("update");
+    const state = await planReviewState(tx, actor, revisionId);
+    const last = state.history.at(-1);
+    if (state.history.length !== input.sequence || state.digest !== input.digest)
+      throw new ServiceError("control_plan_revision_conflict", 409);
+    if (!state.ready) throw new ServiceError("control_plan_coherence_unresolved", 409);
+    if (decision === "submitted") {
+      if (state.current === "submitted" || state.current === "accepted")
+        throw new ServiceError("control_plan_revision_conflict", 409);
+    } else if (
+      state.current !== "submitted" ||
+      last?.actorId === actor.userId ||
+      actor.role !== "quality_engineer"
+    )
+      throw new ServiceError("forbidden", 403);
+    const id = randomUUID(),
+      sequence = input.sequence + 1;
+    await tx.insert(planReviews).values({
+      id,
+      sequence,
+      tenantId: actor.tenantId,
+      actorId: actor.userId,
+      revisionId,
+      decision,
+      comment,
+      digest: state.digest,
+      snapshot: state.snapshot,
+    });
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "control_plan.web_review",
+      entityType: "control_plan_revision",
+      entityId: revisionId,
+      metadata: { decision, sequence, comment, digest: state.digest, publishable: false },
+    });
+    return { decision, publishable: false };
+  });
 }

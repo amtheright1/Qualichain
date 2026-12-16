@@ -9,8 +9,10 @@ export type VariableRrInput = {
 
 const nonnegative = (value: number) => Math.max(0, value);
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-const variance = (values: number[]) =>
-  values.reduce((sum, value) => sum + (value - mean(values)) ** 2, 0);
+const variance = (values: number[]) => {
+  const center = mean(values);
+  return values.reduce((sum, value) => sum + (value - center) ** 2, 0);
+};
 
 /** Deterministic balanced crossed study. No acceptability threshold or standard constants are bundled. */
 export function calculateVariableRr(input: VariableRrInput) {
@@ -274,7 +276,14 @@ export function calculateAttributeAgreement(trials: AttributeTrial[]) {
   };
 }
 
-export type SpcRuleKind = "beyond_limits" | "same_side" | "trend" | "alternating" | "beyond_sigma";
+export type SpcRuleKind =
+  | "beyond_limits"
+  | "same_side"
+  | "trend"
+  | "alternating"
+  | "beyond_sigma"
+  | "inside_sigma"
+  | "outside_sigma";
 
 export type SpcRule = {
   id: string;
@@ -416,6 +425,36 @@ export function evaluateSpcRules(input: {
         }
         break;
       }
+      case "inside_sigma":
+      case "outside_sigma": {
+        const { runLength, sigmaMultiple } = params;
+        if (
+          !positiveInteger(runLength) ||
+          !sigmaMultiple ||
+          !finiteNumber(sigmaMultiple) ||
+          sigmaMultiple <= 0
+        )
+          throw new Error("invalid_spc_rule_input");
+        if (input.sigma === 0) break;
+        const width = sigmaMultiple * input.sigma;
+        for (let start = 0; start + runLength <= input.values.length; start++) {
+          const window = input.values.slice(start, start + runLength);
+          const hit =
+            rule.kind === "inside_sigma"
+              ? window.every((x) => Math.abs(x - input.centerline) <= width)
+              : window.every((x) => Math.abs(x - input.centerline) > width) &&
+                window.some((x) => x < input.centerline) &&
+                window.some((x) => x > input.centerline);
+          if (hit) {
+            push(
+              rule,
+              window.map((_, i) => i + start),
+            );
+            start += runLength - 1;
+          }
+        }
+        break;
+      }
       case "beyond_sigma": {
         const { n, m, sigmaMultiple } = params;
         if (
@@ -427,6 +466,7 @@ export function evaluateSpcRules(input: {
           sigmaMultiple <= 0
         )
           throw new Error("invalid_spc_rule_input");
+        if (input.sigma === 0) break;
         for (let start = 0; start + m <= input.values.length; start += 1) {
           const window = input.values.slice(start, start + m);
           const above = window
@@ -463,6 +503,24 @@ export function evaluateSpcRules(input: {
 
 export type XbarRConstants = { a2: number; d2: number; d3: number; d4: number };
 export type IndividualsConstants = { e2: number; d2: number; d3: number; d4: number };
+export type XbarSConstants = { c4: number; sigmaMultiplier: number; subgroupSize: number };
+
+export function validXbarSConstants(
+  constants: Record<string, number>,
+): constants is XbarSConstants {
+  const { c4, sigmaMultiplier, subgroupSize } = constants;
+  return (
+    c4 !== undefined &&
+    c4 > 0 &&
+    c4 < 1 &&
+    sigmaMultiplier !== undefined &&
+    finiteNumber(sigmaMultiplier) &&
+    sigmaMultiplier > 0 &&
+    subgroupSize !== undefined &&
+    Number.isInteger(subgroupSize) &&
+    subgroupSize >= 2
+  );
+}
 
 const assertConstants = (constants: Record<string, number>, keys: string[]) => {
   if (
@@ -506,6 +564,53 @@ export function calculateXbarR(input: { subgroups: number[][]; constants: XbarRC
       lcl: input.constants.d3 * rBar,
     },
     constants: input.constants,
+    conclusion: "unvalidated" as const,
+  };
+}
+
+/** Average and sample standard deviation charts using a tenant-supplied c4 and limit multiplier. */
+export function calculateXbarS(input: { subgroups: number[][]; constants: XbarSConstants }) {
+  const { subgroups, constants } = input;
+  if (
+    !validXbarSConstants(constants) ||
+    subgroups.length < 2 ||
+    subgroups.some((group) => group.length !== constants.subgroupSize || !group.every(finiteNumber))
+  )
+    throw new Error("invalid_xbar_s_study");
+  const means = subgroups.map(mean);
+  const deviations = subgroups.map((group) => Math.sqrt(variance(group) / (group.length - 1)));
+  const centerline = mean(means);
+  const sBar = mean(deviations);
+  const sigma = sBar / constants.c4;
+  const meanSigma = sigma / Math.sqrt(constants.subgroupSize);
+  const deviationSigma = sigma * Math.sqrt(1 - constants.c4 ** 2);
+  const meanBand = meanSigma * constants.sigmaMultiplier;
+  const deviationBand = deviationSigma * constants.sigmaMultiplier;
+  if (
+    ![
+      centerline,
+      sBar,
+      sigma,
+      centerline + meanBand,
+      centerline - meanBand,
+      sBar + deviationBand,
+    ].every(finiteNumber)
+  )
+    throw new Error("invalid_xbar_s_study");
+  return {
+    method: "xbar_s" as const,
+    centerline,
+    ucl: centerline + meanBand,
+    lcl: centerline - meanBand,
+    sigma,
+    meanSigma,
+    points: means.map((value, index) => ({ index, value, standardDeviation: deviations[index] })),
+    secondary: {
+      centerline: sBar,
+      ucl: sBar + deviationBand,
+      lcl: Math.max(0, sBar - deviationBand),
+    },
+    constants,
     conclusion: "unvalidated" as const,
   };
 }
@@ -562,7 +667,10 @@ export function calculateCapability(input: {
     !finiteNumber(input.sigmaWithin) ||
     input.sigmaWithin <= 0 ||
     (input.lowerSpec !== undefined && !finiteNumber(input.lowerSpec)) ||
-    (input.upperSpec !== undefined && !finiteNumber(input.upperSpec))
+    (input.upperSpec !== undefined && !finiteNumber(input.upperSpec)) ||
+    (input.lowerSpec !== undefined &&
+      input.upperSpec !== undefined &&
+      input.lowerSpec >= input.upperSpec)
   )
     throw new Error("invalid_capability_study");
   const valueMean = mean(input.values);
@@ -600,6 +708,38 @@ export function calculateCapability(input: {
   };
 }
 
+export function calculateHistogram(values: readonly number[]) {
+  if (!values.length || values.some((value) => !finiteNumber(value))) {
+    throw new Error("invalid_histogram");
+  }
+  let minimum = Infinity;
+  let maximum = -Infinity;
+  for (const value of values) {
+    minimum = Math.min(minimum, value);
+    maximum = Math.max(maximum, value);
+  }
+  const range = maximum - minimum;
+  const bins = Math.min(24, Math.ceil(Math.sqrt(values.length)));
+  const width = range / bins;
+  if (!Number.isFinite(width) || !width || minimum + width === minimum) {
+    return [{ lower: minimum, upper: maximum, count: values.length }];
+  }
+  const bounds = Array.from({ length: bins + 1 }, (_, index) =>
+    index === bins ? maximum : minimum + width * index,
+  );
+  const counts = Array.from({ length: bins }, () => 0);
+  for (const value of values) {
+    const upperIndex = bounds.findIndex((bound) => bound > value);
+    const index = upperIndex < 0 ? bins - 1 : upperIndex - 1;
+    counts[index] = (counts[index] ?? 0) + 1;
+  }
+  return counts.map((count, index) => ({
+    lower: bounds[index] ?? minimum,
+    upper: bounds[index + 1] ?? maximum,
+    count,
+  }));
+}
+
 /**
  * Jarque-Bera statistic with the exact chi-square (2 df) survival function.
  * Reported as a diagnostic only; no normality threshold or verdict is bundled.
@@ -635,3 +775,11 @@ export function calculateNormality(input: { values: number[] }) {
     conclusion: "unvalidated" as const,
   };
 }
+export {
+  type AttributeChartKind,
+  type AttributeObservation,
+  attributeChartKinds,
+  attributeCountKind,
+  calculateAttributeChart,
+  isAttributeChartKind,
+} from "./spc-attributes";

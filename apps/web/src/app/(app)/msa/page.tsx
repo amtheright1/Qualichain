@@ -13,7 +13,9 @@ import {
 } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { listApqpProjects } from "@/server/apqp-services";
 import { listInstruments } from "@/server/msa-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import { MsaForm } from "./msa-form";
 
@@ -29,7 +31,28 @@ export default async function MsaPage() {
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "msa:read"))
+  const projects = await listApqpProjects(db, actor, "msa:read");
+  const projectLinks = projects.length ? (
+    <Card title={locale === "fr" ? "Études par projet" : "Studies by project"}>
+      <ul className="catalog-list">
+        {projects.map((project) => (
+          <li key={project.id}>
+            <Link href={`/msa/projects/${project.id}`}>
+              {project.code} · {project.name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  ) : null;
+  if (!actorHasPermission(actor, "msa:read") && projects.length)
+    return (
+      <>
+        <PageHeader title={t("msa.title")} />
+        {projectLinks}
+      </>
+    );
+  if (!actorHasPermission(actor, "msa:read"))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -49,7 +72,8 @@ export default async function MsaPage() {
   const sites = actor.siteId ? siteRows.filter((site) => site.id === actor.siteId) : siteRows;
   const soon = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
   const today = now.toISOString().slice(0, 10);
-  const manage = hasPermission(actor.role, "msa:manage");
+  const manage =
+    hasPermission(actor.role, "msa:manage") || actorHasPermission(actor, "msa:equipment");
   const active = instruments.filter((instrument) => instrument.status === "active");
   const siteName = (siteId: string) => sites.find((site) => site.id === siteId)?.code ?? siteId;
   const attention = active.filter(
@@ -68,6 +92,7 @@ export default async function MsaPage() {
           </Link>
         }
       />
+      {projectLinks}
       <Alert tone="warning" title={t("msa.demoTitle")}>
         {t("msa.demoNotice")}
       </Alert>
@@ -81,6 +106,28 @@ export default async function MsaPage() {
           hint={t("msa.attentionHint")}
         />
       </div>
+      {attention.length > 0 && (
+        <Card
+          title={locale === "fr" ? "Étalonnages à surveiller" : "Calibrations requiring attention"}
+        >
+          <ul className="reference-list">
+            {attention.map((instrument) => (
+              <li key={instrument.id}>
+                <Link href={`/msa/instruments/${instrument.id}`}>
+                  {instrument.code} · {instrument.name}
+                </Link>
+                {" · "}
+                {instrument.calibrationStatus === "current"
+                  ? locale === "fr"
+                    ? "Échéance dans les 30 jours"
+                    : "Due within 30 days"
+                  : translateDynamic(locale, `msa.calibration.${instrument.calibrationStatus}`)}
+                {instrument.calibrationDueAt && ` · ${instrument.calibrationDueAt}`}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card title={t("msa.fleet")} description={t("msa.fleetHelp")}>
         {instruments.length ? (
           <div className="table-wrap">

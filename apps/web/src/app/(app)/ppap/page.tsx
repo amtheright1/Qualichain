@@ -10,7 +10,8 @@ export default async function PpapPage() {
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
-  if (!hasPermission(actor.role, "ppap:read"))
+  const projects = await listApqpProjects(db, actor, "ppap:read");
+  if (!projects.length && !hasPermission(actor.role, "ppap:read"))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -18,16 +19,17 @@ export default async function PpapPage() {
         backLabel={t("common.backToDashboard")}
       />
     );
-  const projects = await listApqpProjects(db, actor);
   return (
     <>
       <PageHeader
         title={translateDynamic(locale, "ppap.title")}
         subtitle={translateDynamic(locale, "ppap.subtitle")}
         actions={
-          <Link href="/ppap/profiles" className="btn btn-secondary">
-            {translateDynamic(locale, "ppap.profiles")}
-          </Link>
+          hasPermission(actor.role, "ppap:read") ? (
+            <Link href="/ppap/profiles" className="btn btn-secondary">
+              {translateDynamic(locale, "ppap.profiles")}
+            </Link>
+          ) : null
         }
       />
       <Alert tone="warning" title={translateDynamic(locale, "ppap.demoTitle")}>

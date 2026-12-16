@@ -1,19 +1,68 @@
-import type { Role } from "@qualichain/domain";
+import type { Permission, Role } from "@qualichain/domain";
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   boolean,
   date,
   doublePrecision,
+  foreignKey,
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+
+export type OrganizationStatus = "pending" | "active" | "rejected" | "suspended" | "archived";
+export type SiteStatus = "active" | "inactive" | "archived";
+export type AccessStatus = "active" | "suspended" | "archived";
+export type TokenPurpose = "verify" | "invite" | "reset" | "email_change";
+export type OrganizationProfile = {
+  tradeName?: string;
+  sector?: string;
+  country?: string;
+  city?: string;
+  address?: string;
+  website?: string;
+  contactEmail?: string;
+  phone?: string;
+  language?: "fr" | "en";
+  timeZone?: string;
+  dateFormat?: "dmy" | "mdy" | "ymd";
+  hourFormat?: "12" | "24";
+  numberFormat?: string;
+  decimalSeparator?: "." | ",";
+  weekStart?: "monday" | "sunday";
+  units?: "metric" | "imperial";
+  standards?: string[];
+  notifications?: boolean;
+};
+
+export type PersonProfile = {
+  firstName?: string;
+  lastName?: string;
+  jobTitle?: string;
+  timeZone?: string;
+  notifications?: boolean;
+  photo?: string;
+};
+
+export type SiteProfile = {
+  type?: string;
+  country?: string;
+  city?: string;
+  address?: string;
+  manager?: string;
+  managerUserId?: string;
+  timeZone?: string;
+  description?: string;
+};
 
 export const tenants = pgTable(
   "tenants",
@@ -21,6 +70,14 @@ export const tenants = pgTable(
     id: uuid("id").primaryKey(),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
+    status: text("status").$type<OrganizationStatus>().notNull().default("active"),
+    archivedFrom: text("archived_from").$type<"pending" | "rejected" | "suspended">(),
+    accessChangedAt: timestamp("access_changed_at", { withTimezone: true }),
+    onboardingStep: integer("onboarding_step").notNull().default(8),
+    profile: jsonb("profile").$type<OrganizationProfile>().notNull().default({}),
+    logo: text("logo"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    requestedBy: uuid("requested_by").references(() => users.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex("tenants_slug_unique").on(table.slug)],
@@ -34,11 +91,14 @@ export const sites = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
     code: text("code").notNull(),
+    status: text("status").$type<SiteStatus>().notNull().default("active"),
+    profile: jsonb("profile").$type<SiteProfile>().notNull().default({}),
     name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("sites_tenant_code_unique").on(table.tenantId, table.code),
+    unique("sites_tenant_id_id_unique").on(table.tenantId, table.id),
     index("sites_tenant_idx").on(table.tenantId),
   ],
 );
@@ -52,6 +112,10 @@ export const users = pgTable(
     passwordHash: text("password_hash").notNull(),
     locale: text("locale").notNull().default("fr"),
     isActive: boolean("is_active").notNull().default(true),
+    emailVerified: boolean("email_verified").notNull().default(true),
+    isDemo: boolean("is_demo").notNull().default(false),
+    platformAdmin: boolean("platform_admin").notNull().default(false),
+    profile: jsonb("profile").$type<PersonProfile>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -70,6 +134,12 @@ export const memberships = pgTable(
       .references(() => tenants.id, { onDelete: "cascade" }),
     siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
     role: text("role").$type<Role>().notNull(),
+    accessChangedAt: timestamp("access_changed_at", { withTimezone: true }),
+    scopeEnabled: boolean("scope_enabled").notNull().default(true),
+    industrialAccess: boolean("industrial_access").notNull().default(true),
+    organizationRoleId: uuid("organization_role_id"),
+    suggestedProjectRoleId: uuid("suggested_project_role_id"),
+    status: text("status").$type<AccessStatus>().notNull().default("active"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -229,9 +299,24 @@ export const projects = pgTable(
   },
   (table) => [
     uniqueIndex("projects_tenant_code_unique").on(table.tenantId, table.code),
+    unique("projects_tenant_site_id_unique").on(table.tenantId, table.siteId, table.id),
     index("projects_tenant_idx").on(table.tenantId),
   ],
 );
+
+export const apqpProjectDrafts = pgTable("apqp_project_drafts", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  ownerUserId: uuid("owner_user_id").notNull(),
+  siteId: uuid("site_id"),
+  templateId: uuid("template_id"),
+  code: text("code"),
+  name: text("name").notNull(),
+  notes: text("notes").notNull().default(""),
+  revision: integer("revision").notNull().default(1),
+  activatedProjectId: uuid("activated_project_id"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const projectTeamMembers = pgTable(
   "project_team_members",
@@ -249,6 +334,7 @@ export const projectTeamMembers = pgTable(
     assignedByUserId: uuid("assigned_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    roleManaged: boolean("role_managed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -321,6 +407,13 @@ export const projectDeliverables = pgTable(
   ],
 );
 
+export const apqpDeliverableDependencies = pgTable("apqp_deliverable_dependencies", {
+  tenantId: uuid("tenant_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  predecessorId: uuid("predecessor_id").notNull(),
+  successorId: uuid("successor_id").notNull(),
+});
+
 export const projectGateReviews = pgTable(
   "project_gate_reviews",
   {
@@ -354,6 +447,14 @@ export const projectGateReviews = pgTable(
   ],
 );
 
+export type ItemType =
+  | "unclassified"
+  | "finished"
+  | "assembly"
+  | "component"
+  | "raw_material"
+  | "intermediate";
+
 export const products = pgTable(
   "products",
   {
@@ -364,16 +465,415 @@ export const products = pgTable(
     code: text("code").notNull(),
     name: text("name").notNull(),
     description: text("description"),
+    itemType: text("item_type").$type<ItemType>().notNull().default("unclassified"),
+    familyId: uuid("family_id"),
+    sourcing: text("sourcing").$type<"make" | "buy" | "both">(),
+    unitCode: text("unit_code"),
+    status: text("status").$type<"active" | "archived">().notNull().default("active"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("products_tenant_code_unique").on(table.tenantId, table.code),
+    unique("products_tenant_id_id_unique").on(table.tenantId, table.id),
     index("products_tenant_idx").on(table.tenantId),
   ],
 );
 
+export const industrialParties = pgTable(
+  "industrial_parties",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "restrict" }),
+    kind: text("kind").$type<"customer" | "supplier">().notNull(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    sector: text("sector"),
+    country: text("country"),
+    address: text("address"),
+    qualityContact: text("quality_contact"),
+    qualityEmail: text("quality_email"),
+    externalReference: text("external_reference"),
+    status: text("status").$type<"active" | "archived">().notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.id),
+    unique().on(row.tenantId, row.id, row.kind),
+    unique().on(row.tenantId, row.kind, row.code),
+  ],
+);
+
+export const industrialFamilies = pgTable(
+  "industrial_families",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "restrict" }),
+    parentId: uuid("parent_id"),
+    code: text("code").notNull(),
+    archived: boolean("archived").notNull().default(false),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    name: text("name").notNull(),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.id),
+    unique().on(row.tenantId, row.code),
+    foreignKey({
+      columns: [row.tenantId, row.parentId],
+      foreignColumns: [row.tenantId, row.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const industrialCustomerRequirements = pgTable(
+  "industrial_customer_requirements",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    partyKind: text("party_kind").$type<"customer">().notNull().default("customer"),
+    code: text("code").notNull(),
+    version: integer("version").notNull(),
+    module: text("module")
+      .$type<"general" | "special" | "apqp" | "fmea" | "control_plan" | "msa" | "spc" | "ppap">()
+      .notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    sourceReference: text("source_reference"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.customerId, row.code, row.version),
+    foreignKey({
+      columns: [row.tenantId, row.customerId, row.partyKind],
+      foreignColumns: [industrialParties.tenantId, industrialParties.id, industrialParties.kind],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const industrialCustomerClassifications = pgTable("industrial_customer_classifications", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  customerId: uuid("customer_id").notNull(),
+  classId: uuid("class_id").notNull(),
+  requirementId: uuid("requirement_id"),
+  code: text("code").notNull(),
+  label: text("label").notNull(),
+  symbol: text("symbol"),
+  version: integer("version").notNull(),
+  createdBy: uuid("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const industrialArticleReferences = pgTable(
+  "industrial_article_references",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    partyId: uuid("party_id").notNull(),
+    reference: text("reference").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.productId, row.partyId, row.reference),
+    unique().on(row.tenantId, row.partyId, row.reference),
+    foreignKey({
+      columns: [row.tenantId, row.productId],
+      foreignColumns: [products.tenantId, products.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [row.tenantId, row.partyId],
+      foreignColumns: [industrialParties.tenantId, industrialParties.id],
+    }).onDelete("restrict"),
+  ],
+);
+
 export type ProductRevisionStatus = "draft" | "in_review" | "approved" | "superseded" | "withdrawn";
+
+export const industrialUnits = pgTable(
+  "industrial_units",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    code: text("code").notNull(),
+    symbol: text("symbol").notNull(),
+    dimension: text("dimension").notNull(),
+    scaleToBase: numeric("scale_to_base", { precision: 18, scale: 9 }).notNull(),
+  },
+  (row) => [unique().on(row.tenantId, row.id), unique().on(row.tenantId, row.code)],
+);
+
+export type IndustrialProcessSpecificationDefinition = {
+  description: string | null;
+  specificationMode:
+    | "symmetric"
+    | "asymmetric"
+    | "minimum"
+    | "maximum"
+    | "interval"
+    | "exact"
+    | "qualitative"
+    | "documentary"
+    | null;
+  unit: string | null;
+  nominalValue: number | null;
+  lowerLimit: number | null;
+  upperLimit: number | null;
+  lowerDeviation: number | null;
+  upperDeviation: number | null;
+  acceptanceCriterion: string | null;
+  sourceReference: string | null;
+};
+
+export const industrialProcessSpecificationVersions = pgTable(
+  "industrial_process_specification_versions",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    identityId: uuid("identity_id").notNull(),
+    sourceSpecificationId: uuid("source_specification_id").notNull(),
+    version: integer("version").notNull(),
+    name: text("name").notNull(),
+    definition: jsonb("definition").$type<IndustrialProcessSpecificationDefinition>().notNull(),
+    reason: text("reason").notNull(),
+    unitId: uuid("unit_id"),
+    documentVersionId: uuid("document_version_id"),
+    customerRequirementId: uuid("customer_requirement_id"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
+export const industrialCharacteristicInfluences = pgTable(
+  "industrial_characteristic_influences",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    processIdentityId: uuid("process_identity_id").notNull(),
+    productIdentityId: uuid("product_identity_id").notNull(),
+    reason: text("reason").notNull(),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [unique().on(row.tenantId, row.processIdentityId, row.productIdentityId)],
+);
+
+export const industrialLocations = pgTable("industrial_locations", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  parentId: uuid("parent_id"),
+  kind: text("kind").$type<"workshop" | "line" | "station">().notNull(),
+  code: text("code").notNull(),
+  archived: boolean("archived").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  name: text("name").notNull(),
+});
+export const industrialResources = pgTable("industrial_resources", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  locationId: uuid("location_id"),
+  kind: text("kind").$type<"machine" | "equipment" | "tool">().notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  details: text("details"),
+  status: text("status").$type<"active" | "unavailable" | "archived">().notNull().default("active"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const industrialRoutings = pgTable("industrial_routings", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+});
+export const industrialRoutingVersions = pgTable("industrial_routing_versions", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  routingId: uuid("routing_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  productRevisionId: uuid("product_revision_id"),
+  siteId: uuid("site_id").notNull(),
+  version: integer("version").notNull(),
+  reason: text("reason").notNull(),
+  createdBy: uuid("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  sealedAt: timestamp("sealed_at", { withTimezone: true }),
+  lockVersion: integer("lock_version").notNull().default(0),
+});
+export const industrialRoutingOperations = pgTable("industrial_routing_operations", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  routingVersionId: uuid("routing_version_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  workstationId: uuid("workstation_id"),
+  sequence: integer("sequence").notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  cycleSeconds: integer("cycle_seconds"),
+  sourceStepId: uuid("source_step_id"),
+});
+export const industrialRoutingEdges = pgTable("industrial_routing_edges", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  routingVersionId: uuid("routing_version_id").notNull(),
+  fromId: uuid("from_id").notNull(),
+  toId: uuid("to_id").notNull(),
+  kind: text("kind").$type<"sequence" | "decision" | "parallel" | "rework">().notNull(),
+  label: text("label"),
+});
+export const industrialOperationUses = pgTable("industrial_operation_uses", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  routingVersionId: uuid("routing_version_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  operationId: uuid("operation_id").notNull(),
+  resourceId: uuid("resource_id"),
+  instrumentId: uuid("instrument_id"),
+  specificationId: uuid("specification_id"),
+  documentVersionId: uuid("document_version_id"),
+  bomLineId: uuid("bom_line_id"),
+});
+
+export const industrialDocuments = pgTable(
+  "industrial_documents",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    code: text("code").notNull(),
+    title: text("title").notNull(),
+    category: text("category")
+      .$type<"drawing" | "instruction" | "certificate" | "requirement" | "other">()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [unique().on(row.tenantId, row.id), unique().on(row.tenantId, row.code)],
+);
+
+export const industrialDocumentVersions = pgTable(
+  "industrial_document_versions",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+    version: integer("version").notNull(),
+    originalName: text("original_name").notNull(),
+    extension: text("extension").notNull(),
+    storageKey: text("storage_key").notNull().unique(),
+    sha256: text("sha256").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    reason: text("reason").notNull(),
+    status: text("status")
+      .$type<"draft" | "in_review" | "approved" | "withdrawn">()
+      .notNull()
+      .default("draft"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    submittedBy: uuid("submitted_by"),
+    approvedBy: uuid("approved_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.id),
+    unique().on(row.tenantId, row.documentId, row.version),
+  ],
+);
+
+export const industrialDocumentLinks = pgTable(
+  "industrial_document_links",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    versionId: uuid("version_id").notNull(),
+    productId: uuid("product_id"),
+    revisionId: uuid("revision_id"),
+    projectId: uuid("project_id"),
+    stepId: uuid("step_id"),
+    specificationId: uuid("specification_id"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (row) => [
+    unique()
+      .on(
+        row.tenantId,
+        row.versionId,
+        row.productId,
+        row.revisionId,
+        row.projectId,
+        row.stepId,
+        row.specificationId,
+      )
+      .nullsNotDistinct(),
+  ],
+);
+
+export const industrialDocumentMarkers = pgTable(
+  "industrial_document_markers",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    versionId: uuid("version_id").notNull(),
+    specificationId: uuid("specification_id").notNull(),
+    number: integer("number").notNull(),
+    page: integer("page").notNull(),
+    x: doublePrecision("x").notNull(),
+    y: doublePrecision("y").notNull(),
+  },
+  (row) => [unique().on(row.tenantId, row.versionId, row.number)],
+);
+
+export const industrialBomVersions = pgTable(
+  "industrial_bom_versions",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    productRevisionId: uuid("product_revision_id").notNull(),
+    previousId: uuid("previous_id"),
+    version: integer("version").notNull(),
+    status: text("status").$type<"draft" | "sealed">().notNull().default("draft"),
+    reason: text("reason").notNull(),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    sealedBy: uuid("sealed_by"),
+    sealedAt: timestamp("sealed_at", { withTimezone: true }),
+    lockVersion: integer("lock_version").notNull().default(0),
+  },
+  (row) => [
+    unique().on(row.tenantId, row.id),
+    unique().on(row.tenantId, row.productId, row.id),
+    unique().on(row.tenantId, row.productRevisionId, row.id),
+    unique().on(row.tenantId, row.productRevisionId, row.version),
+  ],
+);
+
+export const industrialBomLines = pgTable(
+  "industrial_bom_lines",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    bomVersionId: uuid("bom_version_id").notNull(),
+    componentId: uuid("component_id").notNull(),
+    componentRevisionId: uuid("component_revision_id"),
+    childBomVersionId: uuid("child_bom_version_id"),
+    position: integer("position").notNull(),
+    quantity: numeric("quantity", { precision: 18, scale: 6 }).notNull(),
+    unit: text("unit").notNull(),
+  },
+  (row) => [unique().on(row.tenantId, row.bomVersionId, row.position)],
+);
 export type ProductRevisionWorkflowAction =
   | "draft_updated"
   | "submitted"
@@ -394,6 +894,9 @@ export const productRevisions = pgTable(
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
     siteId: uuid("site_id").references(() => sites.id, { onDelete: "set null" }),
     revision: text("revision").notNull(),
+    previousRevisionId: uuid("previous_revision_id"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    changeReason: text("change_reason"),
     label: text("label"),
     status: text("status").$type<ProductRevisionStatus>().notNull().default("draft"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -401,6 +904,21 @@ export const productRevisions = pgTable(
   },
   (table) => [
     uniqueIndex("product_revisions_product_revision_unique").on(table.productId, table.revision),
+    unique("product_revisions_tenant_product_id_unique").on(
+      table.tenantId,
+      table.productId,
+      table.id,
+    ),
+    foreignKey({
+      name: "product_revisions_product_owner_fk",
+      columns: [table.tenantId, table.productId],
+      foreignColumns: [products.tenantId, products.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "product_revisions_predecessor_fk",
+      columns: [table.tenantId, table.productId, table.previousRevisionId],
+      foreignColumns: [table.tenantId, table.productId, table.id],
+    }).onDelete("restrict"),
     index("product_revisions_tenant_idx").on(table.tenantId),
     index("product_revisions_project_idx").on(table.projectId),
   ],
@@ -547,6 +1065,7 @@ export const characteristicClasses = pgTable(
   },
   (table) => [
     uniqueIndex("characteristic_classes_tenant_code_unique").on(table.tenantId, table.code),
+    unique("characteristic_classes_tenant_id_unique").on(table.tenantId, table.id),
     index("characteristic_classes_tenant_idx").on(table.tenantId),
   ],
 );
@@ -567,7 +1086,37 @@ export const customerSymbols = pgTable(
   },
   (table) => [
     uniqueIndex("customer_symbols_tenant_code_unique").on(table.tenantId, table.code),
+    unique("customer_symbols_tenant_id_unique").on(table.tenantId, table.id),
     index("customer_symbols_tenant_idx").on(table.tenantId),
+  ],
+);
+
+export const characteristicIdentities = pgTable(
+  "characteristic_identities",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    code: text("code").notNull(),
+    kind: text("kind")
+      .$type<"unspecified" | "product" | "process">()
+      .notNull()
+      .default("unspecified"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("characteristic_identities_code_unique").on(table.tenantId, table.code),
+    unique("characteristic_identities_key").on(
+      table.tenantId,
+      table.productId,
+      table.id,
+      table.code,
+    ),
+    foreignKey({
+      name: "characteristic_identities_product_fk",
+      columns: [table.tenantId, table.productId],
+      foreignColumns: [products.tenantId, products.id],
+    }).onDelete("restrict"),
   ],
 );
 
@@ -581,6 +1130,34 @@ export const characteristics = pgTable(
     productRevisionId: uuid("product_revision_id")
       .notNull()
       .references(() => productRevisions.id, { onDelete: "restrict" }),
+    // The SQL BEFORE INSERT trigger fills both keys for the legacy creation path.
+    productId: uuid("product_id").notNull().default(sql`null`),
+    identityId: uuid("identity_id").notNull().default(sql`null`),
+    specificationVersion: integer("specification_version").notNull().default(1),
+    previousSpecificationId: uuid("previous_specification_id"),
+    specificationKind: text("specification_kind")
+      .$type<"unspecified" | "quantitative" | "qualitative">()
+      .notNull()
+      .default("unspecified"),
+    acceptanceCriterion: text("acceptance_criterion"),
+    specificationMode: text("specification_mode").$type<
+      | "symmetric"
+      | "asymmetric"
+      | "minimum"
+      | "maximum"
+      | "interval"
+      | "exact"
+      | "qualitative"
+      | "documentary"
+    >(),
+    lowerDeviation: doublePrecision("lower_deviation"),
+    upperDeviation: doublePrecision("upper_deviation"),
+    unitId: uuid("unit_id"),
+    documentVersionId: uuid("document_version_id"),
+    customerRequirementId: uuid("customer_requirement_id"),
+    sourceReference: text("source_reference"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    changeReason: text("change_reason"),
     classId: uuid("class_id")
       .notNull()
       .references(() => characteristicClasses.id, { onDelete: "restrict" }),
@@ -598,9 +1175,121 @@ export const characteristics = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("characteristics_tenant_code_unique").on(table.tenantId, table.code),
+    index("characteristics_tenant_code_idx").on(table.tenantId, table.code),
+    unique("characteristics_identity_version_unique").on(
+      table.tenantId,
+      table.identityId,
+      table.specificationVersion,
+    ),
+    unique("characteristics_identity_revision_unique").on(
+      table.tenantId,
+      table.identityId,
+      table.productRevisionId,
+    ),
+    unique("characteristics_specification_key").on(table.tenantId, table.identityId, table.id),
+    foreignKey({
+      name: "characteristics_identity_fk",
+      columns: [table.tenantId, table.productId, table.identityId, table.code],
+      foreignColumns: [
+        characteristicIdentities.tenantId,
+        characteristicIdentities.productId,
+        characteristicIdentities.id,
+        characteristicIdentities.code,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "characteristics_revision_owner_fk",
+      columns: [table.tenantId, table.productId, table.productRevisionId],
+      foreignColumns: [productRevisions.tenantId, productRevisions.productId, productRevisions.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "characteristics_class_owner_fk",
+      columns: [table.tenantId, table.classId],
+      foreignColumns: [characteristicClasses.tenantId, characteristicClasses.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "characteristics_symbol_owner_fk",
+      columns: [table.tenantId, table.customerSymbolId],
+      foreignColumns: [customerSymbols.tenantId, customerSymbols.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "characteristics_previous_fk",
+      columns: [table.tenantId, table.identityId, table.previousSpecificationId],
+      foreignColumns: [table.tenantId, table.identityId, table.id],
+    }).onDelete("restrict"),
+    index("characteristics_previous_idx").on(
+      table.tenantId,
+      table.identityId,
+      table.previousSpecificationId,
+    ),
     index("characteristics_tenant_idx").on(table.tenantId),
     index("characteristics_revision_idx").on(table.productRevisionId),
+  ],
+);
+
+export const productRevisionContexts = pgTable(
+  "product_revision_contexts",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    productRevisionId: uuid("product_revision_id").notNull(),
+    siteId: uuid("site_id").notNull(),
+    projectId: uuid("project_id"),
+    origin: text("origin").$type<"legacy" | "explicit">().notNull().default("explicit"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("revision_contexts_tenant_id_unique").on(table.tenantId, table.id),
+    unique("revision_contexts_scope_unique")
+      .on(table.tenantId, table.productRevisionId, table.siteId, table.projectId)
+      .nullsNotDistinct(),
+    foreignKey({
+      name: "revision_contexts_revision_fk",
+      columns: [table.tenantId, table.productId, table.productRevisionId],
+      foreignColumns: [productRevisions.tenantId, productRevisions.productId, productRevisions.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "revision_contexts_site_fk",
+      columns: [table.tenantId, table.siteId],
+      foreignColumns: [sites.tenantId, sites.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "revision_contexts_project_fk",
+      columns: [table.tenantId, table.siteId, table.projectId],
+      foreignColumns: [projects.tenantId, projects.siteId, projects.id],
+    }).onDelete("restrict"),
+    index("revision_contexts_site_product_idx").on(table.tenantId, table.siteId, table.productId),
+    index("revision_contexts_site_project_idx").on(table.tenantId, table.siteId, table.projectId),
+  ],
+);
+
+export const productRevisionApplicabilities = pgTable(
+  "product_revision_applicabilities",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id").notNull(),
+    contextId: uuid("context_id").notNull(),
+    startsOn: date("starts_on").notNull(),
+    endsOn: date("ends_on"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    closedOn: date("closed_on"),
+    closedBy: uuid("closed_by").references(() => users.id, { onDelete: "restrict" }),
+    closureReason: text("closure_reason"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: "revision_applicabilities_context_fk",
+      columns: [table.tenantId, table.contextId],
+      foreignColumns: [productRevisionContexts.tenantId, productRevisionContexts.id],
+    }).onDelete("restrict"),
+    index("revision_applicabilities_context_idx").on(table.tenantId, table.contextId),
   ],
 );
 
@@ -795,6 +1484,7 @@ export const bomItems = pgTable(
 export const fmeas = pgTable(
   "fmeas",
   {
+    processFamily: text("process_family"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -805,6 +1495,7 @@ export const fmeas = pgTable(
     productRevisionId: uuid("product_revision_id").references(() => productRevisions.id, {
       onDelete: "restrict",
     }),
+    routingVersionId: uuid("routing_version_id"),
     type: text("type").notNull().default("pfmea"),
     code: text("code").notNull(),
     name: text("name").notNull(),
@@ -942,6 +1633,7 @@ export const fmeaStructureNodes = pgTable(
     processStepId: uuid("process_step_id").references(() => processSteps.id, {
       onDelete: "restrict",
     }),
+    routingOperationId: uuid("routing_operation_id"),
     sequence: integer("sequence").notNull(),
     name: text("name").notNull(),
     description: text("description"),
@@ -1083,6 +1775,7 @@ export const fmeaCauses = pgTable(
 export const fmeaRatingProfiles = pgTable(
   "fmea_rating_profiles",
   {
+    showRpn: boolean("show_rpn").notNull().default(true),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -1300,6 +1993,8 @@ export const fmeaLibraryItems = pgTable(
 );
 
 export const controlPlanPhaseProfiles = pgTable("control_plan_phase_profiles", {
+  classificationIds: uuid("classification_ids").array().notNull().default(sql`'{}'::uuid[]`),
+  requirementId: uuid("requirement_id"),
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id")
     .notNull()
@@ -1388,6 +2083,7 @@ export const controlPlanLines = pgTable("control_plan_lines", {
   processStepId: uuid("process_step_id").references(() => processSteps.id, {
     onDelete: "restrict",
   }),
+  routingOperationId: uuid("routing_operation_id"),
   measurementMethod: text("measurement_method"),
   measurementMeans: text("measurement_means"),
   sample: text("sample"),
@@ -1493,6 +2189,7 @@ export const msaRuleSets = pgTable("msa_rule_sets", {
 });
 
 export const msaStudies = pgTable("msa_studies", {
+  projectId: uuid("project_id"),
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id")
     .notNull()
@@ -1516,6 +2213,17 @@ export const msaStudies = pgTable("msa_studies", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const msaStudyReviews = pgTable("msa_study_reviews", {
+  studyId: uuid("study_id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  decision: text("decision").$type<"approved" | "rejected">().notNull(),
+  comment: text("comment").notNull(),
+  reviewerId: uuid("reviewer_id")
+    .notNull()
+    .references(() => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const msaDerogations = pgTable("msa_derogations", {
   id: uuid("id").primaryKey(),
   tenantId: uuid("tenant_id")
@@ -1537,21 +2245,32 @@ export const msaDerogations = pgTable("msa_derogations", {
 
 export type SpcRuleDefinition = {
   id: string;
-  kind: "beyond_limits" | "same_side" | "trend" | "alternating" | "beyond_sigma";
+  kind:
+    | "beyond_limits"
+    | "same_side"
+    | "trend"
+    | "alternating"
+    | "beyond_sigma"
+    | "inside_sigma"
+    | "outside_sigma";
   params: Record<string, number>;
   enabled?: boolean;
 };
 
+export type SpcChartKind = "xbar_r" | "xbar_s" | "individuals" | "p" | "np" | "c" | "u";
+
 export const spcRuleSets = pgTable(
   "spc_rule_sets",
   {
+    classificationIds: uuid("classification_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    requirementId: uuid("requirement_id"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id),
     code: text("code").notNull(),
     version: integer("version").notNull(),
-    chartKind: text("chart_kind").$type<"xbar_r" | "individuals">().notNull(),
+    chartKind: text("chart_kind").$type<SpcChartKind>().notNull(),
     provenance: text("provenance").notNull(),
     validated: boolean("validated").notNull().default(false),
     constants: jsonb("constants").$type<Record<string, number>>().notNull(),
@@ -1637,7 +2356,7 @@ export const spcEvaluations = pgTable(
     ruleSetId: uuid("rule_set_id")
       .notNull()
       .references(() => spcRuleSets.id),
-    chartKind: text("chart_kind").$type<"xbar_r" | "individuals">().notNull(),
+    chartKind: text("chart_kind").$type<SpcChartKind>().notNull(),
     inputs: jsonb("inputs").notNull(),
     result: jsonb("result").notNull(),
     ruleValidated: boolean("rule_validated").notNull(),
@@ -1656,9 +2375,27 @@ export const spcEvaluations = pgTable(
   ],
 );
 
+export const spcAttributeSubgroups = pgTable("spc_attribute_subgroups", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  characteristicId: uuid("characteristic_id").notNull(),
+  instrumentId: uuid("instrument_id").notNull(),
+  countKind: text("count_kind").$type<"nonconforming" | "nonconformities">().notNull(),
+  count: integer("count").notNull(),
+  sampleSize: integer("sample_size").notNull(),
+  lot: text("lot").notNull(),
+  clientMutationId: text("client_mutation_id").notNull(),
+  measuredAt: timestamp("measured_at", { withTimezone: true }).notNull(),
+  recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  recordedByUserId: uuid("recorded_by_user_id").notNull(),
+});
+
 export const spcAlerts = pgTable(
   "spc_alerts",
   {
+    ownerId: uuid("owner_id"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -1722,6 +2459,9 @@ export const spcReactionSteps = pgTable(
 export const spcNotificationOutbox = pgTable(
   "spc_notification_outbox",
   {
+    recipientId: uuid("recipient_id"),
+    lease: uuid("lease"),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -1744,6 +2484,7 @@ export const spcNotificationOutbox = pgTable(
 export const spcCapabilityStudies = pgTable(
   "spc_capability_studies",
   {
+    projectId: uuid("project_id"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -1892,6 +2633,8 @@ export type PpapSubmissionStatus = "draft" | "ready" | "psw_signed";
 export const ppapClientProfiles = pgTable(
   "ppap_client_profiles",
   {
+    classificationIds: uuid("classification_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    requirementId: uuid("requirement_id"),
     id: uuid("id").primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
@@ -2361,4 +3104,205 @@ export const v2TrainingAttempts = pgTable(
       table.createdAt,
     ),
   ],
+);
+
+export const industrialImpactDecisions = pgTable("industrial_impact_decisions", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  identityId: uuid("identity_id").notNull(),
+  previousId: uuid("previous_id").notNull(),
+  successorId: uuid("successor_id").notNull(),
+  decision: text("decision").$type<"dismissed" | "assigned">().notNull(),
+  reason: text("reason").notNull(),
+  taskId: uuid("task_id"),
+  decidedBy: uuid("decided_by").notNull(),
+  decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const industrialTasks = pgTable("industrial_tasks", {
+  predecessorId: uuid("predecessor_id"),
+  gateReviewId: uuid("gate_review_id"),
+  preliminaryApprovers: uuid("preliminary_approvers").array().notNull().default(sql`'{}'::uuid[]`),
+  approvalIndex: integer("approval_index").notNull().default(0),
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  deliverableId: uuid("deliverable_id"),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  preparation: text("preparation").notNull().default(""),
+  dueOn: date("due_on", { mode: "string" }),
+  priority: text("priority").$type<"normal" | "high" | "urgent">().notNull(),
+  status: text("status")
+    .$type<"draft" | "verification" | "approval" | "closed" | "obsolete">()
+    .notNull()
+    .default("draft"),
+  revision: integer("revision").notNull().default(1),
+  creatorId: uuid("creator_id").notNull(),
+  assigneeId: uuid("assignee_id").notNull(),
+  verifierId: uuid("verifier_id"),
+  approverId: uuid("approver_id").notNull(),
+});
+
+export const industrialTaskEvents = pgTable("industrial_task_events", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  taskId: uuid("task_id").notNull(),
+  actorUserId: uuid("actor_user_id").notNull(),
+  revision: integer("revision").notNull(),
+  decision: text("decision").notNull(),
+  reason: text("reason").notNull().default(""),
+  contentHash: text("content_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const industrialSavedViews = pgTable("industrial_saved_views", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  tableKind: text("table_kind").$type<"articles" | "specifications" | "routings">().notNull(),
+  name: text("name").notNull(),
+  filters: jsonb("filters")
+    .$type<{
+      q: string;
+      sort: "asc" | "desc";
+      size: "10" | "25" | "50";
+      filter: string;
+      status: string;
+      columns: boolean;
+      column: string[];
+    }>()
+    .notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const industrialImports = pgTable("industrial_imports", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  actorUserId: uuid("actor_user_id").notNull(),
+  digest: text("digest").notNull(),
+  category: text("category")
+    .$type<
+      | "article"
+      | "customer"
+      | "supplier"
+      | "family"
+      | "unit"
+      | "resource"
+      | "bom"
+      | "specification"
+      | "routing"
+    >()
+    .notNull(),
+  preview: jsonb("preview").notNull(),
+  importedCount: integer("imported_count"),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const invitations = pgTable("invitations", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id")
+    .notNull()
+    .references(() => tenants.id),
+  email: text("email").notNull(),
+  firstName: text("first_name").notNull(),
+  lastName: text("last_name").notNull(),
+  jobTitle: text("job_title").notNull().default(""),
+  message: text("message").notNull().default(""),
+  administrator: boolean("administrator").notNull().default(false),
+  siteScope: text("site_scope").$type<"all" | "selected" | "none">(),
+  organizationRoleId: uuid("organization_role_id"),
+  suggestedProjectRoleId: uuid("suggested_project_role_id"),
+  locale: text("locale").$type<"fr" | "en">().notNull(),
+  status: text("status").$type<"pending" | "accepted" | "cancelled">().notNull().default("pending"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const invitationSites = pgTable("invitation_sites", {
+  tenantId: uuid("tenant_id").notNull(),
+  invitationId: uuid("invitation_id").notNull(),
+  siteId: uuid("site_id").notNull(),
+});
+
+export const accountTokens = pgTable("account_tokens", {
+  tokenHash: text("token_hash").primaryKey(),
+  purpose: text("purpose").$type<TokenPurpose>().notNull(),
+  userId: uuid("user_id").references(() => users.id),
+  tenantId: uuid("tenant_id").references(() => tenants.id),
+  invitationId: uuid("invitation_id"),
+  email: text("email").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+});
+
+export const authRateLimits = pgTable("auth_rate_limits", {
+  key: text("key").primaryKey(),
+  attempts: integer("attempts").notNull(),
+  resetsAt: timestamp("resets_at", { withTimezone: true }).notNull(),
+});
+
+export const tenantRoles = pgTable("tenant_roles", {
+  scope: text("scope").$type<"organization" | "project">().notNull().default("project"),
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id")
+    .notNull()
+    .references(() => tenants.id),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  permissions: jsonb("permissions").$type<Permission[]>().notNull().default([]),
+  status: text("status").$type<SiteStatus>().notNull().default("active"),
+});
+
+export const projectTeamRoles = pgTable("project_team_roles", {
+  tenantId: uuid("tenant_id").notNull(),
+  teamMemberId: uuid("team_member_id").notNull(),
+  roleId: uuid("role_id").notNull(),
+});
+
+export const planReviews = pgTable("plan_reviews", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  revisionId: uuid("revision_id").notNull(),
+  sequence: integer("sequence").notNull(),
+  actorId: uuid("actor_id").notNull(),
+  decision: text("decision").notNull(),
+  comment: text("comment").notNull(),
+  snapshot: jsonb("snapshot").notNull(),
+  digest: text("digest").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const externalPpap = pgTable("external_ppap", {
+  id: uuid("id").primaryKey(),
+  tenantId: uuid("tenant_id").notNull(),
+  submissionId: uuid("submission_id").notNull(),
+  issuerId: uuid("issuer_id").notNull(),
+  recipient: text("recipient").notNull(),
+  reason: text("reason").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  inviteHash: text("invite_hash"),
+  sessionHash: text("session_hash"),
+  sessionEnd: timestamp("session_end", { withTimezone: true }),
+  decision: text("decision"),
+  comment: text("comment"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+});
+export const externalArchive = pgTable("external_archive", {
+  grantId: uuid("grant_id").primaryKey(),
+  digest: text("digest").notNull(),
+  content: text("content").notNull(),
+});
+
+export const privateAttachmentBytes = pgTable(
+  "private_attachment_bytes",
+  {
+    tenantId: uuid("tenant_id").notNull(),
+    storageKey: text("storage_key").notNull(),
+    contentBase64: text("content_base64").notNull(),
+  },
+  (row) => [primaryKey({ columns: [row.tenantId, row.storageKey] })],
 );

@@ -4,21 +4,30 @@ import { notFound } from "next/navigation";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import { createTranslator, getLocale, type MessageKey } from "@/lib/i18n";
+import { workLabels } from "@/lib/industrial-work-labels";
+import { UUID_PATTERN } from "@/lib/reference-workspace";
 import {
+  canManageApqpProject,
   getApqpProject,
   listApqpTemplates,
   listAssignableProjectMemberships,
+  listProjectDeliverableDependencies,
 } from "@/server/apqp-services";
+import { getCoreToolReference, listCoreToolProjectReferences } from "@/server/core-tool-reference";
+import { listIndustrialScopes } from "@/server/industrial-reference";
+import { listLinkedPlanningTasks } from "@/server/industrial-work";
 import { ServiceError } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
 import {
   AssignProjectMemberForm,
   InitializeApqpProjectForm,
   ProjectDeliverableForm,
+  ProjectDependencyForm,
   ProjectGateReviewForm,
   ProjectPhaseScheduleForm,
   ProjectPhaseStatusForm,
 } from "../../apqp-forms";
+import { ProjectRoles } from "./project-roles";
 
 const PHASE_STATUS_TONES: Record<string, string> = {
   planned: "tone-slate",
@@ -51,22 +60,15 @@ function ganttStyle(
 
 export default async function ApqpProjectDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ reference?: string; customer?: string }>;
 }) {
   const context = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
   const { id } = await params;
-  if (!hasPermission(context.actor.role, "apqp:read")) {
-    return (
-      <AccessDenied
-        title={t("common.forbiddenTitle")}
-        body={t("common.forbiddenBody")}
-        backLabel={t("common.backToDashboard")}
-      />
-    );
-  }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
     notFound();
   }
@@ -90,13 +92,19 @@ export default async function ApqpProjectDetailPage({
     notFound();
   }
 
-  const canManage = hasPermission(context.actor.role, "apqp:manage");
-  const [templates, assignable] = await Promise.all([
-    canManage ? listApqpTemplates(context.db, context.actor) : Promise.resolve([]),
-    canManage && project.siteId
+  const canManage = await canManageApqpProject(context.db, context.actor, project);
+  const canInitialize = hasPermission(context.actor.role, "apqp:manage");
+  const canDelegate = context.actor.role === "admin_client" && context.actor.siteId === null;
+  const [templates, assignable, planningTasks] = await Promise.all([
+    canInitialize ? listApqpTemplates(context.db, context.actor) : Promise.resolve([]),
+    canDelegate && project.siteId
       ? listAssignableProjectMemberships(context.db, context.actor, project.siteId)
       : Promise.resolve([]),
+    context.actor.industrialAccess === false
+      ? []
+      : listLinkedPlanningTasks(context.db, context.actor, project.id),
   ]);
+  const work = workLabels(locale);
   const templateOptions = templates.map((template) => ({
     id: template.id,
     label: `${template.name} · v${template.version}`,
@@ -117,6 +125,9 @@ export default async function ApqpProjectDetailPage({
     .flatMap((phase) => [
       phase.plannedStartDate ? new Date(`${phase.plannedStartDate}T00:00:00Z`).getTime() : null,
       phase.dueDate ? new Date(`${phase.dueDate}T00:00:00Z`).getTime() : null,
+      ...phase.deliverables.map((item) =>
+        item.dueDate ? new Date(`${item.dueDate}T00:00:00Z`).getTime() : null,
+      ),
     ])
     .filter((value): value is number => value !== null && Number.isFinite(value));
   const rangeStart = timestamps.length > 0 ? Math.min(...timestamps) : null;
@@ -125,6 +136,46 @@ export default async function ApqpProjectDetailPage({
     project.phases.map((phase) => [phase.sequence + 1, phase]),
   );
 
+  const referenceScope = (await listIndustrialScopes(context.db, context.actor)).find(
+    (scope) => scope.projectId === project.id,
+  );
+  const referenceHref = referenceScope
+    ? `/reference/articles?scope=project-${project.id}`
+    : hasPermission(context.actor.role, "reference:read")
+      ? "/reference"
+      : null;
+  const attachedRevisions = referenceScope
+    ? await listCoreToolProjectReferences(context.db, context.actor, project.id, "apqp")
+    : [];
+  const selection = await searchParams;
+  const chosen =
+    attachedRevisions.find((item) => item.contextId === selection.reference) ??
+    attachedRevisions[0];
+  const technicalReference = chosen
+    ? await getCoreToolReference(context.db, context.actor, {
+        module: "apqp",
+        projectId: project.id,
+        contextId: chosen.contextId,
+        customerId:
+          selection.customer && UUID_PATTERN.test(selection.customer)
+            ? selection.customer
+            : undefined,
+      }).catch((error: unknown) => {
+        if (error instanceof ServiceError && (error.status === 403 || error.status === 404))
+          return null;
+        throw error;
+      })
+    : null;
+  const deliverables = project.phases.flatMap((phase) => phase.deliverables);
+  const deliverablesById = new Map(deliverables.map((item) => [item.id, item]));
+  const dependencies = project.templateCode
+    ? await listProjectDeliverableDependencies(context.db, context.actor, project.id)
+    : [];
+  const planOptions = deliverables.map((item) => ({
+    id: item.id,
+    label: `${item.code} · ${item.title}`,
+  }));
+  const today = new Date().toISOString().slice(0, 10);
   return (
     <>
       <PageHeader
@@ -136,18 +187,144 @@ export default async function ApqpProjectDetailPage({
             : (project.templateName ?? t("apqp.project.notInitialized"))
         }
         actions={
-          <Link className="btn btn-secondary" href="/apqp">
-            {t("apqp.project.backToList")}
-          </Link>
+          <div className="industrial-toolbar">
+            {referenceHref && (
+              <Link className="btn btn-secondary" href={referenceHref}>
+                {t("apqp.project.openReference")}
+              </Link>
+            )}
+            <Link className="btn btn-secondary" href="/apqp">
+              {t("apqp.project.backToList")}
+            </Link>
+          </div>
         }
       />
 
       {project.isNonNormative ? <Alert tone="warning">{t("apqp.template.demoNote")}</Alert> : null}
 
+      {attachedRevisions.length > 0 && (
+        <Card
+          title={locale === "fr" ? "Révisions rattachées au projet" : "Project reference revisions"}
+        >
+          <ul className="catalog-list">
+            {attachedRevisions.map((row) => (
+              <li key={row.contextId}>
+                <Link
+                  className="link"
+                  href={`/reference/revisions/${row.revisionId}?context=${row.contextId}`}
+                >
+                  <code>{row.code}</code> · {row.designation} · {row.revision}
+                </Link>
+                {chosen?.contextId !== row.contextId && (
+                  <>
+                    {" "}
+                    ·{" "}
+                    <Link href={`?reference=${row.contextId}#technical-reference`}>
+                      {locale === "fr" ? "Voir les caractéristiques" : "View characteristics"}
+                    </Link>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {technicalReference && (
+            <div id="technical-reference" className="stack">
+              <h3>
+                {locale === "fr"
+                  ? "Caractéristiques et exigences"
+                  : "Characteristics and requirements"}{" "}
+                · {technicalReference.revision.code} / {technicalReference.revision.revision}
+              </h3>
+              {technicalReference.availableCustomers.length > 0 && (
+                <form
+                  method="get"
+                  action={`/apqp/projects/${id}#technical-reference`}
+                  className="inline-actions"
+                >
+                  <input type="hidden" name="reference" value={technicalReference.contextId} />
+                  <label className="field">
+                    <span>{locale === "fr" ? "Client de l’article" : "Item customer"}</span>
+                    <select name="customer" defaultValue={technicalReference.customer?.id ?? ""}>
+                      <option value="">
+                        {locale === "fr"
+                          ? "Classifications du référentiel"
+                          : "Reference classifications"}
+                      </option>
+                      {technicalReference.availableCustomers.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button className="btn btn-secondary" type="submit">
+                    {locale === "fr" ? "Afficher" : "Show"}
+                  </button>
+                </form>
+              )}
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>{locale === "fr" ? "Caractéristique" : "Characteristic"}</th>
+                      <th>{locale === "fr" ? "Classe de référence" : "Reference class"}</th>
+                      <th>
+                        {locale === "fr" ? "Exigence liée à la version" : "Versioned requirement"}
+                      </th>
+                      {technicalReference.customer && <th>{technicalReference.customer.name}</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {technicalReference.specifications.map((specification) => (
+                      <tr key={specification.id}>
+                        <td>
+                          {specification.code} · {specification.name} · v{specification.version}
+                        </td>
+                        <td>
+                          {[specification.classCode, specification.customerSymbol]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </td>
+                        <td>
+                          {specification.requirementCode
+                            ? `${specification.requirementCode} v${specification.requirementVersion} · ${specification.requirementTitle}`
+                            : "—"}
+                        </td>
+                        {technicalReference.customer && (
+                          <td>
+                            {technicalReference.classifications
+                              .filter((item) => item.classId === specification.classId)
+                              .map((item) =>
+                                [`${item.code} v${item.version}`, item.label, item.symbol]
+                                  .filter(Boolean)
+                                  .join(" · "),
+                              )
+                              .join(" / ") || "—"}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {technicalReference.requirements.length > 0 && (
+                <ul className="reference-list">
+                  {technicalReference.requirements.map((item) => (
+                    <li key={item.id}>
+                      {item.code} v{item.version} · {item.title}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
       {!project.templateCode ? (
         <div className="split">
           <Card title={t("apqp.project.initializeTitle")}>
-            {canManage && project.siteId ? (
+            {canInitialize && project.siteId ? (
               <InitializeApqpProjectForm
                 projectId={project.id}
                 templates={templateOptions}
@@ -157,11 +334,17 @@ export default async function ApqpProjectDetailPage({
               <EmptyState title={t("apqp.project.notInitialized")} />
             )}
           </Card>
+          <Card title={locale === "fr" ? "Équipe et responsabilités" : "Team and responsibilities"}>
+            {!project.teamMembers.length && <EmptyState title={t("apqp.team.empty")} />}
+            <ProjectRoles locale={locale} project={project} context={context} />
+          </Card>
           <Card title={t("apqp.project.characteristics")}>
             <p className="prose">{t("apqp.project.characteristicsLinkHelp")}</p>
-            <Link className="btn btn-secondary" href="/reference">
-              {t("apqp.project.openReference")}
-            </Link>
+            {referenceHref && (
+              <Link className="btn btn-secondary" href={referenceHref}>
+                {t("apqp.project.openReference")}
+              </Link>
+            )}
           </Card>
         </div>
       ) : (
@@ -187,14 +370,16 @@ export default async function ApqpProjectDetailPage({
             </div>
           </div>
 
-          <div className="inline-actions">
-            <Link className="btn btn-secondary" href={`/apqp/projects/${project.id}/risks`}>
-              {t("apqp.risks.open")}
-            </Link>
-            <Link className="btn btn-secondary" href={`/apqp/projects/${project.id}/files`}>
-              {t("apqp.files.open")}
-            </Link>
-          </div>
+          {hasPermission(context.actor.role, "apqp:read") ? (
+            <div className="inline-actions">
+              <Link className="btn btn-secondary" href={`/apqp/projects/${project.id}/risks`}>
+                {t("apqp.risks.open")}
+              </Link>
+              <Link className="btn btn-secondary" href={`/apqp/projects/${project.id}/files`}>
+                {t("apqp.files.open")}
+              </Link>
+            </div>
+          ) : null}
 
           <Card title={t("apqp.gantt.title")} description={t("apqp.gantt.subtitle")}>
             {project.phases.length === 0 ? (
@@ -240,6 +425,125 @@ export default async function ApqpProjectDetailPage({
                   );
                 })}
               </div>
+            )}
+            {planningTasks.length > 0 && (
+              <section className="stack" id="planning-tasks">
+                <h3>
+                  {locale === "fr" ? "Tâches liées aux livrables" : "Tasks linked to deliverables"}
+                </h3>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>{work.tasks}</th>
+                        <th>{work.deliverables}</th>
+                        <th>{work.due}</th>
+                        <th>{locale === "fr" ? "Statut" : "Status"}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {planningTasks.map((task) => (
+                        <tr key={task.id}>
+                          <td>
+                            <Link href={`/my-work/${id}#task-${task.id}`}>{task.title}</Link>
+                          </td>
+                          <td>
+                            {task.deliverable ?? "—"}
+                            {planningTasks
+                              .filter((p) => p.id === task.predecessorId)
+                              .map((p) => (
+                                <div key={p.id}>
+                                  {locale === "fr" ? "Après" : "After"} · {p.title} ·{" "}
+                                  {work[p.status]}{" "}
+                                  {p.dueOn &&
+                                    task.dueOn &&
+                                    p.dueOn > task.dueOn &&
+                                    (locale === "fr"
+                                      ? "⚠ Échéance incompatible"
+                                      : "⚠ Due date conflict")}
+                                </div>
+                              ))}
+                          </td>
+                          <td>{task.dueOn ? formatDate(locale, task.dueOn) : "—"}</td>
+                          <td>{work[task.status]}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+            {deliverables.length > 0 && (
+              <section className="stack">
+                <h3>{t("apqp.dependency.title")}</h3>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>{t("apqp.phasesAndDeliverables")}</th>
+                        <th>{t("apqp.dependency.predecessor")}</th>
+                        <th>{t("apqp.dependency.due")}</th>
+                        <th>{t("apqp.dependency.state")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {deliverables.map((item) => {
+                        const predecessors = dependencies.filter(
+                          (edge) => edge.successorId === item.id,
+                        );
+                        const waiting = predecessors.some(
+                          (edge) => deliverablesById.get(edge.predecessorId)?.status !== "complete",
+                        );
+                        const overdue =
+                          item.dueDate && item.dueDate < today && item.status !== "complete";
+                        return (
+                          <tr key={item.id}>
+                            <td>
+                              <strong>{item.code}</strong> · {item.title}
+                            </td>
+                            <td>
+                              {predecessors.length
+                                ? predecessors.map((edge) => (
+                                    <div key={edge.predecessorId} className="industrial-toolbar">
+                                      {deliverablesById.get(edge.predecessorId)?.code}
+                                      {canManage && (
+                                        <ProjectDependencyForm
+                                          locale={locale}
+                                          projectId={project.id}
+                                          deliverables={[]}
+                                          link={edge}
+                                        />
+                                      )}
+                                    </div>
+                                  ))
+                                : "—"}
+                            </td>
+                            <td>{item.dueDate ? formatDate(locale, item.dueDate) : "—"}</td>
+                            <td>
+                              {waiting && (
+                                <Badge tone="tone-amber">{t("apqp.dependency.waiting")}</Badge>
+                              )}
+                              {overdue && (
+                                <Badge tone="tone-red">{t("apqp.dependency.overdue")}</Badge>
+                              )}
+                              {!waiting &&
+                                !overdue &&
+                                t(`apqp.deliverable.status.${item.status}` as MessageKey)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {canManage && deliverables.length > 1 && (
+                  <ProjectDependencyForm
+                    locale={locale}
+                    projectId={project.id}
+                    deliverables={planOptions}
+                  />
+                )}
+              </section>
             )}
           </Card>
 
@@ -373,29 +677,20 @@ export default async function ApqpProjectDetailPage({
           </Card>
 
           <div className="split">
-            <Card title={t("apqp.project.team")}>
-              {project.teamMembers.length === 0 ? (
-                <EmptyState title={t("apqp.team.empty")} />
-              ) : (
-                <ul className="catalog-list">
-                  {project.teamMembers.map((member) => (
-                    <li key={member.id}>
-                      <strong>{member.displayName}</strong>
-                      <Badge>{t(`role.${member.role}` as MessageKey)}</Badge>
-                      <span className="muted">{member.siteName ?? t("common.globalScope")}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {canManage && project.siteId && unassignedMembers.length > 0 ? (
+            <Card
+              title={locale === "fr" ? "Équipe et responsabilités" : "Team and responsibilities"}
+            >
+              {!project.teamMembers.length && <EmptyState title={t("apqp.team.empty")} />}
+              {canDelegate && project.siteId && unassignedMembers.length > 0 ? (
                 <AssignProjectMemberForm
                   projectId={project.id}
                   memberships={unassignedMembers}
                   locale={locale}
                 />
-              ) : canManage && project.siteId ? (
+              ) : canDelegate && project.siteId ? (
                 <p className="muted">{t("apqp.team.allAssigned")}</p>
               ) : null}
+              <ProjectRoles locale={locale} project={project} context={context} />
             </Card>
             <Card
               title={t("apqp.project.characteristics")}
@@ -441,6 +736,21 @@ export default async function ApqpProjectDetailPage({
                       </time>
                     </div>
                     <p>{review.comment}</p>
+                    {review.decision === "go_with_conditions" && (
+                      <div>
+                        <Link href={`/my-work/${id}`}>
+                          {locale === "fr" ? "Suivre les réserves" : "Track gate conditions"}
+                        </Link>
+                        {planningTasks
+                          .filter((task) => task.gateReviewId === review.id)
+                          .map((task) => (
+                            <p key={task.id}>
+                              <Link href={`/my-work/${id}#task-${task.id}`}>{task.title}</Link> ·{" "}
+                              {task.assignee} · {task.dueOn ?? "—"} · {work[task.status]}
+                            </p>
+                          ))}
+                      </div>
+                    )}
                     <span className="muted">
                       {review.actorName} · {t(`role.${review.actorRole}` as MessageKey)}
                     </span>

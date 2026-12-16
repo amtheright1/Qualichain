@@ -6,17 +6,16 @@ import {
   controlPlanPhaseRules,
   controlPlanRevisions,
   controlPlans,
-  memberships,
   mobileSyncMutations,
   mobileWorkPackages,
   msaInstruments,
   productRevisions,
   projects,
-  projectTeamMembers,
   spcRuleSets,
 } from "@qualichain/db/schema";
-import { hasPermission, type Permission } from "@qualichain/domain";
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import type { Permission } from "@qualichain/domain";
+import { and, asc, eq } from "drizzle-orm";
+import { assertProjectModulePermission } from "./apqp-services";
 import {
   type Actor,
   assertPermission,
@@ -25,7 +24,7 @@ import {
   recordAudit,
   ServiceError,
 } from "./services";
-import { ingestMeasurement } from "./spc-services";
+import { ingestMeasurement, measurementProject } from "./spc-services";
 
 export const MOBILE_BATCH_LIMIT = 100;
 // DÉMO — non normatif : ce paquet n'est pas une publication PDS-05 et ne vaut aucune conformité.
@@ -121,12 +120,6 @@ function asDate(value: string | Date): Date {
   return date;
 }
 
-function assertMobilePackageRead(actor: Actor) {
-  if (!PACKAGE_PERMISSIONS.some((permission) => hasPermission(actor.role, permission))) {
-    throw new ServiceError("forbidden", 403);
-  }
-}
-
 /**
  * Same identity the server deduplicates on: a reused key only replays when the
  * measurement identity is unchanged, otherwise it is an explicit conflict.
@@ -153,44 +146,17 @@ function measurementFingerprint(measurement: MobileMeasurementPayload): string {
     .digest("hex");
 }
 
-async function accessibleMobileProject(db: DbExecutor, actor: Actor, projectId: string) {
-  const [project] = await db
-    .select({
-      id: projects.id,
-      code: projects.code,
-      name: projects.name,
-      siteId: projects.siteId,
-    })
-    .from(projects)
-    .where(and(eq(projects.tenantId, actor.tenantId), eq(projects.id, projectId)))
-    .limit(1);
-  if (!project) throw new ServiceError("mobile_project_not_found", 404);
-  if (actor.siteId && project.siteId !== actor.siteId)
-    throw new ServiceError("mobile_project_not_found", 404);
-  const isTenantAdmin = actor.role === "admin_client" && actor.siteId === null;
-  if (!isTenantAdmin) {
-    const [member] = await db
-      .select({ id: projectTeamMembers.id })
-      .from(projectTeamMembers)
-      .innerJoin(memberships, eq(memberships.id, projectTeamMembers.membershipId))
-      .where(
-        and(
-          eq(projectTeamMembers.tenantId, actor.tenantId),
-          eq(projectTeamMembers.projectId, project.id),
-          eq(memberships.tenantId, actor.tenantId),
-          eq(memberships.userId, actor.userId),
-          ...(project.siteId
-            ? [or(isNull(memberships.siteId), eq(memberships.siteId, project.siteId))]
-            : [isNull(memberships.siteId)]),
-          ...(actor.siteId
-            ? [or(isNull(memberships.siteId), eq(memberships.siteId, actor.siteId))]
-            : []),
-        ),
-      )
-      .limit(1);
-    if (!member) throw new ServiceError("project_access_denied", 403);
+export async function accessibleMobileProject(db: DbExecutor, actor: Actor, projectId: string) {
+  for (const permission of PACKAGE_PERMISSIONS) {
+    try {
+      return await assertProjectModulePermission(db, actor, projectId, permission, true);
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
+      if (error.status === 404) throw new ServiceError("mobile_project_not_found", 404);
+      if (error.status !== 403) throw error;
+    }
   }
-  return project;
+  throw new ServiceError("forbidden", 403);
 }
 
 /**
@@ -208,7 +174,6 @@ export async function generateMobileWorkPackage(
     validUntil?: string | Date;
   },
 ): Promise<MobileWorkPackage> {
-  assertMobilePackageRead(actor);
   const project = await accessibleMobileProject(db, actor, input.projectId);
   const projectSiteId = project.siteId;
   if (!projectSiteId) throw new ServiceError("mobile_site_required", 400);
@@ -489,9 +454,10 @@ export async function syncMobileMutations(
     mutations: MobileMeasurementMutation[];
   },
 ) {
-  assertPermission(actor, "quality:write");
   const deviceId = input.deviceId?.trim() || null;
   const pkg = await resolvePackage(db, actor, input);
+  if (pkg) await assertProjectModulePermission(db, actor, pkg.projectId, "quality:write");
+  else assertPermission(actor, "quality:write");
   const batch = input.mutations.slice(0, MOBILE_BATCH_LIMIT);
   const seen = new Set<string>();
   const results: MobileSyncResult[] = [];
@@ -514,6 +480,22 @@ export async function syncMobileMutations(
       continue;
     }
     seen.add(key);
+    if (mutation.kind !== "measurement") {
+      results.push({
+        clientMutationId: key,
+        status: "rejected",
+        errorCode: "mobile_unsupported_kind",
+      });
+      continue;
+    }
+    try {
+      const project = await measurementProject(db, actor, mutation.measurement.characteristicId);
+      if (pkg && project.id !== pkg.projectId) throw new ServiceError("project_access_denied", 403);
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
+      results.push({ clientMutationId: key, status: "rejected", errorCode: error.code });
+      continue;
+    }
     const payloadHash = measurementFingerprint(mutation.measurement);
     const [existing] = await db
       .select()
@@ -540,14 +522,6 @@ export async function syncMobileMutations(
           errorCode: existing.errorCode ?? undefined,
         });
       }
-      continue;
-    }
-    if (mutation.kind !== "measurement") {
-      results.push({
-        clientMutationId: key,
-        status: "rejected",
-        errorCode: "mobile_unsupported_kind",
-      });
       continue;
     }
     let status: MobileSyncStatus;
@@ -579,6 +553,14 @@ export async function syncMobileMutations(
       errorCode,
       actorUserId: actor.userId,
     });
+    if (recorded.payloadHash !== payloadHash) {
+      results.push({
+        clientMutationId: key,
+        status: "conflict",
+        errorCode: "mobile_payload_mismatch",
+      });
+      continue;
+    }
     results.push({
       clientMutationId: key,
       status: recorded.status,

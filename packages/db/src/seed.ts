@@ -11,7 +11,6 @@ import {
   DEFAULT_FMEA_RATING_PROFILE,
   DEFAULT_WORK_ELEMENT_CATEGORIES,
   DEMO_CUSTOMER_SYMBOLS,
-  DEMO_PASSWORD,
   DEMO_SECOND_TENANT_SLUG,
   DEMO_TENANT_SLUG,
 } from "./demo";
@@ -358,8 +357,32 @@ try {
   // .env is optional for local development.
 }
 
+if (process.env.NODE_ENV === "production") {
+  throw new Error("The demonstration seed is restricted to local development.");
+}
+
 const { db } = await getDatabase();
-const passwordHash = await hashPassword(DEMO_PASSWORD);
+const demoPassword = process.env.DEMO_PASSWORD;
+const existingDemoUsers = await db
+  .select({ email: users.email })
+  .from(users)
+  .where(
+    inArray(
+      users.email,
+      USER_SEEDS.map(({ email }) => email),
+    ),
+  );
+const needsDemoPassword = existingDemoUsers.length < USER_SEEDS.length;
+if (
+  needsDemoPassword &&
+  (!demoPassword || demoPassword.length < 8 || Buffer.byteLength(demoPassword, "utf8") > 72)
+) {
+  await closeDatabase();
+  throw new Error(
+    "Set DEMO_PASSWORD (at least 8 characters and at most 72 UTF-8 bytes) before creating demo accounts.",
+  );
+}
+const passwordHash = needsDemoPassword && demoPassword ? await hashPassword(demoPassword) : null;
 let created = 0;
 
 const tenantIds = new Map<string, string>();
@@ -1089,6 +1112,8 @@ for (const seed of USER_SEEDS) {
   let user = (await db.select().from(users).where(eq(users.email, seed.email)).limit(1))[0];
 
   if (!user) {
+    if (!passwordHash)
+      throw new Error("The demo users changed during seeding. Run the seed again.");
     user = (
       await db
         .insert(users)
@@ -1097,6 +1122,7 @@ for (const seed of USER_SEEDS) {
           email: seed.email,
           displayName: seed.displayName,
           passwordHash,
+          isDemo: true,
           locale: "fr",
         })
         .returning()
@@ -1160,7 +1186,7 @@ if (created > 0) {
 }
 
 console.log(`Demo tenants: ${TENANT_SEEDS.map((tenant) => tenant.name).join(", ")}`);
-console.log(`Demo users: ${USER_SEEDS.length} (password: ${DEMO_PASSWORD})`);
+console.log(`Demo users: ${USER_SEEDS.length}`);
 console.log(`Created records this run: ${created}`);
 
 await closeDatabase();

@@ -1,102 +1,182 @@
-import { LocaleSwitcher } from "@/components/locale-switcher";
-import { Avatar, Badge, Card, PageHeader, RoleBadge } from "@/components/ui";
-import { formatDateTime, initials } from "@/lib/format";
+import { users } from "@qualichain/db/schema";
+import { eq } from "drizzle-orm";
+import { changeEmailAction } from "@/actions/account-governance";
+import { personalProfileAction } from "@/actions/organization-governance";
+import { revokeOtherSessionsAction } from "@/actions/settings";
+import { CompanyMark } from "@/components/company-mark";
+import { Field, PersonFields, SelectField } from "@/components/governance-fields";
+import { GovernanceForm } from "@/components/governance-form";
+import { Card, PageHeader, RoleBadge } from "@/components/ui";
+import { formatDateTime } from "@/lib/format";
 import { createTranslator, getLocale } from "@/lib/i18n";
+import { readOrganization } from "@/server/organization-governance";
+import { projectRoleGrants } from "@/server/project-role-access";
 import { requireRequestContext } from "@/server/session";
 import { ChangePasswordForm } from "./change-password-form";
 
 export default async function SettingsPage() {
   const context = await requireRequestContext();
   const locale = await getLocale();
+  const fr = locale === "fr";
   const t = createTranslator(locale);
-  const scopeLabel = context.membership.siteName ?? t("common.globalScope");
-
+  const [[account], organization, projectRoles] = await Promise.all([
+    context.db
+      .select({ profile: users.profile, isDemo: users.isDemo })
+      .from(users)
+      .where(eq(users.id, context.user.id))
+      .limit(1),
+    readOrganization(context.db, context.actor),
+    projectRoleGrants(context.db, context.actor),
+  ]);
+  const [firstName = "", ...rest] = context.user.displayName.split(" ");
+  const profile = { firstName, lastName: rest.join(" "), ...account?.profile };
   return (
     <>
       <PageHeader
         eyebrow={t("nav.group.governance")}
-        title={t("settings.title")}
-        subtitle={t("settings.subtitle")}
+        title={fr ? "Mon profil" : "My profile"}
+        subtitle={context.user.email}
       />
-
       <div className="settings-grid">
-        <Card title={t("settings.profile")} description={t("settings.profileHelp")}>
-          <div className="profile-block">
-            <Avatar name={context.user.displayName} initials={initials(context.user.displayName)} />
-            <div>
-              <strong className="profile-name">{context.user.displayName}</strong>
-              <span className="muted">{context.user.email}</span>
-            </div>
+        <Card title={fr ? "Informations personnelles" : "Personal information"}>
+          <div className="governance-identity">
+            <CompanyMark name={context.user.displayName} logo={profile.photo} />
+            <strong>{context.user.displayName}</strong>
           </div>
-          <dl className="detail-list">
-            <div>
-              <dt>{t("common.role")}</dt>
-              <dd>
-                <RoleBadge role={context.membership.role} t={t} />
-              </dd>
+          <GovernanceForm
+            locale={locale}
+            action={personalProfileAction}
+            label={fr ? "Enregistrer le profil" : "Save profile"}
+          >
+            <PersonFields locale={locale} profile={profile} />
+            <div className="form-grid">
+              <SelectField
+                name="locale"
+                label={fr ? "Langue préférée" : "Preferred language"}
+                defaultValue={context.user.locale}
+                choices={[
+                  ["fr", "Français"],
+                  ["en", "English"],
+                ]}
+              />
+              <Field
+                name="timeZone"
+                label={fr ? "Fuseau horaire personnel" : "Personal time zone"}
+                defaultValue={profile.timeZone}
+                placeholder={organization.profile.timeZone ?? "UTC"}
+                maxLength={100}
+              />
+              <Field
+                name="photo"
+                type="file"
+                label={fr ? "Photo de profil" : "Profile photo"}
+                accept="image/png,image/jpeg,image/webp"
+              />
             </div>
-            <div>
-              <dt>{t("settings.currentTenant")}</dt>
-              <dd>{context.membership.tenantName}</dd>
-            </div>
-            <div>
-              <dt>{t("common.site")}</dt>
-              <dd>{scopeLabel}</dd>
-            </div>
-            <div>
-              <dt>{t("settings.memberSince")}</dt>
-              <dd>{formatDateTime(locale, context.user.createdAt)}</dd>
-            </div>
-          </dl>
+            {profile.photo ? (
+              <label className="governance-check">
+                <input type="checkbox" name="removePhoto" value="1" />
+                {fr ? "Retirer la photo" : "Remove photo"}
+              </label>
+            ) : null}
+            <label className="governance-check">
+              <input
+                type="checkbox"
+                name="notifications"
+                value="1"
+                defaultChecked={profile.notifications ?? true}
+              />
+              {fr
+                ? "Préférence pour les notifications de projet"
+                : "Project notification preference"}
+            </label>
+          </GovernanceForm>
         </Card>
-
-        <Card title={t("settings.organisation")}>
-          <dl className="detail-list">
-            <div>
-              <dt>{t("settings.tenantName")}</dt>
-              <dd>{context.membership.tenantName}</dd>
-            </div>
-            <div>
-              <dt>{t("settings.tenantSlug")}</dt>
-              <dd>
-                <code className="inline-code">{context.membership.tenantSlug}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>{t("common.environment")}</dt>
-              <dd>{t("common.development")}</dd>
-            </div>
-            <div>
-              <dt>{t("common.demoData")}</dt>
-              <dd>
-                <Badge tone="tone-amber">{t("common.demoBanner")}</Badge>
-              </dd>
-            </div>
-          </dl>
-          <p className="prose">{t("settings.demoDataBody")}</p>
+        <Card title={fr ? "Mes organisations" : "My organizations"}>
+          <ul className="governance-list">
+            {context.memberships.map((membership) => (
+              <li key={membership.id}>
+                {membership.tenantName} ·{" "}
+                {membership.industrialAccess === false
+                  ? fr
+                    ? "Aucun accès industriel"
+                    : "No industrial access"
+                  : (membership.siteName ?? t("common.globalScope"))}{" "}
+                · <RoleBadge role={membership.role} t={t} />
+              </li>
+            ))}
+          </ul>
+          <h3>
+            {fr
+              ? "Rôles de projet dans l’organisation active"
+              : "Project roles in the active organization"}
+          </h3>
+          {projectRoles.length ? (
+            <ul className="governance-list">
+              {[
+                ...new Map(
+                  projectRoles.map((grant) => [`${grant.projectId}:${grant.roleId}`, grant]),
+                ).values(),
+              ].map((grant) => (
+                <li key={`${grant.projectId}:${grant.roleId}`}>
+                  {grant.projectName} · {grant.roleName}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{fr ? "Aucun rôle personnalisé attribué." : "No custom role assigned."}</p>
+          )}
         </Card>
-
-        <Card title={t("settings.security")} description={t("settings.securityHelp")}>
-          <p className="prose">
-            <strong>{t("settings.session")}</strong> —{" "}
+        <Card title={t("settings.security")}>
+          <p>
             {t("settings.sessionHelp", {
-              date: formatDateTime(locale, context.expiresAt),
+              date: formatDateTime(
+                locale,
+                context.expiresAt,
+                profile.timeZone || organization.profile.timeZone,
+              ),
             })}
           </p>
-          <h3 className="subheading">{t("settings.changePassword")}</h3>
+          <h3>{t("settings.changePassword")}</h3>
           <ChangePasswordForm locale={locale} />
-        </Card>
-
-        <Card title={t("settings.locale")} description={t("settings.localeHelp")}>
-          <LocaleSwitcher
+          <GovernanceForm
             locale={locale}
-            labels={{
-              fr: t("locale.fr"),
-              en: t("locale.en"),
-            }}
-          />
-          <p className="muted locale-note">{t("locale.arSoon")}</p>
+            action={revokeOtherSessionsAction}
+            label={fr ? "Fermer les autres sessions" : "Sign out of other sessions"}
+            confirm={
+              fr ? "Fermer toutes vos autres sessions ?" : "Sign out of all your other sessions?"
+            }
+          >
+            <p>
+              {fr ? "La session utilisée ici reste ouverte." : "Your current session stays open."}
+            </p>
+          </GovernanceForm>
         </Card>
+        {!account?.isDemo ? (
+          <Card title={fr ? "Modifier l’adresse e-mail" : "Change email address"}>
+            <GovernanceForm
+              locale={locale}
+              action={changeEmailAction}
+              label={fr ? "Vérifier la nouvelle adresse" : "Verify new email"}
+            >
+              <Field
+                name="email"
+                type="email"
+                label={fr ? "Nouvelle adresse" : "New email address"}
+                required
+                maxLength={254}
+              />
+              <Field
+                name="password"
+                type="password"
+                label={fr ? "Mot de passe actuel" : "Current password"}
+                autoComplete="current-password"
+                required
+                maxLength={128}
+              />
+            </GovernanceForm>
+          </Card>
+        ) : null}
       </div>
     </>
   );

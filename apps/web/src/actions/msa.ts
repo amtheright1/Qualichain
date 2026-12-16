@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import type { FormState } from "@/lib/form-state";
+import { studyGrid } from "@/lib/msa-grid";
 import {
   addCalibration,
   createInstrument,
@@ -92,8 +93,17 @@ export async function msaAction(_previous: FormState, form: FormData): Promise<F
           kind !== "stability"
         )
           throw new ServiceError("invalid_msa_input", 400);
-        const observations = optionalJson(form, "observations");
         const repeatability = kind === "anova" || kind === "average_range";
+        const cells = (key: string) => form.getAll(key).map(String);
+        const observations =
+          repeatability && form.has("grid")
+            ? studyGrid(
+                cells("part"),
+                cells("person"),
+                Number(field(form, "trials")),
+                cells("measurement"),
+              )
+            : optionalJson(form, "observations");
         if (repeatability || kind === "attribute") {
           if (!Array.isArray(observations)) throw new ServiceError("invalid_msa_study", 400);
         } else if (!observations || typeof observations !== "object" || Array.isArray(observations))
@@ -102,6 +112,7 @@ export async function msaAction(_previous: FormState, form: FormData): Promise<F
         if (constants !== undefined && (typeof constants !== "object" || constants === null))
           throw new ServiceError("invalid_msa_study", 400);
         await recordMsaStudy(db, actor, {
+          projectId: uuid(form, "projectId", false),
           instrumentId: uuid(form, "instrumentId") as string,
           characteristicId: uuid(form, "characteristicId", false),
           ruleSetId: uuid(form, "ruleSetId") as string,

@@ -7,6 +7,7 @@ export const ROLES = [
   "workshop_manager",
   "auditor",
   "consultant",
+  "collaborator",
 ] as const;
 
 export type Role = (typeof ROLES)[number];
@@ -24,4 +25,5 @@ export const ROLE_LABEL_KEYS: Record<Role, string> = {
   workshop_manager: "role.workshop_manager",
   auditor: "role.auditor",
   consultant: "role.consultant",
+  collaborator: "role.collaborator",
 };

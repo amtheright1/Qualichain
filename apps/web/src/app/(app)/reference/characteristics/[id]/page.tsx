@@ -1,13 +1,25 @@
-import { hasPermission } from "@qualichain/domain";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { linkCharacteristicFormAction, unlinkCharacteristicFormAction } from "@/actions/reference";
+import { IndustrialForm } from "@/components/industrial-form";
 import { SubmitButton } from "@/components/submit-button";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { formatDate, formatNumber } from "@/lib/format";
 import { createTranslator, getLocale, type MessageKey, translateDynamic } from "@/lib/i18n";
-import { getCharacteristic, listLinkableProcessSteps } from "@/server/reference-services";
+import { industrialLabels } from "@/lib/industrial-reference-labels";
+import {
+  hasOrganizationReferencePermission,
+  listIndustrialSpecificationHistory,
+} from "@/server/industrial-reference";
+import { listIndustrialInfluences } from "@/server/industrial-specification";
+import {
+  getCharacteristic,
+  listCharacteristics,
+  listLinkableProcessSteps,
+} from "@/server/reference-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
+import { ReferenceBreadcrumb } from "../../industrial-ui";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -34,15 +46,19 @@ export default async function CharacteristicDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ linked?: string; unlinked?: string; error?: string }>;
+  searchParams: Promise<{ linked?: string; unlinked?: string; error?: string; saved?: string }>;
 }) {
   const context = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
+  const tr = industrialLabels(locale);
   const { id } = await params;
   const query = await searchParams;
 
-  if (!hasPermission(context.actor.role, "reference:read")) {
+  if (
+    context.actor.industrialAccess === false ||
+    !actorHasPermission(context.actor, "reference:read")
+  ) {
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -60,25 +76,147 @@ export default async function CharacteristicDetailPage({
     notFound();
   }
 
-  const canWrite = hasPermission(context.actor.role, "reference:write");
+  const canWrite = actorHasPermission(context.actor, "reference:write");
   const linkableSteps = canWrite
     ? await listLinkableProcessSteps(context.db, context.actor, characteristic.id)
     : [];
   const returnTo = `/reference/characteristics/${characteristic.id}`;
   const unitSuffix = characteristic.unit ? ` ${characteristic.unit}` : "";
+  const history = hasOrganizationReferencePermission(context.actor, "reference:history")
+    ? await listIndustrialSpecificationHistory(context.db, context.actor, characteristic.identityId)
+    : null;
+  const canDefine = hasOrganizationReferencePermission(context.actor, "reference:define");
+  const canReadInfluences = hasOrganizationReferencePermission(context.actor, "reference:read");
+  const [influences, targets] = await Promise.all([
+    canReadInfluences
+      ? listIndustrialInfluences(context.db, context.actor, characteristic.identityId)
+      : [],
+    canDefine && characteristic.nature === "process"
+      ? listCharacteristics(context.db, context.actor, {
+          productRevisionId: characteristic.productRevisionId,
+        })
+      : [],
+  ]);
 
   return (
     <>
+      <ReferenceBreadcrumb
+        locale={locale}
+        items={[
+          { label: tr("specifications"), href: "/reference/characteristics" },
+          { label: characteristic.code },
+        ]}
+      />
       <PageHeader
         eyebrow={`${characteristic.productCode} · ${characteristic.revision}`}
         title={`${characteristic.code} — ${characteristic.name}`}
         subtitle={characteristic.description ?? undefined}
         actions={
-          <Link className="btn btn-secondary" href="/reference">
-            {t("reference.characteristics.back")}
-          </Link>
+          <>
+            {history && (
+              <Link className="btn btn-secondary" href={`${returnTo}/impact`}>
+                {locale === "fr" ? "Usages et impact" : "Usage and impact"}
+              </Link>
+            )}
+            {canReadInfluences && characteristic.nature === "process" && (
+              <Link className="btn btn-secondary" href={`${returnTo}/process-versions`}>
+                {locale === "fr" ? "Versions processus" : "Process versions"}
+              </Link>
+            )}
+            <Link className="btn btn-secondary" href="/reference/characteristics">
+              {t("reference.characteristics.back")}
+            </Link>
+          </>
         }
       />
+      {query.saved && <Alert tone="success">{tr("saved")}</Alert>}
+      <Card title={tr("version")}>
+        <dl className="detail-list">
+          <div>
+            <dt>{tr("identity")}</dt>
+            <dd>
+              <code>{characteristic.identityId}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{tr("exactId")}</dt>
+            <dd>
+              <code>{characteristic.id}</code> · V{characteristic.specificationVersion}
+            </dd>
+          </div>
+          <div>
+            <dt>{tr("nature")}</dt>
+            <dd>
+              {tr(characteristic.nature)} ·{" "}
+              {tr(characteristic.specificationMode ?? characteristic.specificationKind)}
+            </dd>
+          </div>
+          {characteristic.acceptanceCriterion && (
+            <div>
+              <dt>{tr("criteria")}</dt>
+              <dd>{characteristic.acceptanceCriterion}</dd>
+            </div>
+          )}
+        </dl>
+      </Card>
+      {canReadInfluences &&
+        (influences.length > 0 ||
+          (canDefine && targets.some((item) => item.nature === "product"))) && (
+          <Card title={tr("influences")}>
+            <ul className="reference-list">
+              {influences.map((item) => (
+                <li key={item.id}>
+                  {item.processCode} → {item.productCode} · {item.reason}
+                </li>
+              ))}
+            </ul>
+            {canDefine && targets.some((item) => item.nature === "product") && (
+              <IndustrialForm
+                operation="influence"
+                locale={locale}
+                submitLabel={tr("influenceAdd")}
+                hidden={{ processIdentityId: characteristic.identityId }}
+                fields={[
+                  {
+                    name: "productIdentityId",
+                    label: tr("product"),
+                    type: "select",
+                    required: true,
+                    options: targets
+                      .filter((item) => item.nature === "product")
+                      .map((item) => ({
+                        value: item.identityId,
+                        label: `${item.code} · ${item.name}`,
+                      })),
+                  },
+                  { name: "reason", label: tr("reason"), type: "textarea", required: true },
+                ]}
+              />
+            )}
+          </Card>
+        )}
+      {history && (
+        <Card title={tr("history")}>
+          <ul className="reference-list">
+            {history.map(({ specification, revisionStatus }) => (
+              <li key={specification.id}>
+                <Link className="link" href={`/reference/characteristics/${specification.id}`}>
+                  V{specification.specificationVersion} · {specification.name}
+                </Link>{" "}
+                · {t(`reference.status.${revisionStatus}` as MessageKey)}
+                {" · "}
+                {specification.acceptanceCriterion ??
+                  `${specification.nominalValue ?? "—"} [${specification.lowerLimit ?? "—"} – ${specification.upperLimit ?? "—"}] ${specification.unit ?? ""}`}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {canDefine && ["approved", "superseded"].includes(characteristic.revisionStatus) && (
+        <Link className="btn btn-secondary" href={`/reference/characteristics/new?previous=${id}`}>
+          {tr("successor")}
+        </Link>
+      )}
 
       {query.linked ? <Alert tone="success">{t("reference.characteristics.linked")}</Alert> : null}
       {query.unlinked ? (

@@ -106,6 +106,16 @@ export default async function FmeaCatalogPage() {
                 value: "10",
                 required: true,
               },
+              {
+                name: "showRpn",
+                label: "RPN",
+                type: "select",
+                value: "yes",
+                options: [
+                  { id: "yes", label: locale === "fr" ? "Afficher" : "Show" },
+                  { id: "no", label: locale === "fr" ? "Masquer" : "Hide" },
+                ],
+              },
               { name: "scales", label: t("fmea.scalesJson"), type: "textarea", value: "[]" },
               { name: "apRules", label: t("fmea.rulesJson"), type: "textarea", value: "[]" },
             ]}
@@ -116,7 +126,7 @@ export default async function FmeaCatalogPage() {
         {items.map(({ library, rows }) => (
           <div key={library.id}>
             <h3>
-              {library.code} — {library.name}
+              {library.code} — {library.name} · {library.processFamily ?? "—"}
             </h3>
             {rows.map((item) => (
               <p key={item.id}>

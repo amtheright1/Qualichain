@@ -16,18 +16,23 @@ import {
   fmeaRatingScales,
   fmeaStructureNodes,
   fmeas,
+  industrialRoutings,
+  industrialRoutingVersions,
   memberships,
   processes,
   processSteps,
   productRevisions,
-  projects,
+  products,
   projectTeamMembers,
   users,
+  workElementCategories,
   workElements,
 } from "@qualichain/db/schema";
 import type { CreateFmeaInput, CreateFmeaRatingProfileInput } from "@qualichain/validation";
-import { and, asc, eq, isNull, or } from "drizzle-orm";
-import { withAudit } from "./apqp-services";
+import { and, asc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { assertProjectModulePermission, withAudit } from "./apqp-services";
+import { listApprovedProjectReferenceRevisions } from "./industrial-reference";
+import { routingChildren } from "./industrial-routing";
 import {
   type Actor,
   assertPermission,
@@ -51,44 +56,16 @@ type Rule = {
 };
 
 async function projectAccess(db: DbExecutor, actor: Actor, projectId: string, write = false) {
-  assertPermission(actor, write ? "fmea:manage" : "fmea:read");
-  const [project] = await db
-    .select()
-    .from(projects)
-    .where(
-      and(
-        eq(projects.id, projectId),
-        eq(projects.tenantId, actor.tenantId),
-        ...(actor.siteId ? [eq(projects.siteId, actor.siteId)] : []),
-      ),
-    )
-    .limit(1);
-  if (!project) throw new ServiceError("invalid_project", 404);
-  if (actor.role !== "admin_client" || actor.siteId !== null) {
-    const [member] = await db
-      .select({ id: projectTeamMembers.id })
-      .from(projectTeamMembers)
-      .innerJoin(memberships, eq(memberships.id, projectTeamMembers.membershipId))
-      .where(
-        and(
-          eq(projectTeamMembers.tenantId, actor.tenantId),
-          eq(projectTeamMembers.projectId, projectId),
-          eq(memberships.tenantId, actor.tenantId),
-          eq(memberships.userId, actor.userId),
-          or(
-            isNull(memberships.siteId),
-            project.siteId ? eq(memberships.siteId, project.siteId) : isNull(memberships.siteId),
-          ),
-        ),
-      )
-      .limit(1);
-    if (!member) throw new ServiceError("project_access_denied", 403);
-  }
-  return project;
+  return assertProjectModulePermission(
+    db,
+    actor,
+    projectId,
+    write ? "fmea:manage" : "fmea:read",
+    true,
+  );
 }
 
 async function fmeaAccess(db: DbExecutor, actor: Actor, fmeaId: string, write = false) {
-  assertPermission(actor, write ? "fmea:manage" : "fmea:read");
   const [fmea] = await db
     .select()
     .from(fmeas)
@@ -206,6 +183,7 @@ export async function createFmeaRatingProfile(
           version: input.version,
           scaleMin: input.scaleMin,
           scaleMax: input.scaleMax,
+          showRpn: input.showRpn ?? true,
           isDemo: false,
         });
         if (input.scales.length)
@@ -236,8 +214,9 @@ export async function createFmeaRatingProfile(
   return { id };
 }
 
-export async function listFmeaRatingProfiles(db: DbExecutor, actor: Actor) {
-  assertPermission(actor, "fmea:read");
+export async function listFmeaRatingProfiles(db: DbExecutor, actor: Actor, projectId?: string) {
+  if (projectId) await projectAccess(db, actor, projectId);
+  else assertPermission(actor, "fmea:read");
   const profiles = await db
     .select()
     .from(fmeaRatingProfiles)
@@ -299,7 +278,7 @@ export function calculateFmeaRating(
 }
 
 export async function createFmea(db: DbExecutor, actor: Actor, input: CreateFmeaInput) {
-  await projectAccess(db, actor, input.projectId, true);
+  const project = await projectAccess(db, actor, input.projectId, true);
   if (input.productRevisionId) {
     const [revision] = await db
       .select({ id: productRevisions.id })
@@ -312,7 +291,35 @@ export async function createFmea(db: DbExecutor, actor: Actor, input: CreateFmea
         ),
       )
       .limit(1);
-    if (!revision) throw new ServiceError("invalid_product_revision", 400);
+    if (!revision) {
+      const approved = await listApprovedProjectReferenceRevisions(db, actor, {
+        projectId: project.id,
+        siteId: project.siteId,
+      });
+      if (!approved.some((row) => row.id === input.productRevisionId))
+        throw new ServiceError("invalid_product_revision", 400);
+    }
+  }
+  if (
+    input.routingVersionId &&
+    (input.type !== "pfmea" ||
+      !input.productRevisionId ||
+      !(await listFmeaRoutingChoices(db, actor, project.id)).some(
+        (row) => row.id === input.routingVersionId && row.revisionId === input.productRevisionId,
+      ))
+  )
+    throw new ServiceError("fmea_routing_version_invalid", 400);
+  if (input.processFamily) {
+    const [lib] = await db
+      .select({ id: fmeaLibraries.id })
+      .from(fmeaLibraries)
+      .where(
+        and(
+          eq(fmeaLibraries.tenantId, actor.tenantId),
+          eq(fmeaLibraries.processFamily, input.processFamily),
+        ),
+      );
+    if (!lib) throw new ServiceError("invalid_fmea_library", 400);
   }
   if (input.ratingProfileId) await profileFor(db, actor, input.ratingProfileId);
   const id = randomUUID();
@@ -323,20 +330,37 @@ export async function createFmea(db: DbExecutor, actor: Actor, input: CreateFmea
       "fmea.created",
       "fmea",
       id,
-      { projectId: input.projectId },
+      { projectId: input.projectId, routingVersionId: input.routingVersionId ?? null },
       async (tx) => {
         await tx.insert(fmeas).values({
           id,
           tenantId: actor.tenantId,
           projectId: input.projectId,
           productRevisionId: input.productRevisionId ?? null,
+          routingVersionId: input.routingVersionId ?? null,
           type: input.type,
+          processFamily: input.processFamily ?? null,
           code: input.code,
           name: input.name,
           description: input.description ?? null,
           ratingProfileId: input.ratingProfileId ?? null,
           createdByUserId: actor.userId,
         });
+        if (input.routingVersionId) {
+          const { operations } = await routingChildren(tx, actor, input.routingVersionId);
+          if (!operations.length) throw new ServiceError("fmea_routing_version_invalid", 400);
+          await tx.insert(fmeaStructureNodes).values(
+            operations.map((operation) => ({
+              id: randomUUID(),
+              tenantId: actor.tenantId,
+              fmeaId: id,
+              routingOperationId: operation.id,
+              processStepId: operation.sourceStepId,
+              sequence: operation.sequence,
+              name: operation.name,
+            })),
+          );
+        }
       },
     );
   } catch (error) {
@@ -344,6 +368,95 @@ export async function createFmea(db: DbExecutor, actor: Actor, input: CreateFmea
     throw error;
   }
   return { id };
+}
+
+export async function listFmeaRoutingChoices(db: DbExecutor, actor: Actor, projectId: string) {
+  const project = await projectAccess(db, actor, projectId, true);
+  if (!project.siteId || project.status !== "active") return [];
+  const approved = await listApprovedProjectReferenceRevisions(db, actor, {
+    projectId,
+    siteId: project.siteId,
+  });
+  return db
+    .select({
+      id: industrialRoutingVersions.id,
+      version: industrialRoutingVersions.version,
+      revisionId: productRevisions.id,
+      revision: productRevisions.revision,
+      productCode: products.code,
+      code: industrialRoutings.code,
+      name: industrialRoutings.name,
+    })
+    .from(industrialRoutingVersions)
+    .innerJoin(
+      industrialRoutings,
+      and(
+        eq(industrialRoutings.tenantId, actor.tenantId),
+        eq(industrialRoutings.id, industrialRoutingVersions.routingId),
+      ),
+    )
+    .innerJoin(
+      productRevisions,
+      and(
+        eq(productRevisions.tenantId, actor.tenantId),
+        eq(productRevisions.id, industrialRoutingVersions.productRevisionId),
+      ),
+    )
+    .innerJoin(
+      products,
+      and(eq(products.tenantId, actor.tenantId), eq(products.id, productRevisions.productId)),
+    )
+    .where(
+      and(
+        eq(industrialRoutingVersions.tenantId, actor.tenantId),
+        eq(industrialRoutingVersions.siteId, project.siteId),
+        eq(products.status, "active"),
+        isNotNull(industrialRoutingVersions.sealedAt),
+        or(
+          eq(productRevisions.projectId, projectId),
+          inArray(
+            productRevisions.id,
+            approved.map((row) => row.id),
+          ),
+        ),
+      ),
+    )
+    .orderBy(
+      asc(products.code),
+      asc(productRevisions.revision),
+      asc(industrialRoutings.code),
+      asc(industrialRoutingVersions.version),
+    );
+}
+
+export async function getFmeaRouting(db: DbExecutor, actor: Actor, fmeaId: string) {
+  const fmea = await fmeaAccess(db, actor, fmeaId);
+  if (!fmea.routingVersionId) return null;
+  const routing = await routingChildren(db, actor, fmea.routingVersionId);
+  const sourceIds = routing.operations.flatMap((operation) => operation.sourceStepId ?? []);
+  const elements = await db
+    .select({
+      id: workElements.id,
+      stepId: workElements.processStepId,
+      name: workElements.name,
+      category: workElementCategories.label,
+    })
+    .from(workElements)
+    .innerJoin(
+      workElementCategories,
+      and(
+        eq(workElementCategories.id, workElements.categoryId),
+        eq(workElementCategories.tenantId, actor.tenantId),
+      ),
+    )
+    .where(
+      and(
+        eq(workElements.tenantId, actor.tenantId),
+        inArray(workElements.processStepId, sourceIds),
+      ),
+    )
+    .orderBy(asc(workElementCategories.sortOrder), asc(workElements.name));
+  return { id: fmea.routingVersionId, ...routing, elements };
 }
 
 export async function listFmeas(db: DbExecutor, actor: Actor, projectId: string) {
@@ -358,6 +471,7 @@ export async function listFmeas(db: DbExecutor, actor: Actor, projectId: string)
 export async function listFmeaSteps(db: DbExecutor, actor: Actor, fmeaId: string) {
   const fmea = await fmeaAccess(db, actor, fmeaId);
   if (!fmea.productRevisionId) return [];
+  const project = await projectAccess(db, actor, fmea.projectId);
   return db
     .select({
       id: processSteps.id,
@@ -373,6 +487,9 @@ export async function listFmeaSteps(db: DbExecutor, actor: Actor, fmeaId: string
         eq(processSteps.tenantId, actor.tenantId),
         eq(processes.tenantId, actor.tenantId),
         eq(processes.productRevisionId, fmea.productRevisionId),
+        project.siteId
+          ? or(isNull(processes.siteId), eq(processes.siteId, project.siteId))
+          : isNull(processes.siteId),
       ),
     )
     .orderBy(asc(processSteps.sequence));
@@ -440,6 +557,7 @@ export async function listFmeaStructure(db: DbExecutor, actor: Actor, fmeaId: st
       parentId: fmeaStructureNodes.parentId,
       name: fmeaStructureNodes.name,
       processStepId: fmeaStructureNodes.processStepId,
+      routingOperationId: fmeaStructureNodes.routingOperationId,
       currentStepCode: processSteps.code,
       currentStepName: processSteps.name,
       currentStepSequence: processSteps.sequence,
@@ -538,6 +656,7 @@ async function libraryItem(
   actor: Actor,
   itemId: string,
   expected: "cause" | "failure_mode",
+  family: string | null,
 ) {
   const [item] = await db
     .select()
@@ -551,7 +670,11 @@ async function libraryItem(
       ),
     )
     .limit(1);
-  if (!item || item.fmea_library_items.itemType !== expected)
+  if (
+    !item ||
+    item.fmea_library_items.itemType !== expected ||
+    (item.fmea_libraries.processFamily && item.fmea_libraries.processFamily !== family)
+  )
     throw new ServiceError("invalid_fmea_library_item", 400);
   return item.fmea_library_items;
 }
@@ -566,10 +689,10 @@ export async function addFmeaFailureMode(
     libraryItemId?: string;
   },
 ) {
-  await fmeaAccess(db, actor, input.fmeaId, true);
+  const document = await fmeaAccess(db, actor, input.fmeaId, true);
   await owned(db, actor, input.fmeaId, fmeaFailureChains, input.chainId);
   const item = input.libraryItemId
-    ? await libraryItem(db, actor, input.libraryItemId, "failure_mode")
+    ? await libraryItem(db, actor, input.libraryItemId, "failure_mode", document.processFamily)
     : null;
   const text = item?.text ?? input.text?.trim();
   if (!text) throw new ServiceError("fmea_text_required", 400);
@@ -635,7 +758,7 @@ export async function addFmeaCause(
   };
   const calculated = calculateFmeaRating(rating, profile);
   const item = input.libraryItemId
-    ? await libraryItem(db, actor, input.libraryItemId, "cause")
+    ? await libraryItem(db, actor, input.libraryItemId, "cause", fmea.processFamily)
     : null;
   const text = item?.text ?? input.text?.trim();
   if (!text) throw new ServiceError("fmea_text_required", 400);
@@ -897,6 +1020,32 @@ export async function listFmeaActions(db: DbExecutor, actor: Actor, fmeaId: stri
   }));
 }
 
+export async function listFmeaActionOwners(db: DbExecutor, actor: Actor, fmeaId: string) {
+  const fmea = await fmeaAccess(db, actor, fmeaId);
+  const project = await projectAccess(db, actor, fmea.projectId);
+  return db
+    .selectDistinct({ id: users.id, label: users.displayName })
+    .from(users)
+    .innerJoin(memberships, eq(memberships.userId, users.id))
+    .innerJoin(projectTeamMembers, eq(projectTeamMembers.membershipId, memberships.id))
+    .where(
+      and(
+        eq(users.isActive, true),
+        eq(memberships.tenantId, actor.tenantId),
+        eq(memberships.status, "active"),
+        eq(memberships.scopeEnabled, true),
+        eq(memberships.industrialAccess, true),
+        or(
+          isNull(memberships.siteId),
+          project.siteId ? eq(memberships.siteId, project.siteId) : undefined,
+        ),
+        eq(projectTeamMembers.tenantId, actor.tenantId),
+        eq(projectTeamMembers.projectId, project.id),
+      ),
+    )
+    .orderBy(asc(users.displayName));
+}
+
 export async function addFmeaAction(
   db: DbExecutor,
   actor: Actor,
@@ -911,21 +1060,9 @@ export async function addFmeaAction(
 ) {
   const fmea = await fmeaAccess(db, actor, input.fmeaId, true);
   await owned(db, actor, input.fmeaId, fmeaCauses, input.causeId);
-  const [owner] = await db
-    .select({ id: users.id })
-    .from(users)
-    .innerJoin(memberships, eq(memberships.userId, users.id))
-    .innerJoin(projectTeamMembers, eq(projectTeamMembers.membershipId, memberships.id))
-    .where(
-      and(
-        eq(users.id, input.ownerUserId),
-        eq(users.isActive, true),
-        eq(memberships.tenantId, actor.tenantId),
-        eq(projectTeamMembers.tenantId, actor.tenantId),
-        eq(projectTeamMembers.projectId, fmea.projectId),
-      ),
-    )
-    .limit(1);
+  const owner = (await listFmeaActionOwners(db, actor, fmea.id)).some(
+    ({ id }) => id === input.ownerUserId,
+  );
   if (!owner) throw new ServiceError("invalid_fmea_owner", 400);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) || !Number.isFinite(Date.parse(input.dueDate))) {
     throw new ServiceError("invalid_fmea_date", 400);
@@ -1058,7 +1195,7 @@ export async function createFmeaLibrary(
           scope: "tenant",
           code: input.code,
           name: input.name,
-          processFamily: input.processFamily ?? null,
+          processFamily: input.processFamily?.trim() || null,
           createdByUserId: actor.userId,
         });
       },

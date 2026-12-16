@@ -125,6 +125,7 @@ const ROLE_TONES: Record<Role, string> = {
   operator: "tone-amber",
   workshop_manager: "tone-orange",
   auditor: "tone-purple",
+  collaborator: "tone-slate",
   consultant: "tone-green",
 };
 

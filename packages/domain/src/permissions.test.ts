@@ -1,4 +1,11 @@
 import { describe, expect, it } from "vitest";
+import {
+  PROJECT_PERMISSION_GROUPS,
+  permissionName,
+  roleCapabilities,
+  scopedCapabilities,
+  updatePermissionSelection,
+} from "./permission-catalog";
 import { hasPermission, PERMISSIONS, permissionsFor } from "./permissions";
 import { isRole, ROLES } from "./roles";
 
@@ -14,6 +21,23 @@ describe("roles", () => {
 });
 
 describe("permissions", () => {
+  it("selects and clears project team prerequisites without adding unrelated rights", () => {
+    const catalog = PROJECT_PERMISSION_GROUPS.flatMap(({ capabilities }) => capabilities);
+    const selected = updatePermissionSelection(
+      ["fmea:read"],
+      ["project:team_manage"],
+      true,
+      catalog,
+    );
+    expect(new Set(selected)).toEqual(new Set(["fmea:read", "apqp:read", "project:team_manage"]));
+    expect(updatePermissionSelection(selected, ["apqp:read"], false, catalog)).toEqual([
+      "fmea:read",
+    ]);
+    const plan = updatePermissionSelection([], ["control_plan:manage"], true, catalog);
+    expect(new Set(plan)).toEqual(
+      new Set(["control_plan:manage", "control_plan:read", "fmea:read"]),
+    );
+  });
   it("gives every role read access to its tenant", () => {
     for (const role of ROLES) {
       expect(hasPermission(role, "tenant:read")).toBe(true);
@@ -104,4 +128,28 @@ describe("permissions", () => {
   it("returns a stable permission list per role", () => {
     expect(permissionsFor("operator")).toEqual(["tenant:read", "project:read", "mobile:use"]);
   });
+});
+
+it("resolves a shared permission only once with its own scope prerequisites", () => {
+  for (const scope of ["project", "organization"] as const) {
+    const all = scopedCapabilities(scope);
+    expect(new Set(all.map((c) => c.permission)).size).toBe(all.length);
+    const list = roleCapabilities({
+      scope,
+      permissions: [
+        "reference:apply",
+        "reference:apply",
+        "reference:reuse",
+        "reference:context_read",
+        "quality:measure",
+        "msa:equipment",
+      ],
+    });
+    expect(list).toHaveLength(4);
+    expect(list.find((c) => c.permission === "reference:context_read")?.requires ?? []).toEqual(
+      scope === "project" ? ["apqp:read"] : [],
+    );
+  }
+  for (const p of PERMISSIONS)
+    for (const locale of ["fr", "en"] as const) expect(permissionName(p, locale)).not.toEqual(p);
 });

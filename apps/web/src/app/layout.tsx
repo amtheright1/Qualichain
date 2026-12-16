@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { getLocale } from "@/lib/i18n";
 import "./globals.css";
+import "./workspace.css";
 
 export const metadata: Metadata = {
+  icons: { icon: "/brand/qualichain-logo.png" },
   title: {
     default: "QualiChain",
     template: "%s · QualiChain",

@@ -6,6 +6,7 @@ import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { listPlanPhaseProfiles, PLAN_PHASE_CODES } from "@/server/control-plan-services";
+import { customerRules } from "@/server/customer-rules";
 import { requireRequestContext } from "@/server/session";
 import { type PlanField, PlanForm } from "../plan-form";
 
@@ -38,7 +39,14 @@ export default async function ControlPlanPhasesPage() {
     id: code,
     label: translateDynamic(locale, `controlPlan.phase.${code}`),
   }));
+  const requirements = await customerRules(db, actor, "control_plan");
   const fields: PlanField[] = [
+    {
+      name: "requirementId",
+      label: locale === "fr" ? "Exigence client versionnée" : "Versioned customer requirement",
+      type: "select",
+      options: requirements,
+    },
     { name: "name", label: t("controlPlan.name"), required: true },
     { name: "version", label: t("controlPlan.version"), required: true, type: "number", min: 1 },
     ...[0, 1, 2, 3].flatMap((index): PlanField[] => [
@@ -73,7 +81,8 @@ export default async function ControlPlanPhasesPage() {
           profiles.map((profile) => (
             <div key={profile.id}>
               <h3>
-                {profile.name} · v{profile.version}
+                {profile.name} · v{profile.version}{" "}
+                {requirements.find((r) => r.id === profile.requirementId)?.label}
               </h3>
               <ol>
                 {profile.phases.map((phase) => (

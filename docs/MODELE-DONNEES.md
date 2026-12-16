@@ -9,6 +9,7 @@ Ce modèle est logique et ne fige pas encore le schéma SQL final. Les clés pri
 | Accès | Tenant, Site, User, Membership, RoleGrant | Entreprise et droits portés par site/projet |
 | APQP | ProjectTemplate, Project, ProjectTeamMember, ProjectPhase, Deliverable, GateReview, ProjectRisk, RiskRatingProfile | Cycle projet, affectations, phases, décisions de jalon, risques et cotation configurable |
 | Référentiel | Product, ProductRevision, Process, ProcessStep, WorkElement, Characteristic | Source canonique des objets industriels |
+| Fondations 02-B | CharacteristicIdentity, ProductRevisionContext, ProductRevisionApplicability | Identité durable, rattachement révision/site/projet, décision d’application datée |
 | Fichiers | Attachment, BomItem | Plans/nomenclatures privés, versionnés et liés à la révision produit |
 | AMDEC | Fmea, FmeaItem, FailureChain, Control, Action, RatingProfile | Modes, causes, effets, contrôles, cotations, actions |
 
@@ -31,6 +32,12 @@ Ce modèle est logique et ne fige pas encore le schéma SQL final. Les clés pri
 **Complément incrément 12 :** `SpcChartAnnotation` (tenant, caractéristique canonique, mesure et/ou date, instrument optionnel, type `lot`/`tool`/`adjustment`/`other`, libellé, notes, auteur, horodatage) est append-only et auditée. Elle ajoute un marqueur lisible sur la carte sans modifier `SpcMeasurement` ; elle ne crée aucune approbation et n'entre pas dans les calculs. L'écran `/spc/characteristics/[id]/annotations` liste et crée ces annotations, avec filtres type/période et rappel sur la fiche caractéristique ; aucune valeur normative, aucun rendu graphique de marqueur ni annotation SPC-07 n'est ajouté.
 
 **Complément incrément 13 :** `MobileWorkPackage` fige un paquet de travail borné projet/site (caractéristiques canoniques, instruments du site, jeux de règles, lignes de plan optionnelles) avec un `etag` SHA-256 déterministe, une version et une provenance DÉMO — non publiable (PDS-05 fermé). `MobileSyncMutation` journalise en append-only le résultat d'une mutation hors ligne par `client_mutation_id` et empreinte de contenu (`synced`, `duplicate`, `conflict`, `rejected`) ; une clé réutilisée avec un contenu différent est un conflit, jamais un écrasement. Côté appareil, SQLite conserve le paquet et une outbox locale (`pending`, `synced`, `conflict`, `rejected`) dont la reprise et la déduplication sont testées hors appareil ; aucun écran, média, push ni publication n'est livré.
+
+## Fondations du référentiel industriel
+
+Le modèle livré au [chantier 02-B](CHANTIER-02-B-ARCHITECTURE.md) conserve `products` comme catalogue d’articles. Une organisation possède un article, qui peut avoir plusieurs révisions. Une révision est rattachable à plusieurs sites ou projets et ses périodes d’application sont enregistrées séparément de l’approbation.
+
+Une identité `characteristic_identities` est liée à un article. Chaque ligne `characteristics` représente une spécification exacte dans une révision produit et conserve l’UUID référencé par les Core Tools. Les futures gammes versionnées, nomenclatures multiniveaux, exigences client, identifiants externes et postes sont décrits dans le modèle cible 02-B.
 
 ## Cardinalités
 

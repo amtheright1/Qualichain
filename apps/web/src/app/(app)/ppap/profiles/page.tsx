@@ -10,6 +10,7 @@ import Link from "next/link";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { customerRules } from "@/server/customer-rules";
 import { listPpapProfiles } from "@/server/ppap-services";
 import { requireRequestContext } from "@/server/session";
 import { type PpapField, PpapForm } from "../ppap-form";
@@ -47,7 +48,14 @@ export default async function PpapProfilesPage() {
 
   const elementCodeById = new Map(elements.map((element) => [element.id, element.code]));
   const canManage = hasPermission(actor.role, "ppap:manage");
+  const requirements = await customerRules(db, actor, "ppap");
   const fields: PpapField[] = [
+    {
+      name: "requirementId",
+      label: locale === "fr" ? "Exigence client versionnée" : "Versioned customer requirement",
+      type: "select",
+      options: requirements,
+    },
     {
       name: "code",
       label: translateDynamic(locale, "ppap.profileCode"),
@@ -127,7 +135,10 @@ export default async function PpapProfilesPage() {
                           </Badge>
                         ) : null}
                       </td>
-                      <td>{profile.name}</td>
+                      <td>
+                        {profile.name} ·{" "}
+                        {requirements.find((r) => r.id === profile.requirementId)?.label}
+                      </td>
                       <td>v{profile.version}</td>
                       <td>{profileElements.length}</td>
                       <td>

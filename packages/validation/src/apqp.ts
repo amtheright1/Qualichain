@@ -11,12 +11,53 @@ const dateValue = z.preprocess(
     .nullable(),
 );
 
+const templateDeliverable = z.object({
+  code: referenceCodeSchema,
+  title: entityName,
+  description: z.string().trim().max(2000).optional(),
+});
+export const saveApqpTemplateSchema = z.object({
+  code: referenceCodeSchema,
+  name: entityName,
+  description: z.string().trim().max(2000).optional(),
+  version: z.coerce.number().int().min(1).max(9999),
+  phases: z
+    .array(
+      z.object({
+        name: entityName,
+        deliverables: z
+          .array(templateDeliverable)
+          .min(1)
+          .max(25)
+          .refine((list) => new Set(list.map((item) => item.code)).size === list.length),
+      }),
+    )
+    .length(5),
+});
+
 export const createApqpProjectSchema = z.object({
   code: referenceCodeSchema,
   name: entityName,
   siteId: z.string().uuid("invalid_site"),
   templateId: z.string().uuid("invalid_apqp_template"),
   teamMembershipIds: z.array(z.string().uuid("invalid_project_member")).max(40).default([]),
+});
+
+export const saveApqpProjectDraftSchema = createApqpProjectSchema
+  .omit({ teamMembershipIds: true })
+  .partial({ code: true, siteId: true, templateId: true })
+  .extend({
+    id: z.uuid().optional(),
+    expectedRevision: z.coerce.number().int().positive().optional(),
+    notes: z.string().trim().max(2000).default(""),
+  })
+  .refine((value) => Boolean(value.id) === Boolean(value.expectedRevision), {
+    message: "apqp_draft_conflict",
+  });
+
+export const activateApqpProjectDraftSchema = z.object({
+  id: z.uuid(),
+  expectedRevision: z.coerce.number().int().positive(),
 });
 
 export const initializeApqpProjectSchema = z.object({
@@ -38,6 +79,13 @@ export const projectPhaseScheduleSchema = z.object({
   plannedStartDate: dateValue,
   dueDate: dateValue,
   comment,
+});
+
+export const projectDeliverableDependencySchema = z.object({
+  projectId: z.uuid("invalid_project"),
+  predecessorId: z.uuid("invalid_project_deliverable"),
+  successorId: z.uuid("invalid_project_deliverable"),
+  operation: z.enum(["add", "remove"]),
 });
 
 export const projectDeliverableUpdateSchema = z.object({
@@ -179,18 +227,21 @@ export const fmeaApRuleSchema = z.object({
 });
 
 export const createFmeaRatingProfileSchema = z.object({
+  showRpn: z.boolean().optional(),
   code: fmeaCode,
   name: z.string().trim().min(2).max(160),
   version: z.coerce.number().int().min(1).max(99).default(1),
   scaleMin: z.coerce.number().int().min(1).max(10).default(1),
   scaleMax: z.coerce.number().int().min(1).max(10).default(10),
   scales: z.array(fmeaRatingScaleSchema).max(60).default([]),
-  apRules: z.array(fmeaApRuleSchema).max(50).default([]),
+  apRules: z.array(fmeaApRuleSchema).max(1000).default([]),
 });
 
 export const createFmeaSchema = z.object({
+  processFamily: z.string().trim().min(1).max(160).optional(),
   projectId: z.string().uuid("invalid_project"),
   productRevisionId: z.string().uuid("invalid_product_revision").nullable().optional(),
+  routingVersionId: z.uuid("fmea_routing_version_invalid").nullable().optional(),
   type: z.enum(["dfmea", "pfmea"], { error: "fmea_invalid_type" }).default("pfmea"),
   code: fmeaCode,
   name: z.string().trim().min(3).max(200),

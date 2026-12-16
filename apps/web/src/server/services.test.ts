@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { hashPassword } from "@qualichain/auth";
 import type { Database } from "@qualichain/db/client";
-import { DEMO_TENANT_SLUG } from "@qualichain/db/demo";
 import { auditEvents, memberships, sites, tenants, users } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
@@ -14,7 +13,6 @@ import {
   createUser,
   getTenantOverview,
   listAudit,
-  listDemoAccounts,
   listSites,
   listUsers,
   registerTenant,
@@ -367,31 +365,5 @@ describe("password rotation", () => {
         { currentPassword: "incorrect", newPassword: "Nouveau1234!" },
       ),
     ).rejects.toMatchObject({ code: "current_password_invalid", status: 400 });
-  });
-});
-
-describe("demo account listing", () => {
-  it("only exposes the demo tenant and displayable roles", async () => {
-    const fixture = await createTenantFixture("RAMAQS Démo", DEMO_TENANT_SLUG, "DEM");
-
-    const consultantId = randomUUID();
-    await db.insert(users).values({
-      id: consultantId,
-      email: `consultant.${randomUUID().slice(0, 8)}@example.test`,
-      displayName: "Consultant Test",
-      passwordHash,
-    });
-    await db.insert(memberships).values({
-      id: randomUUID(),
-      userId: consultantId,
-      tenantId: fixture.tenantId,
-      siteId: null,
-      role: "consultant",
-    });
-
-    const accounts = await listDemoAccounts(db);
-    expect(accounts).toHaveLength(2);
-    expect(accounts.every((account) => account.tenantName === "RAMAQS Démo")).toBe(true);
-    expect(accounts.every((account) => account.role !== "consultant")).toBe(true);
   });
 });

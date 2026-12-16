@@ -1,12 +1,11 @@
 import { controlPlanRevisions, controlPlans, fmeaWorkflowEvents } from "@qualichain/db/schema";
-import { hasPermission } from "@qualichain/domain";
 import { and, desc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
-import { getApqpProject } from "@/server/apqp-services";
+import { assertProjectModulePermission, canUseProjectModule } from "@/server/apqp-services";
 import { listPlanPhaseProfiles } from "@/server/control-plan-services";
 import { listFmeas } from "@/server/fmea-services";
 import { requireRequestContext } from "@/server/session";
@@ -21,7 +20,7 @@ export default async function ControlPlanProjectPage({
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "control_plan:read"))
+  if (!(await canUseProjectModule(db, actor, id, "control_plan:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -29,10 +28,11 @@ export default async function ControlPlanProjectPage({
         backLabel={t("common.backToDashboard")}
       />
     );
-  const project = await getApqpProject(db, actor, id);
+  const project = await assertProjectModulePermission(db, actor, id, "control_plan:read", false);
+  const canManage = await canUseProjectModule(db, actor, id, "control_plan:manage");
   if (!project) notFound();
   const [profiles, documents, plans, approvals] = await Promise.all([
-    listPlanPhaseProfiles(db, actor),
+    listPlanPhaseProfiles(db, actor, id),
     listFmeas(db, actor, id),
     db
       .select({ plan: controlPlans, revision: controlPlanRevisions })
@@ -101,7 +101,7 @@ export default async function ControlPlanProjectPage({
           </details>
         ) : null}
       </Card>
-      {hasPermission(actor.role, "control_plan:manage") ? (
+      {canManage ? (
         <Card title={t("controlPlan.generate")} description={t("controlPlan.generateHelp")}>
           {!profiles.length ? (
             <p>

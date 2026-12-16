@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
-  characteristics,
   msaCalibrations,
   msaDerogations,
   msaInstruments,
   msaRuleSets,
   msaStudies,
-  productRevisions,
-  projects,
+  msaStudyReviews,
   sites,
 } from "@qualichain/db/schema";
 import {
@@ -20,9 +18,11 @@ import {
   type VariableObservation,
 } from "@qualichain/quality";
 import { and, desc, eq, inArray, lte } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { assertProjectModulePermission } from "./apqp-services";
+import { evidenceProject, scopedCharacteristic } from "./evidence-project";
 import {
   type Actor,
+  actorHasPermission,
   assertPermission,
   type DbExecutor,
   recordAudit,
@@ -46,8 +46,15 @@ const day = (date: Date) => {
   if (Number.isNaN(date.getTime())) throw new ServiceError("msa_invalid_date", 400);
   return date.toISOString().slice(0, 10);
 };
-export async function accessibleInstrument(db: DbExecutor, actor: Actor, instrumentId: string) {
-  assertPermission(actor, "msa:read");
+export async function accessibleInstrument(
+  db: DbExecutor,
+  actor: Actor,
+  instrumentId: string,
+  characteristicId?: string,
+  write = false,
+  projectId?: string,
+) {
+  if (!characteristicId) assertPermission(actor, write ? "msa:manage" : "msa:read");
   const [instrument] = await db
     .select()
     .from(msaInstruments)
@@ -55,6 +62,15 @@ export async function accessibleInstrument(db: DbExecutor, actor: Actor, instrum
     .limit(1);
   if (!instrument || (actor.siteId && instrument.siteId !== actor.siteId))
     throw new ServiceError("msa_instrument_not_found", 404);
+  if (characteristicId)
+    await assertCharacteristicScope(
+      db,
+      actor,
+      characteristicId,
+      instrument.siteId,
+      write,
+      projectId,
+    );
   return instrument;
 }
 async function assertCharacteristicScope(
@@ -62,33 +78,27 @@ async function assertCharacteristicScope(
   actor: Actor,
   characteristicId: string,
   instrumentSiteId: string,
+  write = false,
+  projectId?: string,
 ) {
-  const [found] = await db
-    .select({
-      id: characteristics.id,
-      unit: characteristics.unit,
-      projectId: productRevisions.projectId,
-      siteId: projects.siteId,
-    })
-    .from(characteristics)
-    .innerJoin(productRevisions, eq(characteristics.productRevisionId, productRevisions.id))
-    .innerJoin(projects, eq(productRevisions.projectId, projects.id))
-    .where(
-      and(
-        eq(characteristics.tenantId, actor.tenantId),
-        eq(productRevisions.tenantId, actor.tenantId),
-        eq(projects.tenantId, actor.tenantId),
-        eq(characteristics.id, characteristicId),
-      ),
-    )
-    .limit(1);
-  if (!found?.projectId || found.siteId !== instrumentSiteId)
+  const found = await scopedCharacteristic(
+    db,
+    actor,
+    characteristicId,
+    write ? "msa:manage" : "msa:read",
+    projectId,
+  );
+  if (found.siteId !== instrumentSiteId)
     throw new ServiceError("msa_characteristic_not_found", 404);
-  await assertProjectRead(db, actor, found.projectId);
   return found;
 }
-export async function listInstruments(db: DbExecutor, actor: Actor, at: Date) {
-  assertPermission(actor, "msa:read");
+export async function listInstruments(db: DbExecutor, actor: Actor, at: Date, projectId?: string) {
+  const project = projectId
+    ? await assertProjectModulePermission(db, actor, projectId, "msa:read")
+    : null;
+  if (!project) assertPermission(actor, "msa:read");
+  if (project && !project.siteId) return [];
+  const siteId = project?.siteId ?? actor.siteId;
   const today = day(at);
   const rows = await db
     .select()
@@ -96,7 +106,7 @@ export async function listInstruments(db: DbExecutor, actor: Actor, at: Date) {
     .where(eq(msaInstruments.tenantId, actor.tenantId));
   return Promise.all(
     rows
-      .filter((row) => !actor.siteId || row.siteId === actor.siteId)
+      .filter((row) => !siteId || row.siteId === siteId)
       .map(async (row) => {
         const calibrations = await db
           .select()
@@ -135,7 +145,7 @@ export async function createInstrument(
     unit: string;
   },
 ) {
-  assertPermission(actor, "msa:manage");
+  if (!actorHasPermission(actor, "msa:manage")) assertPermission(actor, "msa:equipment");
   if (actor.siteId && actor.siteId !== input.siteId) throw new ServiceError("forbidden", 403);
   const [site] = await db
     .select({ id: sites.id })
@@ -174,7 +184,7 @@ export async function withdrawInstrument(
   instrumentId: string,
   reason: string,
 ) {
-  assertPermission(actor, "msa:manage");
+  if (!actorHasPermission(actor, "msa:manage")) assertPermission(actor, "msa:equipment");
   await accessibleInstrument(db, actor, instrumentId);
   await db.transaction(async (tx) => {
     const [updated] = await tx
@@ -210,7 +220,7 @@ export async function addCalibration(
     certificate: string;
   },
 ) {
-  assertPermission(actor, "msa:manage");
+  if (!actorHasPermission(actor, "msa:manage")) assertPermission(actor, "msa:calibrate");
   const instrument = await accessibleInstrument(db, actor, input.instrumentId);
   const performedAt = validDate(input.performedAt),
     dueAt = validDate(input.dueAt);
@@ -311,14 +321,21 @@ export async function recordMsaStudy(
   input: {
     instrumentId: string;
     characteristicId?: string;
+    projectId?: string;
     ruleSetId: string;
     kind: "anova" | "average_range" | "attribute" | "bias" | "linearity" | "stability";
     observations: unknown;
     rangeConstants?: { repeatability: number; reproducibility: number; partVariation: number };
   },
 ) {
-  assertPermission(actor, "msa:manage");
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+    true,
+    input.projectId,
+  );
   if (instrument.status !== "active") throw new ServiceError("msa_instrument_withdrawn", 409);
   const [rules] = await db
     .select()
@@ -326,13 +343,17 @@ export async function recordMsaStudy(
     .where(and(eq(msaRuleSets.id, input.ruleSetId), eq(msaRuleSets.tenantId, actor.tenantId)))
     .limit(1);
   if (!rules) throw new ServiceError("msa_rule_set_not_found", 404);
+  let projectId: string | null = null;
   if (input.characteristicId) {
     const characteristic = await assertCharacteristicScope(
       db,
       actor,
       input.characteristicId,
       instrument.siteId,
+      true,
+      input.projectId,
     );
+    projectId = characteristic.projectId;
     if (characteristic.unit && characteristic.unit !== instrument.unit)
       throw new ServiceError("msa_unit_mismatch", 400);
   }
@@ -384,6 +405,7 @@ export async function recordMsaStudy(
   const id = randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(msaStudies).values({
+      projectId,
       id,
       tenantId: actor.tenantId,
       instrumentId: instrument.id,
@@ -405,6 +427,7 @@ export async function recordMsaStudy(
       entityType: "msa_study",
       entityId: id,
       metadata: {
+        projectId,
         instrumentId: instrument.id,
         characteristicId: input.characteristicId ?? null,
         ruleSetId: rules.id,
@@ -424,12 +447,21 @@ export async function assessInstrumentForSpc(
   input: {
     instrumentId: string;
     characteristicId?: string;
+    projectId?: string;
     at: Date;
   },
 ) {
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
-  if (input.characteristicId)
-    await assertCharacteristicScope(db, actor, input.characteristicId, instrument.siteId);
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+    false,
+    input.projectId,
+  );
+  const scope = input.characteristicId
+    ? await scopedCharacteristic(db, actor, input.characteristicId, "msa:read", input.projectId)
+    : null;
   const today = day(input.at),
     reasons: string[] = [];
   if (instrument.status !== "active") reasons.push("instrument_withdrawn");
@@ -448,14 +480,23 @@ export async function assessInstrumentForSpc(
     .limit(1);
   if (!calibration?.passed || calibration.dueAt <= today) reasons.push("calibration_invalid");
   const studies = await db
-    .select({ study: msaStudies, rules: msaRuleSets })
+    .select({ study: msaStudies, rules: msaRuleSets, review: msaStudyReviews })
     .from(msaStudies)
     .innerJoin(msaRuleSets, eq(msaStudies.ruleSetId, msaRuleSets.id))
+    .leftJoin(
+      msaStudyReviews,
+      and(
+        eq(msaStudyReviews.tenantId, actor.tenantId),
+        eq(msaStudyReviews.studyId, msaStudies.id),
+        lte(msaStudyReviews.decidedAt, input.at),
+      ),
+    )
     .where(
       and(
         eq(msaStudies.tenantId, actor.tenantId),
         eq(msaRuleSets.tenantId, actor.tenantId),
         eq(msaStudies.instrumentId, instrument.id),
+        scope ? eq(evidenceProject(msaStudies), scope.projectId) : undefined,
         inArray(msaStudies.kind, ["anova", "average_range", "attribute"]),
         lte(msaStudies.createdAt, input.at),
       ),
@@ -464,7 +505,12 @@ export async function assessInstrumentForSpc(
   const latest = studies.find(
     ({ study }) => study.characteristicId === (input.characteristicId ?? null),
   );
-  if (!latest?.rules.validated || latest.study.acceptable !== true || !input.characteristicId)
+  if (
+    !latest?.rules.validated ||
+    latest.study.acceptable !== true ||
+    latest.review?.decision === "rejected" ||
+    !input.characteristicId
+  )
     reasons.push("msa_unverified");
   const [derogation] = await db
     .select({ grant: msaDerogations, rules: msaRuleSets })
@@ -483,6 +529,7 @@ export async function assessInstrumentForSpc(
   const exception =
     reasons.length > 0 &&
     !reasons.includes("instrument_withdrawn") &&
+    latest?.review?.decision !== "rejected" &&
     !!derogation &&
     derogation.grant.expiresAt > input.at &&
     derogation.rules.validated &&

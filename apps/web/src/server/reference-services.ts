@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   characteristicClasses,
+  characteristicIdentities,
   characteristicProcessLinks,
   characteristics,
   customerSymbols,
@@ -13,19 +14,27 @@ import {
   workElementCategories,
   workElements,
 } from "@qualichain/db/schema";
-import type {
-  CreateCharacteristicClassInput,
-  CreateCharacteristicInput,
-  CreateCustomerSymbolInput,
-  CreateProcessInput,
-  CreateProcessStepInput,
-  CreateProductInput,
-  CreateProductRevisionInput,
-  CreateWorkElementCategoryInput,
-  CreateWorkElementInput,
-  LinkCharacteristicInput,
+import {
+  type CreateCharacteristicClassInput,
+  type CreateCharacteristicInput,
+  type CreateCustomerSymbolInput,
+  type CreateProcessInput,
+  type CreateProcessStepInput,
+  type CreateProductInput,
+  type CreateProductRevisionInput,
+  type CreateWorkElementCategoryInput,
+  type CreateWorkElementInput,
+  createCharacteristicSchema,
+  createProductRevisionSchema,
+  createProductSchema,
+  type LinkCharacteristicInput,
 } from "@qualichain/validation";
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  assertOrganizationReferencePermission,
+  hasOrganizationReferencePermission,
+} from "./industrial-reference";
+import { resolveIndustrialSpecificationValues } from "./industrial-specification-values";
 import {
   type Actor,
   assertPermission,
@@ -69,6 +78,9 @@ export type ProductRow = {
   code: string;
   name: string;
   description: string | null;
+  itemType: (typeof products.$inferSelect)["itemType"];
+  status: (typeof products.$inferSelect)["status"];
+  updatedAt: Date;
   createdAt: Date;
   revisions: ProductRevisionRow[];
 };
@@ -122,6 +134,18 @@ export type CharacteristicRow = {
   code: string;
   name: string;
   description: string | null;
+  identityId: string;
+  specificationVersion: number;
+  specificationMode: (typeof characteristics.$inferSelect)["specificationMode"];
+  unitId: string | null;
+  lowerDeviation: number | null;
+  upperDeviation: number | null;
+  documentVersionId: string | null;
+  customerRequirementId: string | null;
+  revisionStatus: (typeof productRevisions.$inferSelect)["status"];
+  specificationKind: (typeof characteristics.$inferSelect)["specificationKind"];
+  nature: (typeof characteristicIdentities.$inferSelect)["kind"];
+  acceptanceCriterion: string | null;
   unit: string | null;
   nominalValue: number | null;
   lowerLimit: number | null;
@@ -306,6 +330,9 @@ export async function listProducts(db: DbExecutor, actor: Actor): Promise<Produc
       code: products.code,
       name: products.name,
       description: products.description,
+      itemType: products.itemType,
+      status: products.status,
+      updatedAt: products.updatedAt,
       createdAt: products.createdAt,
     })
     .from(products)
@@ -323,7 +350,12 @@ export async function createProduct(
   actor: Actor,
   input: CreateProductInput,
 ): Promise<{ id: string; code: string; name: string }> {
-  assertPermission(actor, "reference:write");
+  if (input.itemType || hasOrganizationReferencePermission(actor, "reference:define")) {
+    assertOrganizationReferencePermission(actor, "reference:define");
+    input = createProductSchema.parse(input);
+  } else {
+    assertPermission(actor, "reference:write");
+  }
   const code = input.code.trim().toUpperCase();
   const name = input.name.trim();
   const existing = await db
@@ -346,6 +378,8 @@ export async function createProduct(
           code,
           name,
           description: input.description?.trim() || null,
+          itemType: input.itemType,
+          createdBy: actor.userId,
         });
       },
       {
@@ -354,7 +388,7 @@ export async function createProduct(
         action: "product.created",
         entityType: "product",
         entityId: productId,
-        metadata: { code, name },
+        metadata: { code, name, itemType: input.itemType ?? "unclassified" },
       },
     );
   } catch (error) {
@@ -369,13 +403,14 @@ export async function createProduct(
 
 async function assertProduct(db: DbExecutor, actor: Actor, productId: string): Promise<void> {
   const [product] = await db
-    .select({ id: products.id })
+    .select({ status: products.status })
     .from(products)
     .where(and(eq(products.id, productId), eq(products.tenantId, actor.tenantId)))
-    .limit(1);
+    .for("share");
   if (!product) {
     throw new ServiceError("invalid_product", 400);
   }
+  if (product.status === "archived") throw new ServiceError("industrial_article_archived", 409);
 }
 
 async function assertSite(db: DbExecutor, actor: Actor, siteId: string): Promise<void> {
@@ -481,8 +516,23 @@ export async function createProductRevision(
   actor: Actor,
   input: CreateProductRevisionInput,
 ): Promise<{ id: string; revision: string }> {
-  assertPermission(actor, "reference:write");
-  await assertProduct(db, actor, input.productId);
+  const previousRevisionId = input.previousRevisionId;
+  if (previousRevisionId) {
+    assertOrganizationReferencePermission(actor, "reference:define");
+    input = createProductRevisionSchema.parse(input);
+    if (!input.changeReason) throw new ServiceError("industrial_change_reason_required", 400);
+    const previous = await getRevision(db, actor, previousRevisionId);
+    if (
+      previous.productId !== input.productId ||
+      !["approved", "superseded"].includes(previous.status)
+    ) {
+      throw new ServiceError("industrial_revision_predecessor_invalid", 409);
+    }
+  } else if (hasOrganizationReferencePermission(actor, "reference:define")) {
+    input = createProductRevisionSchema.parse(input);
+  } else {
+    assertPermission(actor, "reference:write");
+  }
   const project = input.projectId ? await assertProject(db, actor, input.projectId) : null;
   const siteId = input.siteId ?? project?.siteId ?? actor.siteId ?? null;
   if (input.siteId) {
@@ -509,6 +559,7 @@ export async function createProductRevision(
     await withAudit(
       db,
       async (tx) => {
+        await assertProduct(tx, actor, input.productId);
         await tx.insert(productRevisions).values({
           id: revisionId,
           tenantId: actor.tenantId,
@@ -516,6 +567,9 @@ export async function createProductRevision(
           projectId: input.projectId ?? null,
           siteId,
           revision,
+          previousRevisionId: input.previousRevisionId,
+          createdBy: actor.userId,
+          changeReason: input.changeReason?.trim() || null,
           label: input.label?.trim() || null,
           status: "draft",
         });
@@ -531,6 +585,8 @@ export async function createProductRevision(
           revision,
           projectId: input.projectId ?? null,
           siteId,
+          previousRevisionId: input.previousRevisionId ?? null,
+          reason: input.changeReason ?? null,
         },
       },
     );
@@ -1259,6 +1315,18 @@ async function characteristicBaseQuery(db: DbExecutor, actor: Actor, characteris
       code: characteristics.code,
       name: characteristics.name,
       description: characteristics.description,
+      identityId: characteristics.identityId,
+      specificationVersion: characteristics.specificationVersion,
+      specificationMode: characteristics.specificationMode,
+      unitId: characteristics.unitId,
+      lowerDeviation: characteristics.lowerDeviation,
+      upperDeviation: characteristics.upperDeviation,
+      documentVersionId: characteristics.documentVersionId,
+      customerRequirementId: characteristics.customerRequirementId,
+      revisionStatus: productRevisions.status,
+      specificationKind: characteristics.specificationKind,
+      nature: characteristicIdentities.kind,
+      acceptanceCriterion: characteristics.acceptanceCriterion,
       unit: characteristics.unit,
       nominalValue: characteristics.nominalValue,
       lowerLimit: characteristics.lowerLimit,
@@ -1283,6 +1351,13 @@ async function characteristicBaseQuery(db: DbExecutor, actor: Actor, characteris
     .innerJoin(productRevisions, eq(productRevisions.id, characteristics.productRevisionId))
     .innerJoin(products, eq(products.id, productRevisions.productId))
     .innerJoin(characteristicClasses, eq(characteristicClasses.id, characteristics.classId))
+    .innerJoin(
+      characteristicIdentities,
+      and(
+        eq(characteristicIdentities.id, characteristics.identityId),
+        eq(characteristicIdentities.tenantId, characteristics.tenantId),
+      ),
+    )
     .leftJoin(
       customerSymbols,
       and(
@@ -1503,7 +1578,22 @@ export async function createCharacteristic(
   actor: Actor,
   input: CreateCharacteristicInput,
 ): Promise<{ id: string; code: string }> {
-  assertPermission(actor, "reference:write");
+  if (
+    input.kind ||
+    input.previousSpecificationId ||
+    input.sourceReference ||
+    input.acceptanceCriterion ||
+    input.specificationMode ||
+    input.unitId ||
+    input.documentVersionId ||
+    input.customerRequirementId ||
+    hasOrganizationReferencePermission(actor, "reference:define")
+  ) {
+    assertOrganizationReferencePermission(actor, "reference:define");
+    input = createCharacteristicSchema.parse(input);
+  } else {
+    assertPermission(actor, "reference:write");
+  }
   const revision = await getRevision(db, actor, input.productRevisionId);
   assertRevisionEditable(revision);
 
@@ -1546,33 +1636,83 @@ export async function createCharacteristic(
   }
 
   const code = input.code.trim().toUpperCase();
-  const existing = await db
-    .select({ id: characteristics.id })
-    .from(characteristics)
-    .where(and(eq(characteristics.tenantId, actor.tenantId), eq(characteristics.code, code)))
-    .limit(1);
-  if (existing.length > 0) {
-    throw new ServiceError("characteristic_duplicate", 409);
-  }
-
   const characteristicId = randomUUID();
   try {
     await withAudit(
       db,
       async (tx) => {
+        await assertProduct(tx, actor, revision.productId);
+        const { unit, mode, lowerDeviation, upperDeviation, lowerLimit, upperLimit } =
+          await resolveIndustrialSpecificationValues(tx, actor, input);
+        let identityId: string | undefined;
+        let specificationVersion = 1;
+        if (input.previousSpecificationId) {
+          if (!input.changeReason) throw new ServiceError("industrial_change_reason_required", 400);
+          if (input.kind) throw new ServiceError("industrial_characteristic_kind_immutable", 400);
+          const [previous] = await tx
+            .select({
+              identityId: characteristics.identityId,
+              version: characteristics.specificationVersion,
+              revisionStatus: productRevisions.status,
+            })
+            .from(characteristics)
+            .innerJoin(
+              productRevisions,
+              and(
+                eq(productRevisions.tenantId, characteristics.tenantId),
+                eq(productRevisions.id, characteristics.productRevisionId),
+              ),
+            )
+            .where(
+              and(
+                eq(characteristics.tenantId, actor.tenantId),
+                eq(characteristics.productId, revision.productId),
+                eq(characteristics.code, code),
+                eq(characteristics.id, input.previousSpecificationId),
+              ),
+            );
+          if (!previous || !["approved", "superseded"].includes(previous.revisionStatus)) {
+            throw new ServiceError("industrial_specification_predecessor_invalid", 409);
+          }
+          identityId = previous.identityId;
+          specificationVersion = previous.version + 1;
+        } else if (input.kind) {
+          identityId = characteristicId;
+          await tx.insert(characteristicIdentities).values({
+            id: identityId,
+            tenantId: actor.tenantId,
+            productId: revision.productId,
+            code,
+            kind: input.kind,
+          });
+        }
         await tx.insert(characteristics).values({
           id: characteristicId,
           tenantId: actor.tenantId,
           productRevisionId: input.productRevisionId,
+          identityId,
+          specificationVersion,
+          previousSpecificationId: input.previousSpecificationId,
+          specificationKind: input.acceptanceCriterion ? "qualitative" : undefined,
+          specificationMode: mode,
+          lowerDeviation,
+          upperDeviation,
+          unitId: input.unitId,
+          documentVersionId: input.documentVersionId,
+          customerRequirementId: input.customerRequirementId,
+          acceptanceCriterion: input.acceptanceCriterion ?? null,
+          sourceReference: input.sourceReference?.trim() || null,
+          createdBy: actor.userId,
+          changeReason: input.changeReason?.trim() || null,
           classId: input.classId,
           customerSymbolId: input.customerSymbolId ?? null,
           code,
           name: input.name.trim(),
           description: input.description?.trim() || null,
-          unit: input.unit?.trim() || null,
+          unit,
           nominalValue: input.nominalValue ?? null,
-          lowerLimit: input.lowerLimit ?? null,
-          upperLimit: input.upperLimit ?? null,
+          lowerLimit: lowerLimit ?? null,
+          upperLimit: upperLimit ?? null,
         });
       },
       {
@@ -1586,6 +1726,8 @@ export async function createCharacteristic(
           productRevisionId: input.productRevisionId,
           classId: input.classId,
           customerSymbolId: input.customerSymbolId ?? null,
+          previousSpecificationId: input.previousSpecificationId ?? null,
+          reason: input.changeReason ?? null,
         },
       },
     );

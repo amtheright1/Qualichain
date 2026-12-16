@@ -1,12 +1,12 @@
 import { ppapLevelRules, productRevisions, products } from "@qualichain/db/schema";
-import { hasPermission } from "@qualichain/domain";
 import { and, asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
-import { listApqpProjects } from "@/server/apqp-services";
+import { canUseProjectModule, listApqpProjects } from "@/server/apqp-services";
+import { listApprovedProjectReferenceRevisions } from "@/server/industrial-reference";
 import { listPpapProfiles, listPpapSubmissions } from "@/server/ppap-services";
 import { requireRequestContext } from "@/server/session";
 import { type PpapField, PpapForm } from "../../ppap-form";
@@ -16,7 +16,7 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
-  if (!hasPermission(actor.role, "ppap:read"))
+  if (!(await canUseProjectModule(db, actor, id, "ppap:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -25,34 +25,39 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
       />
     );
 
-  const projects = await listApqpProjects(db, actor);
+  const projects = await listApqpProjects(db, actor, "ppap:read");
   const project = projects.find((row) => row.id === id);
   if (!project) notFound();
 
-  const [submissions, revisions, profiles, levelRules] = await Promise.all([
+  const canManage = await canUseProjectModule(db, actor, id, "ppap:manage");
+  const [submissions, revisions, attached, profiles, levelRules] = await Promise.all([
     listPpapSubmissions(db, actor, id),
-    db
-      .select({
-        id: productRevisions.id,
-        revision: productRevisions.revision,
-        status: productRevisions.status,
-        productCode: products.code,
-        productName: products.name,
-      })
-      .from(productRevisions)
-      .innerJoin(
-        products,
-        and(eq(productRevisions.productId, products.id), eq(products.tenantId, actor.tenantId)),
-      )
-      .where(
-        and(
-          eq(productRevisions.tenantId, actor.tenantId),
-          eq(productRevisions.projectId, id),
-          eq(products.tenantId, actor.tenantId),
-        ),
-      )
-      .orderBy(asc(products.code), asc(productRevisions.revision)),
-    listPpapProfiles(db, actor),
+    canManage
+      ? db
+          .select({
+            id: productRevisions.id,
+            revision: productRevisions.revision,
+            productCode: products.code,
+          })
+          .from(productRevisions)
+          .innerJoin(
+            products,
+            and(eq(productRevisions.productId, products.id), eq(products.tenantId, actor.tenantId)),
+          )
+          .where(
+            and(
+              eq(productRevisions.tenantId, actor.tenantId),
+              eq(productRevisions.projectId, id),
+              eq(productRevisions.status, "approved"),
+              eq(products.tenantId, actor.tenantId),
+            ),
+          )
+          .orderBy(asc(products.code), asc(productRevisions.revision))
+      : [],
+    canManage
+      ? listApprovedProjectReferenceRevisions(db, actor, { projectId: id, siteId: project.siteId })
+      : [],
+    listPpapProfiles(db, actor, id),
     db
       .select()
       .from(ppapLevelRules)
@@ -60,9 +65,9 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
       .orderBy(asc(ppapLevelRules.level)),
   ]);
 
-  const revisionById = new Map(revisions.map((revision) => [revision.id, revision]));
-  const approvedRevisions = revisions.filter((revision) => revision.status === "approved");
-  const canManage = hasPermission(actor.role, "ppap:manage");
+  const approvedRevisions = [
+    ...new Map([...revisions, ...attached].map((revision) => [revision.id, revision])).values(),
+  ];
   const levelOptions = profiles.flatMap((profile) =>
     levelRules
       .filter((level) => level.profileId === profile.id)
@@ -136,36 +141,33 @@ export default async function PpapProjectPage({ params }: { params: Promise<{ id
                 </tr>
               </thead>
               <tbody>
-                {submissions.map((submission) => {
-                  const revision = revisionById.get(submission.productRevisionId);
-                  return (
-                    <tr key={submission.id}>
-                      <td>{submission.code}</td>
-                      <td>
-                        {revision
-                          ? `${revision.productCode} · ${revision.revision}`
-                          : translateDynamic(locale, "ppap.none")}
-                      </td>
-                      <td>{submission.level}</td>
-                      <td>
-                        <Badge
-                          tone={submission.status === "psw_signed" ? "tone-indigo" : "tone-slate"}
-                        >
-                          {translateDynamic(locale, `ppap.status.${submission.status}`)}
-                        </Badge>
-                      </td>
-                      <td>{submission.createdAt.toISOString().slice(0, 10)}</td>
-                      <td>
-                        <Link
-                          href={`/ppap/projects/${id}/submissions/${submission.id}`}
-                          className="btn btn-secondary btn-sm"
-                        >
-                          {translateDynamic(locale, "ppap.open")}
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {submissions.map((submission) => (
+                  <tr key={submission.id}>
+                    <td>{submission.code}</td>
+                    <td>
+                      {submission.productCode && submission.revision
+                        ? `${submission.productCode} · ${submission.revision}`
+                        : translateDynamic(locale, "ppap.none")}
+                    </td>
+                    <td>{submission.level}</td>
+                    <td>
+                      <Badge
+                        tone={submission.status === "psw_signed" ? "tone-indigo" : "tone-slate"}
+                      >
+                        {translateDynamic(locale, `ppap.status.${submission.status}`)}
+                      </Badge>
+                    </td>
+                    <td>{submission.createdAt.toISOString().slice(0, 10)}</td>
+                    <td>
+                      <Link
+                        href={`/ppap/projects/${id}/submissions/${submission.id}`}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        {translateDynamic(locale, "ppap.open")}
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

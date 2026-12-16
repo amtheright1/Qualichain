@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { hashPassword } from "@qualichain/auth";
 import { ensureApqpDemoTemplate } from "@qualichain/db/apqp-template";
 import type { Database } from "@qualichain/db/client";
@@ -17,6 +20,7 @@ import {
   msaInstruments,
   msaRuleSets,
   msaStudies,
+  msaStudyReviews,
   ppapClientProfiles,
   ppapElementRequirements,
   ppapLevelRules,
@@ -34,15 +38,36 @@ import {
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import JSZip from "jszip";
+import { PDFDocument } from "pdf-lib";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createProjectFromTemplate, listApqpTemplates } from "./apqp-services";
+import { removeAttachmentBytes, saveAttachmentBytes } from "./attachment-storage";
 import { createPlanPhaseProfile } from "./control-plan-services";
+import { attachIndustrialRevision } from "./industrial-reference";
+import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
+import {
+  closeClient,
+  decideClient,
+  downloadClient,
+  inviteClient,
+  openClient,
+  readClient,
+  revokeClient,
+} from "./ppap-external";
+
+const mailer = vi.hoisted(() => vi.fn().mockResolvedValue("local"));
+vi.mock("./governance-mail", () => ({ sendGovernanceMail: mailer }));
+
+import { archiveSignedPpap, exportSignedPpap } from "./ppap-export";
 import {
   assemblePpapSubmission,
   createPpapProfile,
   createPpapSubmission,
   getPpapSubmission,
+  listPpapManualAttachments,
   listPpapSubmissions,
+  setPpapManualAttachment,
   signPpapPsw,
 } from "./ppap-services";
 import { ensureReferenceCatalog } from "./reference-services";
@@ -358,11 +383,11 @@ async function fixture(slug: string): Promise<Fixture> {
     tenantId,
     code: "MSA-RULE-PPAP",
     version: 1,
-    provenance: "DÉMO — non normative",
-    validated: false,
+    provenance: "Politique synthétique réservée au scénario de recette",
+    validated: true,
     ndcFactor: 1,
-    maxPercentRr: null,
-    minKappa: null,
+    maxPercentRr: 50,
+    minKappa: 0.8,
     allowDerogation: false,
     createdByUserId: qualityId,
   });
@@ -376,7 +401,14 @@ async function fixture(slug: string): Promise<Fixture> {
     inputs: { demo: true },
     result: { demo: true },
     acceptable: true,
-    createdByUserId: qualityId,
+    createdByUserId: adminId,
+  });
+  await db.insert(msaStudyReviews).values({
+    studyId: msaStudyId,
+    tenantId,
+    decision: "approved",
+    reviewerId: qualityId,
+    comment: "Revue fictive",
   });
   await db.insert(spcCapabilityStudies).values({
     id: spcStudyId,
@@ -584,6 +616,9 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     });
     const blockedDetail = await getPpapSubmission(db, f.admin, blocked.id);
     expect(blockedDetail.submission.status).toBe("draft");
+    await expect(exportSignedPpap(db, f.quality, blocked.id, "pdf", "fr")).rejects.toMatchObject({
+      code: "ppap_export_requires_signature",
+    });
     await expect(
       signPpapPsw(db, f.quality, {
         submissionId: blocked.id,
@@ -592,6 +627,36 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
         confirmed: true,
       }),
     ).rejects.toThrow("ppap_required_items_incomplete");
+
+    const [approvedStudy] = await db
+      .select()
+      .from(msaStudies)
+      .where(eq(msaStudies.id, f.msaStudyId));
+    if (!approvedStudy) throw new Error("Missing MSA fixture");
+    const pendingId = randomUUID();
+    await db
+      .insert(msaStudies)
+      .values({ ...approvedStudy, id: pendingId, createdAt: new Date(Date.now() + 1000) });
+    const awaitingReview = await createPpapSubmission(db, f.quality, {
+      projectId: f.projectId,
+      productRevisionId: f.revisionId,
+      profileId: f.profileId,
+      level: 3,
+      code: "PPAP-PENDING-MSA",
+    });
+    const pending = await getPpapSubmission(db, f.quality, awaitingReview.id);
+    expect(pending.items.find((item) => item.sourceEntityId === pendingId)).toMatchObject({
+      required: true,
+      status: "draft",
+    });
+    await expect(
+      signPpapPsw(db, f.quality, {
+        submissionId: awaitingReview.id,
+        statement: "DÉMO",
+        signatureIntent: "DÉMO",
+        confirmed: true,
+      }),
+    ).rejects.toMatchObject({ code: "ppap_required_items_incomplete" });
 
     const ready = await createPpapSubmission(db, f.quality, {
       projectId: f.projectId,
@@ -618,9 +683,34 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
       demo: true,
     });
     expect(signed.normative).toBe(false);
+    expect(signed.industrialAdmissibility).toBe("not_assessed");
     const pswItem = signed.items.find((item) => item.requirementCode === "psw");
     expect(pswItem).toMatchObject({ status: "available", sourceEntityId: signed.psw?.id });
-
+    await expect(exportSignedPpap(db, f.otherTenant, ready.id, "xlsx", "en")).rejects.toMatchObject(
+      {
+        status: 404,
+      },
+    );
+    const dossierPdf = await exportSignedPpap(db, f.quality, ready.id, "pdf", "fr");
+    expect((await PDFDocument.load(dossierPdf)).getTitle()).toBe("QualiChain · Dossier PPAP signé");
+    const dossierWorkbook = await exportSignedPpap(db, f.quality, ready.id, "xlsx", "en");
+    const { rows } = await readIndustrialSpreadsheet("ppap.xlsx", dossierWorkbook);
+    expect(
+      rows.some(
+        ({ values }) => values[1] === "Evidence identifier" && values[2] === signed.psw?.id,
+      ),
+    ).toBe(true);
+    expect(
+      rows.some(({ values }) => values[0] === "Application PSW" && values[2] === f.quality.userId),
+    ).toBe(true);
+    expect(
+      await db
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(
+          and(eq(auditEvents.entityId, ready.id), eq(auditEvents.action, "ppap.dossier.exported")),
+        ),
+    ).toHaveLength(2);
     await expect(
       signPpapPsw(db, f.quality, {
         submissionId: ready.id,
@@ -710,6 +800,68 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     expect(detail.notice).toContain("non normatifs");
   }, 30_000);
 
+  it("uses an explicitly attached approved revision and scope-specific sources", async () => {
+    const f = await fixture("ppap-shared-revision");
+    const template = (await listApqpTemplates(db, f.admin))[0];
+    if (!template) throw new Error("Missing project template");
+    const siteId = randomUUID();
+    await db
+      .insert(sites)
+      .values({ id: siteId, tenantId: f.tenantId, code: "SECOND", name: "Second site" });
+    const project = await createProjectFromTemplate(db, f.admin, {
+      code: "DESTINATION",
+      name: "Project reusing a revision",
+      siteId,
+      templateId: template.id,
+      teamMembershipIds: [],
+    });
+    const admin = { ...f.admin, organizationPermissions: ["reference:reuse"] } satisfies Actor;
+    const input = {
+      projectId: project.id,
+      productRevisionId: f.revisionId,
+      profileId: f.profileId,
+      level: 1,
+      code: "PPAP-ATTACHED",
+    };
+    await expect(createPpapSubmission(db, admin, input)).rejects.toMatchObject({
+      code: "invalid_ppap_product_revision",
+    });
+    await attachIndustrialRevision(db, admin, {
+      siteId,
+      projectId: project.id,
+      revisionId: f.revisionId,
+    });
+    await expect(createPpapSubmission(db, f.admin, input)).rejects.toMatchObject({
+      code: "invalid_ppap_product_revision",
+    });
+    await expect(createPpapSubmission(db, f.otherTenant, input)).rejects.toMatchObject({
+      status: 404,
+    });
+
+    const created = await createPpapSubmission(db, admin, input);
+    const detail = await getPpapSubmission(db, f.admin, created.id);
+    expect(detail.revision).toMatchObject({ id: f.revisionId, revision: "A" });
+    expect(detail.items.find((item) => item.sourceKind === "fmea_pfmea")?.status).toBe("missing");
+    expect(detail.items.find((item) => item.sourceKind === "control_plan")?.status).toBe("missing");
+    expect(detail.items.find((item) => item.sourceKind === "msa_study")?.status).toBe("missing");
+    expect(detail.items.find((item) => item.sourceKind === "spc_capability")?.status).toBe(
+      "missing",
+    );
+    expect(await listPpapSubmissions(db, f.admin, project.id)).toMatchObject([
+      { id: created.id, productCode: "PPAP-PRODUCT", revision: "A" },
+    ]);
+    await assemblePpapSubmission(db, f.admin, created.id);
+    await signPpapPsw(db, f.admin, {
+      submissionId: created.id,
+      statement: "Fictitious file reviewed",
+      signatureIntent: "Record test decision",
+      confirmed: true,
+    });
+    const signed = await getPpapSubmission(db, f.admin, created.id);
+    expect(signed.submission.status).toBe("psw_signed");
+    expect(signed.psw?.productRevisionId).toBe(f.revisionId);
+  });
+
   it("installe le catalogue DÉMO de 18 éléments sans matrice normative, de façon idempotente", async () => {
     const tenantId = randomUUID(),
       userId = randomUUID();
@@ -780,7 +932,7 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     const missingItem = detail.items.find((item) => item.requirementCode === "manual_evidence");
     expect(missingItem?.status).toBe("missing");
     expect(missingItem?.sourceEntityId).toBeNull();
-    expect(missingItem?.note).toContain("Aucune référence module liée");
+    expect(missingItem?.note).toContain("Sélectionnez un justificatif");
 
     await expect(
       signPpapPsw(db, f.quality, {
@@ -792,5 +944,130 @@ describe("incrément 15 — PPAP-01 à PPAP-03, CA-08 (backend)", () => {
     ).rejects.toThrow("ppap_required_items_incomplete");
     const afterAttempt = await getPpapSubmission(db, f.quality, created.id);
     expect(afterAttempt.psw).toBeNull();
+    if (!missingItem) throw new Error("Missing manual evidence fixture");
+    const [file] = await db.select().from(attachments).where(eq(attachments.id, f.attachmentId));
+    if (!file) throw new Error("Missing attachment fixture");
+    const foreignRevisionFile = randomUUID();
+    await db.insert(attachments).values({
+      ...file,
+      id: foreignRevisionFile,
+      productRevisionId: f.draftRevisionId,
+      storageKey: "other-revision-file",
+    });
+    const input = {
+      submissionId: created.id,
+      itemId: missingItem.id,
+      attachmentId: file.id,
+      reason: "Vérification fictive",
+    };
+    expect(
+      (await listPpapManualAttachments(db, f.quality, created.id)).map((row) => row.id),
+    ).not.toContain(foreignRevisionFile);
+    await expect(
+      setPpapManualAttachment(db, f.quality, { ...input, attachmentId: foreignRevisionFile }),
+    ).rejects.toMatchObject({ code: "ppap_invalid_manual_attachment" });
+    await expect(setPpapManualAttachment(db, f.otherTenant, input)).rejects.toMatchObject({
+      status: 404,
+    });
+    await setPpapManualAttachment(db, f.quality, input);
+    await assemblePpapSubmission(db, f.quality, created.id);
+    expect(
+      (await getPpapSubmission(db, f.quality, created.id)).items.find(
+        (item) => item.id === missingItem.id,
+      ),
+    ).toMatchObject({ status: "available", sourceEntityId: file.id, sourceVersion: "v1" });
+    await setPpapManualAttachment(db, f.quality, { ...input, attachmentId: null });
+    expect((await getPpapSubmission(db, f.quality, created.id)).submission.status).toBe("draft");
+    const testDir = await mkdtemp(path.join(tmpdir(), "qualichain-ppap-"));
+    vi.stubEnv("ATTACHMENT_STORAGE_DIR", testDir);
+    const document = Buffer.from("Résultats fictifs de la révision A.");
+    const attachedId = randomUUID();
+    const stored = await saveAttachmentBytes(f.tenantId, attachedId, document);
+    try {
+      await db.insert(attachments).values({
+        ...file,
+        ...stored,
+        id: attachedId,
+        logicalName: "recette.txt",
+        originalName: "recette.txt",
+        mimeType: "text/plain",
+        sizeBytes: document.length,
+      });
+      await setPpapManualAttachment(db, f.quality, { ...input, attachmentId: attachedId });
+      await signPpapPsw(db, f.quality, {
+        submissionId: created.id,
+        statement: "DÉMO",
+        signatureIntent: "DÉMO",
+        confirmed: true,
+      });
+      await expect(archiveSignedPpap(db, f.otherTenant, created.id, "fr")).rejects.toMatchObject({
+        status: 404,
+      });
+      const archive = await JSZip.loadAsync(
+        await archiveSignedPpap(db, f.quality, created.id, "fr"),
+      );
+      const email = "external@example.test";
+      const invite = {
+        email,
+        submissionId: created.id,
+        reason: "Test share",
+        days: 1,
+        locale: "fr" as const,
+      };
+      await expect(inviteClient(db, f.otherTenant, invite)).rejects.toThrow();
+      const grant = await inviteClient(db, f.quality, invite);
+      const token = mailer.mock.calls.at(-1)?.[0].message;
+      await expect(openClient(db, "unknown@example.test", token)).rejects.toThrow();
+      const session = await openClient(db, email, token);
+      await expect(openClient(db, email, token)).rejects.toThrow();
+      expect((await downloadClient(db, session)).subarray(0, 2).toString()).toBe("PK");
+      await decideClient(db, session, "changes_requested", "Proof incomplete");
+      await expect(decideClient(db, session, "acknowledged", "duplicate")).rejects.toThrow();
+      expect((await readClient(db, session)).decision).toBe("changes_requested");
+      await revokeClient(db, f.quality, created.id, grant, "Closed");
+      await expect(readClient(db, session)).rejects.toThrow();
+      await expect(downloadClient(db, session)).rejects.toThrow();
+      const trail = await db
+        .select()
+        .from(auditEvents)
+        .where(and(eq(auditEvents.tenantId, f.tenantId), eq(auditEvents.entityId, grant)));
+      expect(trail.map((record) => record.action).sort()).toEqual(
+        ["changes_requested", "downloaded", "issued", "opened", "revoked"].map(
+          (event) => `ppap.external.${event}`,
+        ),
+      );
+      expect(trail.find((record) => record.action === "ppap.external.revoked")).toMatchObject({
+        actorUserId: f.quality.userId,
+        metadata: { submissionId: created.id, reason: "Closed" },
+      });
+      expect(JSON.stringify(trail)).not.toContain(token);
+      expect(JSON.stringify(trail)).not.toContain(session);
+      const other = await inviteClient(db, f.quality, invite);
+      const session2 = await openClient(db, email, mailer.mock.calls.at(-1)?.[0].message);
+      await closeClient(db, session2);
+      await closeClient(db, session2);
+      await expect(downloadClient(db, session2)).rejects.toThrow();
+      await expect(decideClient(db, session2, "acknowledged", "Too late")).rejects.toThrow();
+      expect(
+        await db
+          .select()
+          .from(auditEvents)
+          .where(
+            and(eq(auditEvents.entityId, other), eq(auditEvents.action, "ppap.external.closed")),
+          ),
+      ).toHaveLength(1);
+      const entry = `pieces/${attachedId}-recette.txt`;
+      expect(await archive.file(entry)?.async("nodebuffer")).toEqual(document);
+      expect(await archive.file("manifest.json")?.async("string")).toContain(stored.sha256);
+      expect(await archive.file("manifest.json")?.async("string")).toContain("not_assessed");
+      expect(archive.file("dossier.pdf")).not.toBeNull();
+      expect(archive.file("dossier.xlsx")).not.toBeNull();
+    } finally {
+      await removeAttachmentBytes(f.tenantId, stored.storageKey);
+      vi.unstubAllEnvs();
+    }
+    await expect(
+      setPpapManualAttachment(db, f.quality, { ...input, attachmentId: null }),
+    ).rejects.toMatchObject({ code: "ppap_submission_signed_immutable" });
   }, 30_000);
 });

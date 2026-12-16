@@ -11,6 +11,8 @@ import {
 } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
+import { listApqpProjects } from "@/server/apqp-services";
+import { customerRules } from "@/server/customer-rules";
 import { requireRequestContext } from "@/server/session";
 import { listAlerts, listSpcRuleSets } from "@/server/spc-services";
 import { listAccessibleCharacteristics } from "@/server/spc-ui";
@@ -18,14 +20,22 @@ import { SpcForm } from "./spc-form";
 
 const CHART_KINDS: Record<string, string> = {
   xbar_r: "spc.chartKind.xbar_r",
+  xbar_s: "spc.chartKind.xbar_s",
   individuals: "spc.chartKind.individuals",
+  p: "spc.chartKind.p",
+  np: "spc.chartKind.np",
+  c: "spc.chartKind.c",
+  u: "spc.chartKind.u",
 };
 
 export default async function SpcPage() {
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "quality:read"))
+  if (
+    !hasPermission(actor.role, "quality:read") &&
+    !(await listApqpProjects(db, actor, "quality:read")).length
+  )
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -35,11 +45,12 @@ export default async function SpcPage() {
     );
   const [characteristics, ruleSets, openAlerts] = await Promise.all([
     listAccessibleCharacteristics(db, actor),
-    listSpcRuleSets(db, actor),
+    hasPermission(actor.role, "quality:read") ? listSpcRuleSets(db, actor) : Promise.resolve([]),
     listAlerts(db, actor, { status: "open" }),
   ]);
   const accessibleIds = new Set(characteristics.map((characteristic) => characteristic.id));
   const alerts = openAlerts.filter((alert) => accessibleIds.has(alert.characteristicId));
+  const requirements = await customerRules(db, actor, "spc");
   const canWrite = hasPermission(actor.role, "quality:write");
   return (
     <>
@@ -121,7 +132,9 @@ export default async function SpcPage() {
               <tbody>
                 {ruleSets.map((rule) => (
                   <tr key={rule.id}>
-                    <td>{rule.code}</td>
+                    <td>
+                      {rule.code} · {requirements.find((r) => r.id === rule.requirementId)?.label}
+                    </td>
                     <td>v{rule.version}</td>
                     <td>{translateDynamic(locale, CHART_KINDS[rule.chartKind] ?? "spc.none")}</td>
                     <td>{rule.provenance}</td>
@@ -156,6 +169,13 @@ export default async function SpcPage() {
             locale={locale}
             label={t("common.create")}
             fields={[
+              {
+                name: "requirementId",
+                label:
+                  locale === "fr" ? "Exigence client versionnée" : "Versioned customer requirement",
+                type: "select",
+                options: requirements,
+              },
               { name: "code", label: t("spc.code"), required: true },
               {
                 name: "version",
@@ -171,7 +191,12 @@ export default async function SpcPage() {
                 required: true,
                 options: [
                   { id: "xbar_r", label: t("spc.chartKind.xbar_r") },
+                  { id: "xbar_s", label: t("spc.chartKind.xbar_s") },
                   { id: "individuals", label: t("spc.chartKind.individuals") },
+                  { id: "p", label: t("spc.chartKind.p") },
+                  { id: "np", label: t("spc.chartKind.np") },
+                  { id: "c", label: t("spc.chartKind.c") },
+                  { id: "u", label: t("spc.chartKind.u") },
                 ],
               },
               {

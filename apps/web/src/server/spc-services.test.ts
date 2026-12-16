@@ -9,18 +9,24 @@ import {
   projects,
   projectTeamMembers,
   sites,
+  spcAttributeSubgroups,
   tenants,
   users,
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import {
   calculateCapability,
+  calculateHistogram,
   calculateIndividuals,
   calculateNormality,
   calculateXbarR,
+  calculateXbarS,
   evaluateSpcRules,
 } from "@qualichain/quality";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
 import {
   addCalibration,
   createInstrument,
@@ -30,18 +36,60 @@ import {
 } from "./msa-services";
 import type { Actor } from "./services";
 import { createAnnotation, listAnnotations } from "./spc-annotation-services";
+import { exportCapabilityStudy } from "./spc-capability-report";
+import { importSpcCsv } from "./spc-import";
 import {
   addReactionStep,
   createSpcRuleSet,
+  deliverAlerts,
   evaluateChart,
+  ingestAttributeSubgroup,
   ingestMeasurement,
   listAlerts,
+  listAttributeSubgroups,
   listMeasurements,
   recordCapabilityStudy,
 } from "./spc-services";
 
 // DÉMO — non normatives : données arithmétiques, aucune constante ou limite validée.
 describe("SPC incrément 11", () => {
+  it("places boundary values once and conserves the histogram sample", () => {
+    expect(calculateHistogram([0, 1, 2, 2, 3, 4, 5, 6, 6])).toEqual([
+      { lower: 0, upper: 2, count: 2 },
+      { lower: 2, upper: 4, count: 3 },
+      { lower: 4, upper: 6, count: 4 },
+    ]);
+    expect(calculateHistogram([2, 2, 2])).toEqual([{ lower: 2, upper: 2, count: 3 }]);
+    expect(() => calculateHistogram([NaN])).toThrow();
+  });
+  it("reproduces independent X̄/S limits with subgroup deviations of 1 and 2", () => {
+    const constants = { c4: 0.8, sigmaMultiplier: 2, subgroupSize: 3 };
+    const chart = calculateXbarS({
+      subgroups: [
+        [1, 2, 3],
+        [4, 6, 8],
+      ],
+      constants,
+    });
+    expect(chart.points.map((point) => point.standardDeviation)).toEqual([1, 2]);
+    expect(chart.centerline).toEqual(4);
+    expect(chart.sigma).toEqual(1.875);
+    expect(chart.lcl).toBeCloseTo(1.83493649054, 10);
+    expect(chart.ucl).toBeCloseTo(6.16506350946, 10);
+    expect(chart.secondary.centerline).toEqual(1.5);
+    expect(chart.secondary.lcl).toBe(0);
+    expect(chart.secondary.ucl).toBeCloseTo(3.75, 10);
+    expect(() =>
+      calculateXbarS({
+        subgroups: [
+          [1, 2, 3],
+          [4, 6],
+        ],
+        constants,
+      }),
+    ).toThrow("invalid_xbar_s_study");
+  });
+
   it("calcule cartes, signaux, capabilité et normalité sans verdict normatif", () => {
     const xbar = calculateXbarR({
       subgroups: [
@@ -348,10 +396,20 @@ describe("SPC incrément 11", () => {
   it("évalue une carte, déduplique les alertes et clôt après réaction complète", async () => {
     const { db } = testDb;
     const first = await evaluateChart(db, engineer, {
+      ownerId: engineer.userId,
       characteristicId,
       instrumentId,
       ruleSetId,
     });
+    const id = first.alerts[0]?.id;
+    if (!id) throw new Error("Expected signal");
+    expect(send).toHaveBeenCalledTimes(1);
+    await expect(deliverAlerts(db, engineer, [id], otherTenant.userId)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(deliverAlerts(db, engineer, [id], engineer.userId)).resolves.toBe("sent");
+    await expect(deliverAlerts(db, engineer, [id], engineer.userId)).resolves.toBe("unchanged");
+    expect(send).toHaveBeenCalledTimes(2);
     expect(first.signals.length).toBeGreaterThan(0);
     expect(first.alerts.length).toBeGreaterThan(0);
     const second = await evaluateChart(db, engineer, {
@@ -360,6 +418,41 @@ describe("SPC incrément 11", () => {
       ruleSetId,
     });
     expect(second.alerts.length).toBe(0);
+    const xbarSRule = await createSpcRuleSet(db, engineer, {
+      code: "TEST-XBAR-S",
+      version: 1,
+      chartKind: "xbar_s",
+      validated: false,
+      constants: { c4: 0.8, subgroupSize: 3, sigmaMultiplier: 0.1 },
+      rules: [{ id: "test-limits", kind: "beyond_limits", params: {} }],
+    });
+    const input = { characteristicId, instrumentId, ruleSetId: xbarSRule.id };
+    await expect(evaluateChart(db, engineer, { ...input, subgroupSize: 2 })).rejects.toMatchObject({
+      code: "spc_invalid_subgroup",
+    });
+    const grouped = await evaluateChart(db, engineer, input);
+    expect(grouped.chart).toMatchObject({ method: "xbar_s", constants: { subgroupSize: 3 } });
+    expect(grouped.chart.points).toHaveLength(4);
+    expect(grouped.alerts.length).toBeGreaterThan(0);
+    expect(grouped.alerts[0]?.signalKey.split(",")).toHaveLength(3);
+    expect((await evaluateChart(db, engineer, input)).alerts).toHaveLength(0);
+    const rangeRules = await createSpcRuleSet(db, engineer, {
+      code: "TEST-RANGE-SIGNAL",
+      version: 1,
+      chartKind: "xbar_r",
+      validated: false,
+      constants: { d2: 1.1, d3: 0, d4: 0.1, a2: 0.5 },
+      rules: [{ id: "fixture-outside", kind: "beyond_limits", params: {} }],
+    });
+    const rangeInput = { ...input, ruleSetId: rangeRules.id, subgroupSize: 3 };
+    const rangeChart = await evaluateChart(db, engineer, rangeInput);
+    expect(rangeChart.signals.some((signal) => signal.component === "dispersion")).toBe(true);
+    expect(
+      rangeChart.alerts
+        .find((alert) => alert.signalKey.endsWith(":dispersion"))
+        ?.signalKey.split(","),
+    ).toHaveLength(3);
+    expect((await evaluateChart(db, engineer, rangeInput)).alerts).toHaveLength(0);
     const open = await listAlerts(db, engineer, { status: "open" });
     const alert = open[0];
     if (!alert) throw new Error("missing open alert");
@@ -371,12 +464,28 @@ describe("SPC incrément 11", () => {
     expect(containment.closed).toBe(false);
     const stillOpen = await listAlerts(db, engineer, { status: "open" });
     expect(stillOpen.some((row) => row.id === alert.id)).toBe(true);
-    const closure = await addReactionStep(db, engineer, {
+    const closureInput = {
       alertId: alert.id,
-      kind: "closure",
+      kind: "closure" as const,
       notes: "DÉMO — clôture non normative",
+    };
+    await expect(addReactionStep(db, engineer, closureInput)).rejects.toMatchObject({
+      code: "spc_reaction_verification_required",
     });
-    expect(closure.closed).toBe(true);
+    await addReactionStep(db, engineer, {
+      alertId: alert.id,
+      kind: "verification",
+      notes: "Vérification des mesures après la mise en sécurité",
+    });
+    const outcomes = await Promise.allSettled([
+      addReactionStep(db, engineer, closureInput),
+      addReactionStep(db, engineer, closureInput),
+    ]);
+    const closure = outcomes.find((result) => result.status === "fulfilled")?.value;
+    expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({
+      reason: { code: "spc_alert_closed" },
+    });
+    expect(closure?.closed).toBe(true);
     await expect(
       addReactionStep(db, engineer, {
         alertId: alert.id,
@@ -397,7 +506,129 @@ describe("SPC incrément 11", () => {
     expect(study.result.conclusion).toBe("unvalidated");
     expect(study.normality.method).toBe("jarque_bera");
     expect(study.normality.conclusion).toBe("unvalidated");
+    const pdf = await exportCapabilityStudy(testDb.db, engineer, study.id, "pdf", "fr");
+    expect((await PDFDocument.load(pdf)).getTitle()).toBe("QualiChain · Étude de capabilité SPC");
+    const xlsx = await exportCapabilityStudy(testDb.db, engineer, study.id, "xlsx", "en");
+    const rows = (await readIndustrialSpreadsheet("capability.xlsx", xlsx)).rows;
+    const sampleCount = rows
+      .filter((row) => row.values[0] === "Histogramme / Histogram")
+      .reduce((sum, row) => sum + Number(row.values[2]), 0);
+    expect(sampleCount).toBe(study.result.sampleSize);
+    await expect(
+      exportCapabilityStudy(testDb.db, otherTenant, study.id, "pdf", "fr"),
+    ).rejects.toMatchObject({ status: 404 });
   }, 30_000);
+
+  it("records validated-scope attribute samples and deduplicates alerts without changing variable measurements", async () => {
+    const { db } = testDb;
+    const variableBefore = await listMeasurements(db, engineer, { characteristicId });
+    const base = Date.now() + 60_000;
+    const sample = {
+      characteristicId,
+      instrumentId,
+      countKind: "nonconforming" as const,
+      count: 3,
+      sampleSize: 100,
+      lot: "ATTRIBUTES",
+      clientMutationId: "attr-1",
+      measuredAt: new Date(base),
+    };
+    const first = await ingestAttributeSubgroup(db, engineer, sample);
+    expect((await ingestAttributeSubgroup(db, engineer, sample)).id).toBe(first.id);
+    await expect(
+      ingestAttributeSubgroup(db, engineer, { ...sample, count: 5 }),
+    ).rejects.toMatchObject({ code: "spc_idempotency_conflict" });
+    await expect(
+      ingestAttributeSubgroup(db, engineer, {
+        ...sample,
+        count: 101,
+        clientMutationId: "attr-invalid",
+      }),
+    ).rejects.toMatchObject({ code: "spc_invalid_attribute_subgroup" });
+    await expect(ingestAttributeSubgroup(db, otherTenant, sample)).rejects.toMatchObject({
+      status: 404,
+    });
+    await ingestAttributeSubgroup(db, engineer, {
+      ...sample,
+      count: 45,
+      clientMutationId: "attr-2",
+      measuredAt: new Date(base + 1000),
+    });
+    await expect(
+      db
+        .update(spcAttributeSubgroups)
+        .set({ count: 0 })
+        .where(eq(spcAttributeSubgroups.id, first.id)),
+    ).rejects.toThrow();
+    expect(await listAttributeSubgroups(db, engineer, { characteristicId })).toHaveLength(2);
+    const rule = await createSpcRuleSet(db, engineer, {
+      code: "TEST-ATTR-P",
+      version: 1,
+      chartKind: "p",
+      validated: false,
+      constants: { sigmaMultiplier: 3 },
+      rules: [{ id: "limits", kind: "beyond_limits", params: {} }],
+    });
+    const input = { characteristicId, instrumentId, ruleSetId: rule.id };
+    const evaluation = await evaluateChart(db, engineer, input);
+    expect(evaluation.chart).toMatchObject({ method: "p", pooledRate: 0.24 });
+    expect(evaluation.alerts).toHaveLength(2);
+    expect((await evaluateChart(db, engineer, input)).alerts).toEqual([]);
+    expect(await listMeasurements(db, engineer, { characteristicId })).toEqual(variableBefore);
+  }, 30_000);
+
+  it("imports CSV measurements and counts atomically under the normal scope and MSA gate", async () => {
+    const { db } = testDb;
+    const measuredAt = new Date(Date.now() + 75_000).toISOString();
+    const header = "id;measuredAt;lot;value;precision;unit";
+    const row = `source-1;${measuredAt};CSV;10.1;0.01;mm`;
+    const file = (...rows: string[]) => new File([rows.join("\n")], "series.csv");
+    const input = { characteristicId, instrumentId, kind: "variable" };
+    await expect(importSpcCsv(db, otherTenant, file(header, row), input)).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(importSpcCsv(db, engineer, file(header, row, row), input)).rejects.toMatchObject({
+      row: 3,
+      code: "spc_import_duplicate",
+    });
+    await expect(
+      importSpcCsv(
+        db,
+        engineer,
+        file(header, row, `source-2;${measuredAt};CSV;10.2;0.01;kg`),
+        input,
+      ),
+    ).rejects.toMatchObject({ row: 3 });
+    expect(
+      (await listMeasurements(db, engineer, { characteristicId })).filter(
+        (item) => item.lot === "CSV",
+      ),
+    ).toEqual([]);
+    expect(await importSpcCsv(db, engineer, file(header, row), input)).toEqual({
+      imported: 1,
+      duplicates: 0,
+    });
+    expect(await importSpcCsv(db, engineer, file(header, row), input)).toEqual({
+      imported: 0,
+      duplicates: 1,
+    });
+    await expect(
+      importSpcCsv(db, engineer, file(header, row.replace("10.1", "10.3")), input),
+    ).rejects.toMatchObject({ row: 2, code: "spc_idempotency_conflict" });
+    const counter = file(
+      "id;measuredAt;lot;count;sampleSize;countKind",
+      `counter-1;${measuredAt};CSV;4;20;nonconforming`,
+    );
+    expect(await importSpcCsv(db, engineer, counter, { ...input, kind: "attribute" })).toEqual({
+      imported: 1,
+      duplicates: 0,
+    });
+    expect(
+      (await listAttributeSubgroups(db, engineer, { characteristicId })).find(
+        (item) => item.lot === "CSV",
+      ),
+    ).toMatchObject({ count: 4, sampleSize: 20 });
+  });
 
   it("annote la carte (SPC-06) sans modifier la valeur brute", async () => {
     const { db } = testDb;
@@ -430,4 +661,24 @@ describe("SPC incrément 11", () => {
     ).rejects.toThrow();
     await expect(listAnnotations(db, otherTenant, { characteristicId })).rejects.toThrow();
   }, 30_000);
+});
+
+const send = vi.hoisted(() => vi.fn().mockResolvedValueOnce("failed").mockResolvedValue("sent"));
+vi.mock("./governance-mail", () => ({ sendGovernanceMail: send }));
+it("detects central and two-sided runs at configured distances", () => {
+  const input = {
+    values: [0, 1, -1, 3, -2, 4],
+    centerline: 0,
+    sigma: 1,
+    rules: (["inside_sigma", "outside_sigma"] as const).map((kind) => ({
+      id: kind,
+      kind,
+      params: { runLength: 3, sigmaMultiple: 1 },
+    })),
+  };
+  expect(evaluateSpcRules(input).signals.map((s) => s.indices)).toEqual([
+    [0, 1, 2],
+    [3, 4, 5],
+  ]);
+  expect(evaluateSpcRules({ ...input, sigma: 0 }).signals).toHaveLength(0);
 });

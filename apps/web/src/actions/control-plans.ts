@@ -9,7 +9,9 @@ import {
   PLAN_PHASE_CODES,
   proposeControlPlanUpdate,
   recordPlanExitCriterion,
+  reviewPlan,
   updateControlPlanLine,
+  verifyControlPlanLine,
 } from "@/server/control-plan-services";
 import { ServiceError } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
@@ -43,6 +45,7 @@ export async function controlPlanAction(_previous: FormState, form: FormData): P
           };
         });
         await createPlanPhaseProfile(db, actor, {
+          requirementId: field(form, "requirementId") || undefined,
           name: field(form, "name"),
           version,
           phases,
@@ -66,6 +69,23 @@ export async function controlPlanAction(_previous: FormState, form: FormData): P
           sample: field(form, "sample"),
           frequency: field(form, "frequency"),
           reactionPlan: field(form, "reactionPlan"),
+        });
+        break;
+      case "verify_line":
+        await verifyControlPlanLine(db, actor, {
+          revisionId: uuid(form, "revisionId"),
+          lineId: uuid(form, "lineId"),
+          instrumentId: field(form, "instrumentId") ? uuid(form, "instrumentId") : undefined,
+          workstationId: uuid(form, "workstationId"),
+        });
+        break;
+      case "review":
+        await reviewPlan(db, actor, {
+          revisionId: uuid(form, "revisionId"),
+          decision: field(form, "decision"),
+          comment: field(form, "comment"),
+          sequence: Number(field(form, "sequence")),
+          digest: field(form, "digest"),
         });
         break;
       case "criterion": {

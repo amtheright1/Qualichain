@@ -8,6 +8,7 @@ import {
   characteristics,
   controlPlanLines,
   controlPlanTransitions,
+  industrialLocations,
   memberships,
   productRevisions,
   products,
@@ -17,8 +18,10 @@ import {
 } from "@qualichain/db/schema";
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { and, eq } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createProjectFromTemplate, listApqpTemplates } from "./apqp-services";
+import { exportControlPlan } from "./control-plan-export";
 import {
   advanceControlPlanPhase,
   analyzeControlPlanImpact,
@@ -29,10 +32,14 @@ import {
   listControlPlanIssues,
   listPfmeaControls,
   listPlanExitCriteria,
+  planReviewState,
+  prepareDraftControlPlanPackage,
   proposeControlPlanUpdate,
   publishControlPlanRevision,
   recordPlanExitCriterion,
+  reviewPlan,
   updateControlPlanLine,
+  verifyControlPlanLine,
 } from "./control-plan-services";
 import {
   addFmeaCause,
@@ -42,23 +49,37 @@ import {
   addFmeaStructureNode,
   createFmea,
   createFmeaRatingProfile,
+  getFmeaRouting,
+  listFmeaStructure,
   setPfmeaControl,
 } from "./fmea-services";
 import { createFmeaProposal, reviewFmeaProposal, transitionFmea } from "./fmea-workflow";
+import {
+  createIndustrialRouting,
+  getIndustrialRouting,
+  saveIndustrialRoutingOperation,
+  sealIndustrialRouting,
+} from "./industrial-routing";
+import { readIndustrialSpreadsheet } from "./industrial-spreadsheet";
+import { addCalibration, createInstrument, createMsaRuleSet, recordMsaStudy } from "./msa-services";
+import { reviewMsaStudy } from "./msa-study-services";
 import { ensureReferenceCatalog } from "./reference-services";
 import type { Actor } from "./services";
+import { ingestMeasurement, recordCapabilityStudy } from "./spc-services";
 
 let db: Database, close: () => Promise<void>, passwordHash: string;
 type Fixture = {
   admin: Actor;
   manager: Actor;
   quality: Actor;
+  reviewer: Actor;
   outsider: Actor;
   projectId: string;
   fmeaId: string;
   chainId: string;
   characteristicId: string;
   tenantId: string;
+  routingOperationId: string;
 };
 async function fixture(slug: string): Promise<Fixture> {
   const tenantId = randomUUID(),
@@ -66,6 +87,8 @@ async function fixture(slug: string): Promise<Fixture> {
     adminId = randomUUID(),
     managerId = randomUUID(),
     qualityId = randomUUID(),
+    reviewerId = randomUUID(),
+    otherMembership = randomUUID(),
     outsiderId = randomUUID(),
     qualityMembershipId = randomUUID();
   await db.insert(tenants).values({ id: tenantId, slug, name: slug });
@@ -73,12 +96,14 @@ async function fixture(slug: string): Promise<Fixture> {
   await db.insert(users).values([
     { id: adminId, email: `${slug}.admin@test.local`, displayName: "Admin", passwordHash },
     { id: managerId, email: `${slug}.manager@test.local`, displayName: "Manager", passwordHash },
+    { id: reviewerId, email: `${slug}.reviewer@test.local`, displayName: "Reviewer", passwordHash },
     { id: qualityId, email: `${slug}.quality@test.local`, displayName: "Quality", passwordHash },
     { id: outsiderId, email: `${slug}.outsider@test.local`, displayName: "Outsider", passwordHash },
   ]);
   await db.insert(memberships).values([
     { id: randomUUID(), tenantId, siteId: null, role: "admin_client", userId: adminId },
     { id: randomUUID(), tenantId, siteId, role: "project_manager", userId: managerId },
+    { id: otherMembership, tenantId, siteId, role: "quality_engineer", userId: reviewerId },
     { id: qualityMembershipId, tenantId, siteId, role: "quality_engineer", userId: qualityId },
     { id: randomUUID(), tenantId, siteId, role: "methods", userId: outsiderId },
   ]);
@@ -95,7 +120,7 @@ async function fixture(slug: string): Promise<Fixture> {
     name: slug,
     siteId,
     templateId: template.id,
-    teamMembershipIds: [qualityMembershipId],
+    teamMembershipIds: [qualityMembershipId, otherMembership],
   });
   const productId = randomUUID(),
     revisionId = randomUUID(),
@@ -123,7 +148,32 @@ async function fixture(slug: string): Promise<Fixture> {
     classId: characteristicClass.id,
     code: "CC-01",
     name: "Stable characteristic",
+    lowerLimit: 9,
+    upperLimit: 11,
   });
+  const referenceAdmin = {
+    ...admin,
+    organizationPermissions: ["reference:define"],
+  } satisfies Actor;
+  const routingVersionId = await createIndustrialRouting(db, referenceAdmin, {
+    productId,
+    productRevisionId: revisionId,
+    siteId,
+    code: "ROUTE",
+    name: "Test route",
+    reason: "Fixture",
+  });
+  await saveIndustrialRoutingOperation(db, referenceAdmin, {
+    routingVersionId,
+    expectedLock: 0,
+    sequence: 10,
+    code: "OP-10",
+    name: "Inspect",
+  });
+  await sealIndustrialRouting(db, referenceAdmin, { routingVersionId, expectedLock: 1 });
+  const operation = (await getIndustrialRouting(db, referenceAdmin, routingVersionId))
+    ?.operations[0];
+  if (!operation) throw new Error("Missing sealed operation");
   const profile = await createFmeaRatingProfile(db, admin, {
     code: "PDS-RATING",
     name: "Client supplied empty scale",
@@ -138,17 +188,23 @@ async function fixture(slug: string): Promise<Fixture> {
     name: "Source PFMEA",
     projectId: project.id,
     productRevisionId: revisionId,
+    routingVersionId,
     type: "pfmea",
     description: null,
     ratingProfileId: profile.id,
   });
-  const node = await addFmeaStructureNode(db, manager, {
+  const [node] = await listFmeaStructure(db, manager, document.id);
+  if (!node) throw new Error("Missing generated routing node");
+  expect(node.routingOperationId).toBe(operation.id);
+  expect((await getFmeaRouting(db, manager, document.id))?.operations[0]?.id).toBe(operation.id);
+  const workItem = await addFmeaStructureNode(db, manager, {
     fmeaId: document.id,
-    name: "Process",
+    name: "Work item",
+    parentId: node.id,
   });
   const fn = await addFmeaFunction(db, manager, {
     fmeaId: document.id,
-    structureNodeId: node.id,
+    structureNodeId: workItem.id,
     functionText: "Function",
   });
   const chain = await addFmeaFailureChain(db, manager, {
@@ -185,9 +241,11 @@ async function fixture(slug: string): Promise<Fixture> {
     text: "Cause detection control",
   });
   return {
+    routingOperationId: operation.id,
     admin,
     manager,
     quality,
+    reviewer: { ...quality, userId: reviewerId },
     outsider,
     projectId: project.id,
     fmeaId: document.id,
@@ -260,8 +318,12 @@ describe("incrément 8 — PDS-01 à PDS-05, TRA-02/03 (backend)", () => {
     if (!firstLine || !causeControl) throw new Error("missing generated controls");
     expect(result.lines.find((line) => line.sourceKind === "cause")).toMatchObject({
       characteristicId: f.characteristicId,
+      routingOperationId: f.routingOperationId,
       sourceControlText: "Cause detection control",
     });
+    expect(result.lines.find((line) => line.sourceKind === "mode")?.routingOperationId).toBe(
+      f.routingOperationId,
+    );
     await expect(
       setPfmeaControl(db, f.manager, {
         fmeaId: f.fmeaId,
@@ -309,6 +371,205 @@ describe("incrément 8 — PDS-01 à PDS-05, TRA-02/03 (backend)", () => {
     const remaining = await listControlPlanIssues(db, f.quality, plan.revisionId);
     expect(remaining.some((issue) => issue.code === "missing_required_field")).toBe(false);
     expect(remaining.some((issue) => issue.code === "instrument_msa_unverified")).toBe(true);
+    const line = result.lines.find((row) => row.characteristicId === f.characteristicId);
+    const siteId = f.quality.siteId;
+    if (!line || !siteId) throw new Error("Missing measurement fixture");
+    const otherSite = randomUUID();
+    await db
+      .insert(sites)
+      .values({ id: otherSite, tenantId: f.tenantId, code: "OTHER", name: "Other" });
+    const station = randomUUID();
+    const foreignStation = randomUUID();
+    await db.insert(industrialLocations).values([
+      {
+        id: station,
+        siteId,
+        tenantId: f.tenantId,
+        kind: "station",
+        code: "CHECK",
+        name: "Test station",
+      },
+      {
+        id: foreignStation,
+        siteId: otherSite,
+        tenantId: f.tenantId,
+        kind: "station",
+        code: "CHECK",
+        name: "Other site",
+      },
+    ]);
+    const instrument = await createInstrument(db, f.admin, {
+      code: "GAUGE",
+      name: "Test gauge",
+      siteId,
+      resolution: 0.01,
+      unit: "mm",
+    });
+    const input = {
+      revisionId: plan.revisionId,
+      lineId: line.id,
+      instrumentId: instrument.id,
+      workstationId: station,
+    };
+    await expect(verifyControlPlanLine(db, f.outsider, input)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      verifyControlPlanLine(db, f.admin, { ...input, workstationId: foreignStation }),
+    ).rejects.toMatchObject({ code: "control_plan_workstation_invalid" });
+    await expect(verifyControlPlanLine(db, f.admin, input)).rejects.toMatchObject({
+      code: "control_plan_measurement_evidence_invalid",
+    });
+    const date = (days: number) =>
+      new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const calibration = await addCalibration(db, f.admin, {
+      instrumentId: instrument.id,
+      performedAt: date(-2),
+      dueAt: date(30),
+      passed: true,
+      certificate: "Fixture",
+    });
+    const rules = await createMsaRuleSet(db, f.admin, {
+      code: "FIXTURE",
+      version: 1,
+      provenance: "Synthetic policy for test",
+      validated: true,
+      ndcFactor: 1.41,
+      maxPercentRr: 50,
+      minKappa: 0.9,
+    });
+    const study = await recordMsaStudy(db, f.admin, {
+      instrumentId: instrument.id,
+      characteristicId: f.characteristicId,
+      ruleSetId: rules.id,
+      kind: "attribute",
+      observations: [
+        { part: "A", appraiser: "X", trial: 1, reference: "OK", result: "OK" },
+        { part: "B", appraiser: "X", trial: 1, reference: "KO", result: "KO" },
+      ],
+    });
+    await verifyControlPlanLine(db, f.admin, input);
+    const detail = await getControlPlanRevision(db, f.quality, plan.revisionId);
+    expect(detail.lines.find((row) => row.id === line.id)).toMatchObject({
+      workstationId: station,
+      instrumentId: instrument.id,
+      calibrationId: calibration.id,
+      msaStudyId: study.id,
+    });
+    expect(
+      (await listControlPlanIssues(db, f.quality, plan.revisionId))
+        .filter((issue) => issue.lineId === line.id)
+        .map((issue) => issue.code),
+    ).not.toContain("instrument_msa_unverified");
+    const baseTime = Date.now() + 60_000;
+    for (const [index, value] of [9.9, 10, 10.2, 10.1].entries()) {
+      await ingestMeasurement(db, f.quality, {
+        characteristicId: f.characteristicId,
+        instrumentId: instrument.id,
+        value,
+        unit: "mm",
+        lot: "FIXTURE",
+        precision: 0.01,
+        measuredAt: new Date(baseTime + index * 1000),
+        clientMutationId: `pds-capability-${index}`,
+      });
+    }
+    const capability = await recordCapabilityStudy(db, f.quality, {
+      characteristicId: f.characteristicId,
+      instrumentId: instrument.id,
+      d2: 1.128,
+    });
+    const packageDraft = await prepareDraftControlPlanPackage(
+      db,
+      f.quality,
+      plan.revisionId,
+      station,
+    );
+    const workbook = await exportControlPlan(db, f.quality, plan.revisionId, "xlsx", "fr");
+    const workbookRows = (await readIndustrialSpreadsheet("pds.xlsx", workbook)).rows;
+    expect(workbookRows.some(({ values }) => values[1] === "MSA" && values[2] === study.id)).toBe(
+      true,
+    );
+    expect(
+      workbookRows.some(({ values }) => values[1] === "Étalonnage" && values[2] === calibration.id),
+    ).toBe(true);
+    const pdf = await exportControlPlan(db, f.quality, plan.revisionId, "pdf", "en");
+    expect((await PDFDocument.load(pdf)).getTitle()).toBe("QualiChain · Control plan");
+    await expect(
+      exportControlPlan(db, f.outsider, plan.revisionId, "pdf", "en"),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(packageDraft).toMatchObject({
+      draft: true,
+      publishable: false,
+      workstation: { id: station },
+      controls: [
+        {
+          lineId: line.id,
+          operationId: f.routingOperationId,
+          specification: { id: f.characteristicId, lowerSpec: 9, upperSpec: 11 },
+          capability: { studyId: capability.id, exploratory: true },
+        },
+      ],
+    });
+    await expect(
+      prepareDraftControlPlanPackage(db, f.quality, plan.revisionId, foreignStation),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      prepareDraftControlPlanPackage(db, f.outsider, plan.revisionId, station),
+    ).rejects.toMatchObject({ status: 403 });
+    const revisionId = plan.revisionId;
+    const review = async (actor: Actor, decision: string) => {
+      const state = await planReviewState(db, actor, revisionId);
+      return reviewPlan(db, actor, {
+        revisionId,
+        decision,
+        sequence: state.history.length,
+        comment: "Synthetic review",
+        digest: state.digest,
+      });
+    };
+    await expect(review(f.manager, "submitted")).rejects.toMatchObject({ status: 409 });
+    await reviewMsaStudy(db, f.quality, {
+      id: study.id,
+      decision: "approved",
+      comment: "Synthetic",
+      confirmed: true,
+    });
+    for (const row of result.lines)
+      if (!row.characteristicId)
+        await verifyControlPlanLine(db, f.admin, {
+          revisionId,
+          lineId: row.id,
+          workstationId: station,
+        });
+    for (const criterion of await listPlanExitCriteria(db, f.manager, revisionId))
+      await recordPlanExitCriterion(db, f.manager, {
+        revisionId,
+        criterionId: criterion.id,
+        met: true,
+        comment: "Verified",
+      });
+    await review(f.quality, "submitted");
+    await expect(review(f.quality, "accepted")).rejects.toMatchObject({ status: 403 });
+    await review(f.reviewer, "rejected");
+    await review(f.quality, "submitted");
+    await expect(review(f.reviewer, "accepted")).resolves.toEqual({
+      decision: "accepted",
+      publishable: false,
+    });
+    expect((await planReviewState(db, f.reviewer, revisionId)).current).toBe("accepted");
+    await addCalibration(db, f.admin, {
+      instrumentId: instrument.id,
+      performedAt: date(-1),
+      dueAt: date(31),
+      passed: false,
+      certificate: "Fixture failure",
+    });
+    expect(await listControlPlanIssues(db, f.quality, plan.revisionId)).toContainEqual({
+      code: "instrument_msa_unverified",
+      lineId: line.id,
+    });
+    expect((await planReviewState(db, f.quality, revisionId)).current).toBeNull();
     const contract = await getMobilePlanContract(db, f.quality, plan.revisionId);
     expect(contract).toMatchObject({ publishable: false, workstationId: null, etag: null });
     await expect(publishControlPlanRevision(db, f.manager, plan.revisionId)).rejects.toThrow(

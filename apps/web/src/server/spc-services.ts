@@ -4,28 +4,41 @@ import {
   controlPlanLines,
   controlPlanRevisions,
   controlPlans,
+  memberships,
   productRevisions,
-  projects,
+  projectTeamMembers,
+  type SpcChartKind,
   spcAlerts,
+  spcAttributeSubgroups,
   spcCapabilityStudies,
   spcEvaluations,
   spcMeasurements,
   spcNotificationOutbox,
   spcReactionSteps,
   spcRuleSets,
+  users,
 } from "@qualichain/db/schema";
 import {
+  attributeCountKind,
+  calculateAttributeChart,
   calculateCapability,
+  calculateHistogram,
   calculateIndividuals,
   calculateNormality,
   calculateXbarR,
+  calculateXbarS,
   evaluateSpcRules,
   type IndividualsConstants,
+  isAttributeChartKind,
   type SpcRule,
+  validXbarSConstants,
   type XbarRConstants,
+  type XbarSConstants,
 } from "@qualichain/quality";
-import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
-import { assertProjectRead } from "./apqp-services";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { assertProjectModulePermission, listApqpProjects } from "./apqp-services";
+import { checkRule, pinRule } from "./customer-rules";
+import { applicableRevision, scopedCharacteristic } from "./evidence-project";
 import { accessibleInstrument, assessInstrumentForSpc } from "./msa-services";
 import {
   type Actor,
@@ -62,33 +75,30 @@ const asDate = (value: string | Date) => {
 };
 const measurementLimit = (value: number | undefined) => Math.min(Math.max(value ?? 200, 2), 1000);
 
-async function accessibleCharacteristic(db: DbExecutor, actor: Actor, characteristicId: string) {
-  const [found] = await db
-    .select({
-      id: characteristics.id,
-      unit: characteristics.unit,
-      lowerLimit: characteristics.lowerLimit,
-      upperLimit: characteristics.upperLimit,
-      projectId: productRevisions.projectId,
-      siteId: projects.siteId,
-    })
-    .from(characteristics)
-    .innerJoin(productRevisions, eq(characteristics.productRevisionId, productRevisions.id))
-    .innerJoin(projects, eq(productRevisions.projectId, projects.id))
-    .where(
-      and(
-        eq(characteristics.tenantId, actor.tenantId),
-        eq(productRevisions.tenantId, actor.tenantId),
-        eq(projects.tenantId, actor.tenantId),
-        eq(characteristics.id, characteristicId),
-      ),
-    )
-    .limit(1);
-  if (!found?.projectId) throw new ServiceError("spc_characteristic_not_found", 404);
-  if (actor.siteId && found.siteId !== actor.siteId)
-    throw new ServiceError("spc_characteristic_not_found", 404);
-  await assertProjectRead(db, actor, found.projectId);
-  return { ...found, projectId: found.projectId };
+async function accessibleCharacteristic(
+  db: DbExecutor,
+  actor: Actor,
+  characteristicId: string,
+  write: boolean | "quality:measure" | "quality:capability" = false,
+  target?: string,
+) {
+  return scopedCharacteristic(
+    db,
+    actor,
+    characteristicId,
+    typeof write === "string" ? write : write ? "quality:write" : "quality:read",
+    target,
+  );
+}
+
+export async function measurementProject(db: DbExecutor, actor: Actor, characteristicId: string) {
+  const { projectId } = await accessibleCharacteristic(
+    db,
+    actor,
+    characteristicId,
+    "quality:measure",
+  );
+  return { id: projectId };
 }
 
 async function verifyPlanLink(
@@ -151,6 +161,7 @@ async function loadMeasurements(
   db: DbExecutor,
   actor: Actor,
   input: {
+    projectId: string;
     characteristicId: string;
     instrumentId: string;
     from?: Date;
@@ -161,6 +172,7 @@ async function loadMeasurements(
   const conditions = [
     eq(spcMeasurements.tenantId, actor.tenantId),
     eq(spcMeasurements.characteristicId, input.characteristicId),
+    eq(spcMeasurements.projectId, input.projectId),
     eq(spcMeasurements.instrumentId, input.instrumentId),
   ];
   if (input.from) conditions.push(gte(spcMeasurements.measuredAt, input.from));
@@ -177,9 +189,10 @@ export async function createSpcRuleSet(
   db: DbExecutor,
   actor: Actor,
   input: {
+    requirementId?: string;
     code: string;
     version: number;
-    chartKind: "xbar_r" | "individuals";
+    chartKind: SpcChartKind;
     provenance?: string;
     validated: boolean;
     constants: Record<string, number>;
@@ -187,9 +200,13 @@ export async function createSpcRuleSet(
   },
 ) {
   assertPermission(actor, "quality:write");
+  const binding = await pinRule(db, actor, "spc", input.requirementId);
   const provenance = input.provenance?.trim();
   if (
-    (input.chartKind !== "xbar_r" && input.chartKind !== "individuals") ||
+    (input.chartKind !== "xbar_r" &&
+      input.chartKind !== "xbar_s" &&
+      input.chartKind !== "individuals" &&
+      !isAttributeChartKind(input.chartKind)) ||
     !Number.isInteger(input.version) ||
     input.version < 1 ||
     (input.validated && (!provenance || /DEMO|DÉMO/i.test(provenance))) ||
@@ -202,13 +219,16 @@ export async function createSpcRuleSet(
   )
     throw new ServiceError("spc_invalid_rule_set", 400);
   const keys = input.chartKind === "xbar_r" ? ["a2", "d2", "d3", "d4"] : ["e2", "d2", "d3", "d4"];
-  if (
-    keys.some((key) => !Number.isFinite(input.constants[key])) ||
-    (input.constants.d2 ?? 0) <= 0 ||
-    (input.constants.d3 ?? 0) < 0 ||
-    (input.constants.d4 ?? 0) < (input.constants.d3 ?? 0)
-  )
-    throw new ServiceError("spc_invalid_rule_set", 400);
+  const invalidConstants = isAttributeChartKind(input.chartKind)
+    ? !Number.isFinite(input.constants.sigmaMultiplier) ||
+      (input.constants.sigmaMultiplier ?? 0) <= 0
+    : input.chartKind === "xbar_s"
+      ? !validXbarSConstants(input.constants)
+      : keys.some((key) => !Number.isFinite(input.constants[key])) ||
+        (input.constants.d2 ?? 0) <= 0 ||
+        (input.constants.d3 ?? 0) < 0 ||
+        (input.constants.d4 ?? 0) < (input.constants.d3 ?? 0);
+  if (invalidConstants) throw new ServiceError("spc_invalid_rule_set", 400);
   try {
     evaluateSpcRules({
       values: [0, 1, 2],
@@ -224,6 +244,7 @@ export async function createSpcRuleSet(
   const id = randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(spcRuleSets).values({
+      ...binding,
       id,
       tenantId: actor.tenantId,
       code: required(input.code, "spc_invalid_rule_set"),
@@ -242,6 +263,7 @@ export async function createSpcRuleSet(
       entityType: "spc_rule_set",
       entityId: id,
       metadata: {
+        ...binding,
         code: input.code,
         version: input.version,
         chartKind: input.chartKind,
@@ -253,8 +275,9 @@ export async function createSpcRuleSet(
   return { id };
 }
 
-export async function listSpcRuleSets(db: DbExecutor, actor: Actor) {
-  assertPermission(actor, "quality:read");
+export async function listSpcRuleSets(db: DbExecutor, actor: Actor, projectId?: string) {
+  if (projectId) await assertProjectModulePermission(db, actor, projectId, "quality:read");
+  else assertPermission(actor, "quality:read");
   return db
     .select()
     .from(spcRuleSets)
@@ -267,6 +290,7 @@ export async function ingestMeasurement(
   actor: Actor,
   input: {
     characteristicId: string;
+    projectId?: string;
     instrumentId: string;
     value: number;
     unit: string;
@@ -281,9 +305,21 @@ export async function ingestMeasurement(
     metadata?: Record<string, unknown>;
   },
 ) {
-  assertPermission(actor, "quality:write");
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
+  const characteristic = await accessibleCharacteristic(
+    db,
+    actor,
+    input.characteristicId,
+    "quality:measure",
+    input.projectId,
+  );
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+    false,
+    characteristic.projectId,
+  );
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   const unit = required(input.unit, "spc_unit_required");
   if (characteristic.unit && characteristic.unit !== unit)
@@ -295,6 +331,16 @@ export async function ingestMeasurement(
   const lot = required(input.lot, "spc_lot_required");
   const clientMutationId = required(input.clientMutationId, "spc_mutation_required");
   const measuredAt = asDate(input.measuredAt);
+  if (
+    !(await applicableRevision(
+      db,
+      actor,
+      { id: characteristic.projectId, siteId: characteristic.siteId },
+      characteristic.revisionId,
+      measuredAt,
+    ))
+  )
+    throw new ServiceError("revision_not_applicable", 409);
   const source = input.source ?? "manual";
   if (!SOURCES.includes(source)) throw new ServiceError("spc_invalid_source", 400);
   await verifyPlanLink(db, actor, characteristic, input);
@@ -310,6 +356,7 @@ export async function ingestMeasurement(
     .limit(1);
   if (existing) {
     const same =
+      existing.projectId === characteristic.projectId &&
       existing.characteristicId === input.characteristicId &&
       existing.instrumentId === input.instrumentId &&
       existing.value === value &&
@@ -323,6 +370,7 @@ export async function ingestMeasurement(
     instrumentId: input.instrumentId,
     characteristicId: input.characteristicId,
     at: measuredAt,
+    projectId: characteristic.projectId,
   });
   if (!assessment.allowed) throw new ServiceError("spc_instrument_invalid", 409);
   const id = randomUUID();
@@ -376,11 +424,163 @@ export async function ingestMeasurement(
           ),
         )
         .limit(1);
-      if (row) return { id: row.id, duplicate: true };
+      if (
+        row &&
+        row.projectId === characteristic.projectId &&
+        row.characteristicId === input.characteristicId &&
+        row.instrumentId === input.instrumentId &&
+        row.lot === lot &&
+        row.value === value &&
+        row.unit === unit &&
+        row.measuredAt.getTime() === measuredAt.getTime()
+      )
+        return { id: row.id, duplicate: true };
+      throw new ServiceError("spc_idempotency_conflict", 409);
     }
     throw error;
   }
   return { id, duplicate: false };
+}
+
+export async function ingestAttributeSubgroup(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    characteristicId: string;
+    instrumentId: string;
+    countKind: "nonconforming" | "nonconformities";
+    count: number;
+    sampleSize: number;
+    lot: string;
+    clientMutationId: string;
+    measuredAt: string | Date;
+  },
+) {
+  const characteristic = await accessibleCharacteristic(
+    db,
+    actor,
+    input.characteristicId,
+    "quality:measure",
+  );
+  const siteId = characteristic.siteId;
+  if (!siteId) throw new ServiceError("spc_site_mismatch", 400);
+  const { count, sampleSize, countKind } = input;
+  const measuredAt = asDate(input.measuredAt);
+  const lot = required(input.lot, "spc_lot_required");
+  const clientMutationId = required(input.clientMutationId, "spc_mutation_required");
+  if (
+    !["nonconforming", "nonconformities"].includes(countKind) ||
+    !Number.isInteger(count) ||
+    count < 0 ||
+    count > 2147483647 ||
+    !Number.isInteger(sampleSize) ||
+    sampleSize < 1 ||
+    sampleSize > 2147483647 ||
+    (countKind === "nonconforming" && count > sampleSize) ||
+    lot.length > 120 ||
+    clientMutationId.length > 120
+  )
+    throw new ServiceError("spc_invalid_attribute_subgroup", 400);
+  const match = and(
+    eq(spcAttributeSubgroups.tenantId, actor.tenantId),
+    eq(spcAttributeSubgroups.clientMutationId, clientMutationId),
+  );
+  const data = {
+    characteristicId: characteristic.id,
+    siteId,
+    projectId: characteristic.projectId,
+    instrumentId: input.instrumentId,
+    countKind,
+    count,
+    sampleSize,
+    lot,
+    clientMutationId,
+    measuredAt,
+  };
+  function existingResult(row: typeof spcAttributeSubgroups.$inferSelect) {
+    if (
+      row.characteristicId !== data.characteristicId ||
+      row.instrumentId !== data.instrumentId ||
+      row.countKind !== countKind ||
+      row.count !== count ||
+      row.sampleSize !== sampleSize ||
+      row.lot !== lot ||
+      row.measuredAt.getTime() !== measuredAt.getTime()
+    )
+      throw new ServiceError("spc_idempotency_conflict", 409);
+    return { id: row.id, duplicate: true };
+  }
+  const [existing] = await db.select().from(spcAttributeSubgroups).where(match);
+  if (existing) return existingResult(existing);
+  const id = randomUUID();
+  return db.transaction(async (tx) => {
+    const assessment = await assessInstrumentForSpc(tx, actor, {
+      instrumentId: data.instrumentId,
+      characteristicId: data.characteristicId,
+      at: measuredAt,
+    });
+    if (!assessment.allowed) throw new ServiceError("spc_instrument_invalid", 409);
+    const [written] = await tx
+      .insert(spcAttributeSubgroups)
+      .values({ ...data, id, tenantId: actor.tenantId, recordedByUserId: actor.userId })
+      .onConflictDoNothing({
+        target: [spcAttributeSubgroups.tenantId, spcAttributeSubgroups.clientMutationId],
+      })
+      .returning({ id: spcAttributeSubgroups.id });
+    if (!written) {
+      const [concurrent] = await tx.select().from(spcAttributeSubgroups).where(match);
+      if (!concurrent) throw new ServiceError("spc_idempotency_conflict", 409);
+      return existingResult(concurrent);
+    }
+    await recordAudit(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "spc.attribute_subgroup.recorded",
+      entityType: "spc_attribute_subgroup",
+      entityId: id,
+      metadata: {
+        ...data,
+        measuredAt: measuredAt.toISOString(),
+        derogationId: assessment.derogationId,
+      },
+    });
+    return { id, duplicate: false };
+  });
+}
+
+export async function listAttributeSubgroups(
+  db: DbExecutor,
+  actor: Actor,
+  input: {
+    characteristicId: string;
+    instrumentId?: string;
+    countKind?: typeof spcAttributeSubgroups.$inferSelect.countKind;
+    from?: string | Date;
+    to?: string | Date;
+    limit?: number;
+  },
+) {
+  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
+  return db
+    .select()
+    .from(spcAttributeSubgroups)
+    .where(
+      and(
+        eq(spcAttributeSubgroups.tenantId, actor.tenantId),
+        eq(spcAttributeSubgroups.projectId, characteristic.projectId),
+        eq(spcAttributeSubgroups.characteristicId, input.characteristicId),
+        input.instrumentId ? eq(spcAttributeSubgroups.instrumentId, input.instrumentId) : undefined,
+        input.countKind ? eq(spcAttributeSubgroups.countKind, input.countKind) : undefined,
+        input.from ? gte(spcAttributeSubgroups.measuredAt, asDate(input.from)) : undefined,
+        input.to ? lte(spcAttributeSubgroups.measuredAt, asDate(input.to)) : undefined,
+      ),
+    )
+    .orderBy(
+      asc(spcAttributeSubgroups.measuredAt),
+      asc(spcAttributeSubgroups.recordedAt),
+      asc(spcAttributeSubgroups.id),
+    )
+    .limit(measurementLimit(input.limit));
 }
 
 export async function listMeasurements(
@@ -394,14 +594,14 @@ export async function listMeasurements(
     limit?: number;
   },
 ) {
-  assertPermission(actor, "quality:read");
-  await accessibleCharacteristic(db, actor, input.characteristicId);
+  const scope = await accessibleCharacteristic(db, actor, input.characteristicId);
   const conditions = [
+    eq(spcMeasurements.projectId, scope.projectId),
     eq(spcMeasurements.tenantId, actor.tenantId),
     eq(spcMeasurements.characteristicId, input.characteristicId),
   ];
   if (input.instrumentId) {
-    await accessibleInstrument(db, actor, input.instrumentId);
+    await accessibleInstrument(db, actor, input.instrumentId, input.characteristicId);
     conditions.push(eq(spcMeasurements.instrumentId, input.instrumentId));
   }
   if (input.from) conditions.push(gte(spcMeasurements.measuredAt, asDate(input.from)));
@@ -426,11 +626,23 @@ export async function evaluateChart(
     limit?: number;
     subgroupSize?: number;
     createAlerts?: boolean;
+    ownerId?: string;
   },
 ) {
-  assertPermission(actor, "quality:read");
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
+  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId, true);
+  if (
+    input.ownerId &&
+    !(await alertCandidates(db, actor, characteristic.projectId)).some(
+      (p) => p.id === input.ownerId,
+    )
+  )
+    throw new ServiceError("forbidden", 403);
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+  );
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   const [ruleSet] = await db
     .select()
@@ -438,17 +650,53 @@ export async function evaluateChart(
     .where(and(eq(spcRuleSets.tenantId, actor.tenantId), eq(spcRuleSets.id, input.ruleSetId)))
     .limit(1);
   if (!ruleSet) throw new ServiceError("spc_rule_set_not_found", 404);
-  const rows = await loadMeasurements(db, actor, {
+  await checkRule(db, actor, ruleSet.requirementId, characteristic.revisionId);
+  const attributeKind = isAttributeChartKind(ruleSet.chartKind) ? ruleSet.chartKind : null;
+  const bounds = {
+    projectId: characteristic.projectId,
     characteristicId: input.characteristicId,
     instrumentId: input.instrumentId,
     from: input.from ? asDate(input.from) : undefined,
     to: input.to ? asDate(input.to) : undefined,
     limit: input.limit,
-  });
-  if (rows.length < 2) throw new ServiceError("spc_insufficient_measurements", 400);
-  let chart: ReturnType<typeof calculateXbarR> | ReturnType<typeof calculateIndividuals>;
-  if (ruleSet.chartKind === "xbar_r") {
-    const subgroupSize = input.subgroupSize;
+  };
+  const rows = attributeKind ? [] : await loadMeasurements(db, actor, bounds);
+  const counts = attributeKind
+    ? await listAttributeSubgroups(db, actor, {
+        ...bounds,
+        countKind: attributeCountKind(attributeKind),
+      })
+    : [];
+  const rawRows = attributeKind ? counts : rows;
+  if (rawRows.length < 2) throw new ServiceError("spc_insufficient_measurements", 400);
+  let chart:
+    | ReturnType<typeof calculateXbarR>
+    | ReturnType<typeof calculateXbarS>
+    | ReturnType<typeof calculateIndividuals>
+    | ReturnType<typeof calculateAttributeChart>;
+  let subgroupSize = input.subgroupSize;
+  if (attributeKind) {
+    if (subgroupSize !== undefined) throw new ServiceError("spc_invalid_attribute_subgroup", 400);
+    try {
+      chart = calculateAttributeChart({
+        kind: attributeKind,
+        subgroups: counts,
+        sigmaMultiplier: ruleSet.constants.sigmaMultiplier ?? 0,
+      });
+    } catch {
+      throw new ServiceError("spc_invalid_attribute_subgroup", 400);
+    }
+  } else if (ruleSet.chartKind !== "individuals") {
+    let sConstants: XbarSConstants | undefined;
+    if (ruleSet.chartKind === "xbar_s") {
+      if (
+        !validXbarSConstants(ruleSet.constants) ||
+        (subgroupSize !== undefined && subgroupSize !== ruleSet.constants.subgroupSize)
+      )
+        throw new ServiceError("spc_invalid_subgroup", 400);
+      sConstants = ruleSet.constants;
+      subgroupSize = sConstants.subgroupSize;
+    }
     if (!subgroupSize || !Number.isInteger(subgroupSize) || subgroupSize < 2)
       throw new ServiceError("spc_invalid_subgroup", 400);
     if (rows.length < subgroupSize * 2)
@@ -457,10 +705,9 @@ export async function evaluateChart(
     for (let index = 0; index + subgroupSize <= rows.length; index += subgroupSize)
       subgroups.push(rows.slice(index, index + subgroupSize).map((row) => row.value));
     try {
-      chart = calculateXbarR({
-        subgroups,
-        constants: ruleSet.constants as XbarRConstants,
-      });
+      chart = sConstants
+        ? calculateXbarS({ subgroups, constants: sConstants })
+        : calculateXbarR({ subgroups, constants: ruleSet.constants as XbarRConstants });
     } catch {
       throw new ServiceError("spc_invalid_chart", 400);
     }
@@ -474,16 +721,61 @@ export async function evaluateChart(
       throw new ServiceError("spc_invalid_chart", 400);
     }
   }
-  let evaluation: ReturnType<typeof evaluateSpcRules>;
+  type ChartSignal = ReturnType<typeof evaluateSpcRules>["signals"][number] & {
+    component: "primary" | "dispersion";
+  };
+  let signals: ChartSignal[];
   try {
-    evaluation = evaluateSpcRules({
-      values: chart.points.map((point) => point.value),
-      centerline: chart.centerline,
-      sigma: chart.sigma,
-      ucl: chart.ucl,
-      lcl: chart.lcl,
-      rules: ruleSet.rules as SpcRule[],
-    });
+    const evaluation =
+      "pooledRate" in chart
+        ? evaluateSpcRules({
+            values: chart.points.map((point) => point.standardized),
+            centerline: 0,
+            sigma: 1,
+            ucl: chart.constants.sigmaMultiplier,
+            lcl: -chart.constants.sigmaMultiplier,
+            rules: ruleSet.rules,
+          })
+        : evaluateSpcRules({
+            values: chart.points.map((point) => point.value),
+            centerline: chart.centerline,
+            sigma: chart.method === "xbar_s" ? chart.meanSigma : chart.sigma,
+            ucl: chart.ucl,
+            lcl: chart.lcl,
+            rules: ruleSet.rules as SpcRule[],
+          });
+    signals = evaluation.signals.map((signal) => ({ ...signal, component: "primary" }));
+    if ("secondary" in chart) {
+      const points = chart.points.flatMap((point) => {
+        const value =
+          "range" in point
+            ? point.range
+            : "standardDeviation" in point
+              ? point.standardDeviation
+              : point.movingRange;
+        return value == null ? [] : [{ index: point.index, value }];
+      });
+      const { ucl, lcl, centerline } = chart.secondary;
+      if (points.length && ucl != null && lcl != null) {
+        const secondary = evaluateSpcRules({
+          values: points.map((point) => point.value),
+          centerline,
+          sigma: 0,
+          ucl,
+          lcl,
+          rules: ruleSet.rules.filter((rule) => rule.kind === "beyond_limits"),
+        });
+        signals.push(
+          ...secondary.signals.map(
+            (signal): ChartSignal => ({
+              ...signal,
+              indices: signal.indices.flatMap((index) => points[index]?.index ?? []),
+              component: "dispersion",
+            }),
+          ),
+        );
+      }
+    }
   } catch {
     throw new ServiceError("spc_invalid_rules", 400);
   }
@@ -499,24 +791,33 @@ export async function evaluateChart(
       chartKind: ruleSet.chartKind,
       inputs: {
         measurementIds: rows.map((row) => row.id),
+        ...(attributeKind ? { attributeSubgroupIds: counts.map((row) => row.id) } : {}),
         from: input.from ? asDate(input.from).toISOString() : null,
         to: input.to ? asDate(input.to).toISOString() : null,
-        subgroupSize: input.subgroupSize ?? null,
+        subgroupSize: subgroupSize ?? null,
       },
-      result: { chart, signals: evaluation.signals },
+      result: { chart, signals },
       ruleValidated: ruleSet.validated,
       createdByUserId: actor.userId,
     });
     if (input.createAlerts !== false) {
-      for (const signal of evaluation.signals) {
-        const signalKey = `${signal.ruleId}:${signal.indices
-          .map((index) => rows[index]?.id ?? `i${index}`)
-          .join(",")}`;
+      for (const signal of signals) {
+        const groupSize =
+          chart.method === "xbar_s" || chart.method === "xbar_r" ? (subgroupSize ?? 1) : 1;
+        const ids = signal.indices.flatMap((index) => {
+          if (chart.method === "individuals" && signal.component === "dispersion") {
+            return rawRows.slice(Math.max(0, index - 1), index + 1).map((row) => row.id);
+          }
+          return rawRows.slice(index * groupSize, (index + 1) * groupSize).map((row) => row.id);
+        });
+        const suffix = signal.component === "dispersion" ? ":dispersion" : "";
+        const signalKey = `${signal.ruleId}:${ids.join(",")}${suffix}`;
         const alertId = randomUUID();
         const inserted = await tx
           .insert(spcAlerts)
           .values({
             id: alertId,
+            ownerId: input.ownerId,
             tenantId: actor.tenantId,
             evaluationId: id,
             characteristicId: input.characteristicId,
@@ -539,6 +840,7 @@ export async function evaluateChart(
               characteristicId: input.characteristicId,
               instrumentId: input.instrumentId,
               ruleKind: signal.kind,
+              component: signal.component,
               signalKey,
             },
             status: "pending",
@@ -557,16 +859,26 @@ export async function evaluateChart(
         instrumentId: input.instrumentId,
         ruleSetId: ruleSet.id,
         ruleVersion: ruleSet.version,
+        requirementId: ruleSet.requirementId,
+        classificationIds: ruleSet.classificationIds,
         ruleValidated: ruleSet.validated,
-        signalCount: evaluation.signals.length,
+        signalCount: signals.length,
         alertCount: alerts.length,
+        ownerId: input.ownerId ?? null,
       },
     });
   });
+  if (input.ownerId && alerts.length)
+    await deliverAlerts(
+      db,
+      actor,
+      alerts.map((a) => a.id),
+      input.ownerId,
+    );
   return {
     id,
     chart,
-    signals: evaluation.signals,
+    signals,
     alerts,
     ruleValidated: ruleSet.validated,
   };
@@ -577,6 +889,7 @@ export async function recordCapabilityStudy(
   actor: Actor,
   input: {
     characteristicId: string;
+    projectId?: string;
     instrumentId: string;
     ruleSetId?: string;
     from?: string | Date;
@@ -587,19 +900,33 @@ export async function recordCapabilityStudy(
     d2: number;
   },
 ) {
-  assertPermission(actor, "quality:write");
-  const characteristic = await accessibleCharacteristic(db, actor, input.characteristicId);
-  const instrument = await accessibleInstrument(db, actor, input.instrumentId);
+  const characteristic = await accessibleCharacteristic(
+    db,
+    actor,
+    input.characteristicId,
+    "quality:capability",
+    input.projectId,
+  );
+  const instrument = await accessibleInstrument(
+    db,
+    actor,
+    input.instrumentId,
+    input.characteristicId,
+    false,
+    characteristic.projectId,
+  );
   if (instrument.siteId !== characteristic.siteId) throw new ServiceError("spc_site_mismatch", 400);
   if (input.ruleSetId) {
     const [ruleSet] = await db
-      .select({ id: spcRuleSets.id })
+      .select({ id: spcRuleSets.id, requirementId: spcRuleSets.requirementId })
       .from(spcRuleSets)
       .where(and(eq(spcRuleSets.tenantId, actor.tenantId), eq(spcRuleSets.id, input.ruleSetId)))
       .limit(1);
     if (!ruleSet) throw new ServiceError("spc_rule_set_not_found", 404);
+    await checkRule(db, actor, ruleSet.requirementId, characteristic.revisionId);
   }
   const rows = await loadMeasurements(db, actor, {
+    projectId: characteristic.projectId,
     characteristicId: input.characteristicId,
     instrumentId: input.instrumentId,
     from: input.from ? asDate(input.from) : undefined,
@@ -630,6 +957,7 @@ export async function recordCapabilityStudy(
   const id = randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(spcCapabilityStudies).values({
+      projectId: characteristic.projectId,
       id,
       tenantId: actor.tenantId,
       characteristicId: input.characteristicId,
@@ -641,7 +969,7 @@ export async function recordCapabilityStudy(
         upperSpec: input.upperSpec ?? characteristic.upperLimit ?? null,
         d2,
       },
-      result: { capability: result, normality },
+      result: { capability: result, normality, histogram: calculateHistogram(values) },
       createdByUserId: actor.userId,
     });
     await recordAudit(tx, {
@@ -651,6 +979,8 @@ export async function recordCapabilityStudy(
       entityType: "spc_capability_study",
       entityId: id,
       metadata: {
+        projectId: characteristic.projectId,
+        ruleSetId: input.ruleSetId ?? null,
         characteristicId: input.characteristicId,
         instrumentId: input.instrumentId,
         sampleSize: result.sampleSize,
@@ -665,11 +995,30 @@ export async function listAlerts(
   actor: Actor,
   input?: { status?: "open" | "closed"; characteristicId?: string },
 ) {
-  assertPermission(actor, "quality:read");
   const conditions = [eq(spcAlerts.tenantId, actor.tenantId)];
   if (input?.characteristicId) {
     await accessibleCharacteristic(db, actor, input.characteristicId);
     conditions.push(eq(spcAlerts.characteristicId, input.characteristicId));
+  } else {
+    const projectIds = (await listApqpProjects(db, actor, "quality:read")).map(({ id }) => id);
+    if (!projectIds.length) return [];
+    const visibleCharacteristics = db
+      .select({ id: characteristics.id })
+      .from(characteristics)
+      .innerJoin(
+        productRevisions,
+        and(
+          eq(productRevisions.id, characteristics.productRevisionId),
+          eq(productRevisions.tenantId, actor.tenantId),
+        ),
+      )
+      .where(
+        and(
+          eq(characteristics.tenantId, actor.tenantId),
+          inArray(productRevisions.projectId, projectIds),
+        ),
+      );
+    conditions.push(inArray(spcAlerts.characteristicId, visibleCharacteristics));
   }
   if (input?.status) conditions.push(eq(spcAlerts.status, input.status));
   return db
@@ -680,7 +1029,6 @@ export async function listAlerts(
 }
 
 export async function listReactionSteps(db: DbExecutor, actor: Actor, alertId: string) {
-  assertPermission(actor, "quality:read");
   const [alert] = await db
     .select()
     .from(spcAlerts)
@@ -702,19 +1050,39 @@ export async function addReactionStep(
   actor: Actor,
   input: { alertId: string; kind: ReactionKind; notes: string },
 ) {
-  assertPermission(actor, "quality:write");
   if (!REACTIONS.includes(input.kind)) throw new ServiceError("spc_invalid_reaction", 400);
-  const [alert] = await db
-    .select()
-    .from(spcAlerts)
-    .where(and(eq(spcAlerts.tenantId, actor.tenantId), eq(spcAlerts.id, input.alertId)))
-    .limit(1);
-  if (!alert) throw new ServiceError("spc_alert_not_found", 404);
-  if (alert.status === "closed") throw new ServiceError("spc_alert_closed", 409);
-  await accessibleCharacteristic(db, actor, alert.characteristicId);
   const notes = required(input.notes, "spc_reaction_notes_required");
   const id = randomUUID();
   await db.transaction(async (tx) => {
+    const [alert] = await tx
+      .select()
+      .from(spcAlerts)
+      .where(and(eq(spcAlerts.tenantId, actor.tenantId), eq(spcAlerts.id, input.alertId)))
+      .for("update");
+    if (!alert) throw new ServiceError("spc_alert_not_found", 404);
+    await accessibleCharacteristic(tx, actor, alert.characteristicId, true);
+    if (alert.status === "closed") throw new ServiceError("spc_alert_closed", 409);
+    if (input.kind === "closure") {
+      const [previous] = await tx
+        .select({ kind: spcReactionSteps.kind })
+        .from(spcReactionSteps)
+        .where(
+          and(
+            eq(spcReactionSteps.tenantId, actor.tenantId),
+            eq(spcReactionSteps.alertId, alert.id),
+            inArray(spcReactionSteps.kind, [
+              "containment",
+              "investigation",
+              "corrective",
+              "verification",
+            ]),
+          ),
+        )
+        .orderBy(desc(spcReactionSteps.createdAt), desc(spcReactionSteps.id))
+        .limit(1);
+      if (previous?.kind !== "verification")
+        throw new ServiceError("spc_reaction_verification_required", 409);
+    }
     await tx.insert(spcReactionSteps).values({
       id,
       tenantId: actor.tenantId,
@@ -727,7 +1095,7 @@ export async function addReactionStep(
       await tx
         .update(spcAlerts)
         .set({ status: "closed", closedAt: new Date(), closedByUserId: actor.userId })
-        .where(eq(spcAlerts.id, alert.id));
+        .where(and(eq(spcAlerts.id, alert.id), eq(spcAlerts.tenantId, actor.tenantId)));
     await recordAudit(tx, {
       tenantId: actor.tenantId,
       actorUserId: actor.userId,
@@ -738,4 +1106,146 @@ export async function addReactionStep(
     });
   });
   return { id, closed: input.kind === "closure" };
+}
+
+export async function alertCandidates(db: DbExecutor, actor: Actor, projectId: string) {
+  const project = await assertProjectModulePermission(db, actor, projectId, "quality:write");
+  const people = await db
+    .select({
+      id: users.id,
+      name: users.displayName,
+      role: memberships.role,
+      siteId: memberships.siteId,
+    })
+    .from(projectTeamMembers)
+    .innerJoin(
+      memberships,
+      and(
+        eq(memberships.id, projectTeamMembers.membershipId),
+        eq(memberships.tenantId, actor.tenantId),
+      ),
+    )
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(
+      and(
+        eq(projectTeamMembers.tenantId, actor.tenantId),
+        eq(projectTeamMembers.projectId, project.id),
+        eq(memberships.status, "active"),
+        eq(memberships.scopeEnabled, true),
+        eq(memberships.industrialAccess, true),
+        eq(users.isActive, true),
+        eq(users.platformAdmin, false),
+      ),
+    );
+  const result = new Map<string, { id: string; name: string }>();
+  for (const p of people) {
+    if (p.siteId && p.siteId !== project.siteId) continue;
+    try {
+      await assertProjectModulePermission(
+        db,
+        { userId: p.id, tenantId: actor.tenantId, role: p.role, siteId: p.siteId },
+        projectId,
+        "quality:write",
+      );
+      result.set(p.id, { id: p.id, name: p.name });
+    } catch (e) {
+      if (!(e instanceof ServiceError && [403, 404].includes(e.status))) throw e;
+    }
+  }
+  return [...result.values()];
+}
+
+export async function deliverAlerts(db: DbExecutor, actor: Actor, ids: string[], ownerId: string) {
+  const lease = randomUUID();
+  const jobs = await db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(spcAlerts)
+      .where(and(eq(spcAlerts.tenantId, actor.tenantId), inArray(spcAlerts.id, ids)))
+      .orderBy(asc(spcAlerts.id))
+      .for("update");
+    const first = rows[0];
+    if (
+      !first ||
+      rows.length !== ids.length ||
+      rows.some((r) => r.characteristicId !== first.characteristicId || r.status !== "open")
+    )
+      throw new ServiceError("spc_alert_closed", 409);
+    const { projectId } = await accessibleCharacteristic(tx, actor, first.characteristicId, true);
+    if (!(await alertCandidates(tx, actor, projectId)).some((p) => p.id === ownerId))
+      throw new ServiceError("forbidden", 403);
+    const jobs = [];
+    for (const alert of rows) {
+      const [job] = await tx
+        .update(spcNotificationOutbox)
+        .set({
+          recipientId: ownerId,
+          lease,
+          leaseUntil: new Date(Date.now() + 120000),
+          attempts: sql`${spcNotificationOutbox.attempts}+1`,
+          status: "pending",
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(spcNotificationOutbox.tenantId, actor.tenantId),
+            eq(spcNotificationOutbox.alertId, alert.id),
+            or(
+              isNull(spcNotificationOutbox.lease),
+              lt(spcNotificationOutbox.leaseUntil, new Date()),
+            ),
+            or(
+              isNull(spcNotificationOutbox.recipientId),
+              sql`${spcNotificationOutbox.recipientId} <> ${ownerId}`,
+              inArray(spcNotificationOutbox.status, ["pending", "failed"]),
+            ),
+          ),
+        )
+        .returning({ id: spcNotificationOutbox.id });
+      if (!job) continue;
+      jobs.push(job.id);
+      await tx
+        .update(spcAlerts)
+        .set({ ownerId })
+        .where(and(eq(spcAlerts.id, alert.id), eq(spcAlerts.tenantId, actor.tenantId)));
+      await recordAudit(tx, {
+        tenantId: actor.tenantId,
+        actorUserId: actor.userId,
+        action: "spc.alert.assigned",
+        entityType: "spc_alert",
+        entityId: alert.id,
+        metadata: { ownerId, previous: alert.ownerId, projectId },
+      });
+    }
+    return jobs;
+  });
+  if (!jobs.length) return "unchanged";
+  const [user] = await db
+    .select({ email: users.email, locale: users.locale })
+    .from(users)
+    .where(and(eq(users.id, ownerId), eq(users.isActive, true)));
+  const { sendGovernanceMail } = await import("./governance-mail");
+  const result = user
+    ? await sendGovernanceMail({
+        kind: "spc_alert",
+        to: user.email,
+        locale: user.locale === "en" ? "en" : "fr",
+      })
+    : "failed";
+  await db
+    .update(spcNotificationOutbox)
+    .set({
+      status: result === "failed" ? "failed" : "delivered",
+      lease: null,
+      leaseUntil: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(spcNotificationOutbox.tenantId, actor.tenantId),
+        eq(spcNotificationOutbox.lease, lease),
+        inArray(spcNotificationOutbox.id, jobs),
+      ),
+    );
+  return result;
 }

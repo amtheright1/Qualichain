@@ -1,11 +1,23 @@
+import { productRevisions, products, users } from "@qualichain/db/schema";
 import { hasPermission } from "@qualichain/domain";
+import { and, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 import { createTranslator, getLocale, type MessageKey } from "@/lib/i18n";
+import { industrialLabels } from "@/lib/industrial-reference-labels";
+import { refQuery, scopeKey } from "@/lib/reference-workspace";
+import {
+  getIndustrialRevisionContext,
+  listVisibleRevisionContexts,
+} from "@/server/industrial-reference";
 import { getProductRevisionWorkflow } from "@/server/product-revision-workflow";
+import { listCharacteristics, listProductRevisions } from "@/server/reference-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
+import { ReferenceBreadcrumb } from "../../industrial-ui";
+import { IndustrialUsage, ScopedSpecifications } from "./industrial-usage";
 import {
   ReviewRevisionForms,
   SubmitRevisionForm,
@@ -24,15 +36,24 @@ const STATUS_TONES: Record<string, string> = {
 
 export default async function ProductRevisionWorkflowPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const context = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
+  const tr = industrialLabels(locale);
   const { id } = await params;
-
-  if (!hasPermission(context.actor.role, "reference:read")) {
+  const query = await searchParams;
+  if (!UUID_PATTERN.test(id)) notFound();
+  const contexts = await listVisibleRevisionContexts(context.db, context.actor, id);
+  const contextId = refQuery(query.context);
+  const legacy =
+    context.actor.industrialAccess !== false && actorHasPermission(context.actor, "reference:read");
+  if (contextId && !contexts.some((entry) => entry.id === contextId)) notFound();
+  if (!legacy && !contexts.length) {
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -41,14 +62,74 @@ export default async function ProductRevisionWorkflowPage({
       />
     );
   }
-  if (!UUID_PATTERN.test(id)) {
-    notFound();
+  const revision =
+    legacy && !contextId ? await getProductRevisionWorkflow(context.db, context.actor, id) : null;
+  if (!revision && contexts.length > 0) {
+    const selected = contexts.find((entry) => entry.id === contextId) ?? contexts[0];
+    if (!selected) notFound();
+    const data = await getIndustrialRevisionContext(context.db, context.actor, selected.id);
+    const scope = `?scope=${scopeKey(selected)}`;
+    return (
+      <>
+        <ReferenceBreadcrumb
+          locale={locale}
+          items={[
+            { label: tr("articles"), href: `/reference/articles${scope}` },
+            {
+              label: data.revision.code,
+              href: `/reference/articles/${selected.productId}${scope}`,
+            },
+            { label: data.revision.revision },
+          ]}
+        />
+        <PageHeader
+          title={`${data.revision.designation} · ${data.revision.revision}`}
+          subtitle={`${selected.siteName} · ${selected.projectName ?? tr("siteScope")}`}
+        />
+        <div className="stack">
+          <Badge>{t(`reference.status.${data.revision.status}` as MessageKey)}</Badge>
+          {data.revision.label && <p>{data.revision.label}</p>}
+          <ScopedSpecifications locale={locale} data={data} />
+          <IndustrialUsage
+            db={context.db}
+            actor={context.actor}
+            revisionId={id}
+            locale={locale}
+            selected={data}
+            contexts={contexts}
+          />
+        </div>
+      </>
+    );
   }
-
-  const revision = await getProductRevisionWorkflow(context.db, context.actor, id);
   if (!revision) {
     notFound();
   }
+  const [[metadata], revisions, specs] = await Promise.all([
+    context.db
+      .select({
+        previousId: productRevisions.previousRevisionId,
+        reason: productRevisions.changeReason,
+        created: productRevisions.createdAt,
+        author: users.displayName,
+        articleStatus: products.status,
+      })
+      .from(productRevisions)
+      .innerJoin(
+        products,
+        and(
+          eq(products.tenantId, productRevisions.tenantId),
+          eq(products.id, productRevisions.productId),
+        ),
+      )
+      .leftJoin(users, eq(users.id, productRevisions.createdBy))
+      .where(
+        and(eq(productRevisions.tenantId, context.actor.tenantId), eq(productRevisions.id, id)),
+      ),
+    listProductRevisions(context.db, context.actor, { productId: revision.productId }),
+    listCharacteristics(context.db, context.actor, { productRevisionId: id }),
+  ]);
+  const prior = revisions.find((item) => item.id === metadata?.previousId);
 
   const latestSubmission = [...revision.events]
     .reverse()
@@ -68,16 +149,25 @@ export default async function ProductRevisionWorkflowPage({
 
   return (
     <>
+      <ReferenceBreadcrumb
+        locale={locale}
+        items={[
+          { label: tr("articles"), href: "/reference/articles" },
+          { label: revision.productCode, href: `/reference/articles/${revision.productId}` },
+          { label: revision.revision },
+        ]}
+      />
       <PageHeader
         eyebrow={`${revision.productCode} · ${revision.revision}`}
         title={t("workflow.title")}
         subtitle={revision.label ?? t("workflow.subtitle")}
         actions={
-          <Link className="btn btn-secondary" href="/reference">
+          <Link className="btn btn-secondary" href={`/reference/articles/${revision.productId}`}>
             {t("workflow.back")}
           </Link>
         }
       />
+      {query.saved && <Alert tone="success">{tr("saved")}</Alert>}
 
       <div className="workflow-summary">
         <div>
@@ -97,9 +187,69 @@ export default async function ProductRevisionWorkflowPage({
           </Badge>
         </div>
         <div>
-          <span className="muted">{t("common.site")}</span>
+          <span className="muted">
+            {locale === "fr" ? "Site du rattachement historique" : "Site of the legacy assignment"}
+          </span>
           <strong>{revision.siteName ?? "—"}</strong>
         </div>
+      </div>
+      <div className="stack">
+        {metadata && (
+          <Card title={t("common.revision")}>
+            <dl className="detail-list">
+              <div>
+                <dt>{tr("author")}</dt>
+                <dd>
+                  {metadata.author ?? "—"} · {formatDateTime(locale, metadata.created)}
+                </dd>
+              </div>
+              {prior && (
+                <div>
+                  <dt>{tr("priorRevision")}</dt>
+                  <dd>
+                    <Link className="link" href={`/reference/revisions/${prior.id}`}>
+                      {prior.revision}
+                    </Link>
+                  </dd>
+                </div>
+              )}
+              {metadata.reason && (
+                <div>
+                  <dt>{tr("reason")}</dt>
+                  <dd>{metadata.reason}</dd>
+                </div>
+              )}
+            </dl>
+          </Card>
+        )}
+        <Card title={tr("specifications")}>
+          {specs.length ? (
+            <ul className="reference-list">
+              {specs.map((spec) => (
+                <li key={spec.id}>
+                  <Link className="link" href={`/reference/characteristics/${spec.id}`}>
+                    {spec.code} · {spec.name} · V{spec.specificationVersion}
+                  </Link>{" "}
+                  {spec.classCode} · {tr(spec.nature)} ·{" "}
+                  {spec.acceptanceCriterion ??
+                    `${spec.nominalValue ?? "—"} [${spec.lowerLimit ?? "—"} – ${spec.upperLimit ?? "—"}] ${spec.unit ?? ""}`}
+                  {" · "}
+                  {spec.linkCount} {tr("operations").toLowerCase()}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState title={tr("noRows")} />
+          )}
+        </Card>
+        <IndustrialUsage
+          db={context.db}
+          actor={context.actor}
+          revisionId={id}
+          locale={locale}
+          contexts={contexts}
+          archived={metadata?.articleStatus === "archived"}
+        />
       </div>
 
       <div className="split workflow-layout">

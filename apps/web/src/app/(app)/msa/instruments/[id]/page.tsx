@@ -1,12 +1,4 @@
-import {
-  characteristics,
-  msaCalibrations,
-  msaDerogations,
-  msaRuleSets,
-  msaStudies,
-  productRevisions,
-  projects,
-} from "@qualichain/db/schema";
+import { msaCalibrations, msaDerogations, msaRuleSets, msaStudies } from "@qualichain/db/schema";
 import { hasPermission } from "@qualichain/domain";
 import { and, desc, eq } from "drizzle-orm";
 import Link from "next/link";
@@ -15,7 +7,9 @@ import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/comp
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
 import { assessInstrumentForSpc, listInstruments } from "@/server/msa-services";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
+import { listAccessibleCharacteristics } from "@/server/spc-ui";
 import { MsaForm } from "../../msa-form";
 
 const STATUS_TONES: Record<string, string> = {
@@ -37,7 +31,7 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale(),
     t = createTranslator(locale);
-  if (!hasPermission(actor.role, "msa:read"))
+  if (!actorHasPermission(actor, "msa:read"))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -48,7 +42,7 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
   const now = new Date();
   const instrument = (await listInstruments(db, actor, now)).find((row) => row.id === id);
   if (!instrument) notFound();
-  const [calibrations, studies, derogations, rules, canonical, baseAssessment] = await Promise.all([
+  const [calibrations, rawStudies, derogations, rules, baseAssessment] = await Promise.all([
     db
       .select()
       .from(msaCalibrations)
@@ -73,26 +67,19 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
       .from(msaRuleSets)
       .where(eq(msaRuleSets.tenantId, actor.tenantId))
       .orderBy(desc(msaRuleSets.version), desc(msaRuleSets.createdAt)),
-    db
-      .select({
-        id: characteristics.id,
-        code: characteristics.code,
-        name: characteristics.name,
-        unit: characteristics.unit,
-      })
-      .from(characteristics)
-      .innerJoin(productRevisions, eq(characteristics.productRevisionId, productRevisions.id))
-      .innerJoin(projects, eq(productRevisions.projectId, projects.id))
-      .where(
-        and(
-          eq(characteristics.tenantId, actor.tenantId),
-          eq(productRevisions.tenantId, actor.tenantId),
-          eq(projects.tenantId, actor.tenantId),
-          eq(projects.siteId, instrument.siteId),
-        ),
-      ),
     assessInstrumentForSpc(db, actor, { instrumentId: id, at: now }),
   ]);
+  const canonical = (await listAccessibleCharacteristics(db, actor, "msa:read")).filter(
+    (c) => c.siteId === instrument.siteId,
+  );
+  const studies = rawStudies.filter(
+    ({ study }) =>
+      !study.characteristicId ||
+      canonical.some(
+        (c) =>
+          c.id === study.characteristicId && (!study.projectId || c.projectId === study.projectId),
+      ),
+  );
   const studiedCharacteristics = [
     ...new Set(
       studies
@@ -222,7 +209,8 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
         ) : (
           <EmptyState title={t("msa.noCalibration")} body={t("msa.noCalibrationHelp")} />
         )}
-        {manage ? (
+        {manage ||
+        (instrument.status === "active" && actorHasPermission(actor, "msa:calibrate")) ? (
           <MsaForm
             kind="calibration"
             locale={locale}
@@ -293,7 +281,11 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
                           : `%R&R ${shown(percentRr, 2)} · ndc ${shown(ndc)}`;
                   return (
                     <tr key={study.id}>
-                      <td>{translateDynamic(locale, `msa.kind.${study.kind}`)}</td>
+                      <td>
+                        <Link href={`/msa/studies/${study.id}`}>
+                          {translateDynamic(locale, `msa.kind.${study.kind}`)}
+                        </Link>
+                      </td>
                       <td>{characteristicLabel(study.characteristicId)}</td>
                       <td>
                         {rule.code} · v{rule.version}
@@ -453,7 +445,8 @@ export default async function MsaInstrumentPage({ params }: { params: Promise<{ 
             <p>{t("msa.noDerogationPolicy")}</p>
           )
         ) : null}
-        {manage ? (
+        {manage ||
+        (instrument.status === "active" && actorHasPermission(actor, "msa:equipment")) ? (
           <MsaForm
             kind="withdraw"
             locale={locale}

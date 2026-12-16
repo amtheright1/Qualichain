@@ -10,7 +10,7 @@ export type BomCsvRow = {
 
 export const MAX_BOM_ROWS = 1000;
 
-function parseCsvLine(line: string): string[] {
+export function parseCsvLine(line: string, delimiter = ","): string[] {
   const cells: string[] = [];
   let current = "";
   let quoted = false;
@@ -33,7 +33,7 @@ function parseCsvLine(line: string): string[] {
       quoted = true;
       continue;
     }
-    if (char === ",") {
+    if (char === delimiter) {
       cells.push(current);
       current = "";
       continue;

@@ -14,6 +14,7 @@ import {
   fmeaWorkflowEvents,
 } from "@qualichain/db/schema";
 import { and, desc, eq } from "drizzle-orm";
+import { assertProjectModulePermission } from "./apqp-services";
 import { listFmeas } from "./fmea-services";
 import {
   type Actor,
@@ -48,10 +49,11 @@ export async function transitionFmea(
   if (!input.comment.trim()) throw new ServiceError("fmea_comment_required", 400);
   if (input.action === "approved" && !input.confirmed)
     throw new ServiceError("workflow_approval_confirmation_required", 400);
-  if (input.action === "submitted") assertPermission(actor, "fmea:manage");
-  else if (actor.role !== "quality_engineer") throw new ServiceError("forbidden", 403);
+  if (input.action !== "submitted" && actor.role !== "quality_engineer")
+    throw new ServiceError("forbidden", 403);
   await db.transaction(async (tx) => {
     const fmea = await accessibleFmea(tx, actor, input.fmeaId);
+    await assertProjectModulePermission(tx, actor, fmea.projectId, "fmea:manage", true);
     const from =
       input.action === "submitted"
         ? fmea.status === "draft" || fmea.status === "in_progress"
@@ -250,12 +252,14 @@ async function cloneFmea(
     projectId: source.projectId,
     parentFmeaId: parentId,
     productRevisionId: source.productRevisionId,
+    routingVersionId: source.routingVersionId,
     version,
     code: `${source.code}-V${version}`,
     name: source.name,
     description: source.description,
     type: source.type,
     ratingProfileId: source.ratingProfileId,
+    processFamily: source.processFamily,
     createdByUserId: actor.userId,
     status: "draft",
   });

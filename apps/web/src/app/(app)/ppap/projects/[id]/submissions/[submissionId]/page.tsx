@@ -1,10 +1,13 @@
 import { hasPermission } from "@qualichain/domain";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ToolReferences } from "@/components/tool-references";
 import { AccessDenied, Alert, Badge, Card, PageHeader, StatCard } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { translateDynamic } from "@/lib/i18n/dictionaries";
-import { getPpapSubmission } from "@/server/ppap-services";
+import { canUseProjectModule } from "@/server/apqp-services";
+import { clientInvitations } from "@/server/ppap-external";
+import { getPpapSubmission, listPpapManualAttachments } from "@/server/ppap-services";
 import { requireRequestContext } from "@/server/session";
 import { type PpapField, PpapForm } from "../../../../ppap-form";
 
@@ -17,7 +20,7 @@ export default async function PpapSubmissionPage({
   const { db, actor } = await requireRequestContext();
   const locale = await getLocale();
   const t = createTranslator(locale);
-  if (!hasPermission(actor.role, "ppap:read"))
+  if (!(await canUseProjectModule(db, actor, projectId, "ppap:read")))
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -30,7 +33,13 @@ export default async function PpapSubmissionPage({
   if (!submission || submission.submission.projectId !== projectId) notFound();
 
   const canSign = hasPermission(actor.role, "ppap:sign");
-  const canManage = hasPermission(actor.role, "ppap:manage");
+  const canManage = await canUseProjectModule(db, actor, projectId, "ppap:manage");
+  const external =
+    submission.submission.status === "psw_signed" &&
+    (await canUseProjectModule(db, actor, projectId, "ppap:share"));
+  const clients = external ? await clientInvitations(db, actor, submissionId) : [];
+  const fr = locale === "fr";
+  const reason: PpapField = { name: "reason", label: fr ? "Motif" : "Reason", required: true };
   const elementLabel = (code: string, fallback: string) => {
     const key = `ppap.element.${code}`;
     const translated = translateDynamic(locale, key);
@@ -53,6 +62,10 @@ export default async function PpapSubmissionPage({
     (item) => item.required && item.status === "rejected",
   );
 
+  const manualItems = submission.items.filter((item) => item.sourceKind === "manual");
+  const canSetManual =
+    canManage && submission.submission.status !== "psw_signed" && manualItems.length > 0;
+  const manualFiles = canSetManual ? await listPpapManualAttachments(db, actor, submissionId) : [];
   const fields: PpapField[] = [
     {
       name: "statement",
@@ -93,10 +106,93 @@ export default async function PpapSubmissionPage({
           </Link>
         }
       />
+      <ToolReferences
+        module="ppap"
+        binding={submission.profile}
+        projectId={projectId}
+        revisionId={submission.submission.productRevisionId}
+      />
+      {external && (
+        <Card title={fr ? "Partage externe nominatif" : "Named external access"}>
+          <p>
+            {fr
+              ? "Le destinataire reçoit un code à usage unique donnant accès à l’archive complète, pièces incluses, pendant une heure après connexion. La révocation empêche tout nouvel accès."
+              : "A single-use code grants one hour of access to the complete archive including attachments. Revoking access prevents further downloads."}
+          </p>
+          <PpapForm
+            kind="external"
+            locale={locale}
+            label={fr ? "Inviter le client" : "Invite customer"}
+            hidden={{ projectId, submissionId }}
+            fields={[
+              { name: "email", label: "E-mail", required: true },
+              {
+                name: "days",
+                type: "number",
+                label: fr ? "Validité en jours (1–30)" : "Validity in days (1–30)",
+                min: 1,
+                required: true,
+              },
+              reason,
+            ]}
+          />
+          {clients.map((c) => (
+            <section key={c.id}>
+              <p>
+                {c.recipient} · {c.expiresAt.toISOString()} ·{" "}
+                {c.decision ? t(`ppap.external.${c.decision}` as Parameters<typeof t>[0]) : "—"} ·{" "}
+                {c.comment} {c.decidedAt?.toISOString()}
+              </p>
+              {c.revokedAt ? (
+                fr ? (
+                  "Révoqué"
+                ) : (
+                  "Revoked"
+                )
+              ) : c.expiresAt.getTime() <= Date.now() ? (
+                fr ? (
+                  "Expiré"
+                ) : (
+                  "Expired"
+                )
+              ) : (
+                <PpapForm
+                  kind="revoke"
+                  label={fr ? "Révoquer" : "Revoke"}
+                  locale={locale}
+                  hidden={{ submissionId, projectId, id: c.id }}
+                  fields={[reason]}
+                />
+              )}
+            </section>
+          ))}
+        </Card>
+      )}
       <Alert tone="warning" title={t("ppap.demoTitle")}>
-        {t("ppap.demoNotice")}
+        {t("ppap.demoNotice")}{" "}
+        {locale === "fr"
+          ? "Admissibilité industrielle non évaluée."
+          : "Industrial admissibility not assessed."}
       </Alert>
       <div className="inline-actions">
+        {submission.psw && submission.submission.status === "psw_signed" && (
+          <>
+            <a href={`/api/ppap/dossiers/${submissionId}?format=zip`} className="btn btn-secondary">
+              {locale === "fr"
+                ? "Télécharger le dossier et ses pièces"
+                : "Download dossier and attachments"}
+            </a>
+            <a href={`/api/ppap/dossiers/${submissionId}?format=pdf`} className="btn btn-secondary">
+              {locale === "fr" ? "Télécharger le dossier en PDF" : "Download dossier as PDF"}
+            </a>
+            <a
+              href={`/api/ppap/dossiers/${submissionId}?format=xlsx`}
+              className="btn btn-secondary"
+            >
+              {locale === "fr" ? "Télécharger le dossier en Excel" : "Download dossier as Excel"}
+            </a>
+          </>
+        )}
         <Link
           href={`/ppap/projects/${projectId}/submissions/${submissionId}/fai`}
           className="btn btn-secondary"
@@ -177,6 +273,44 @@ export default async function PpapSubmissionPage({
         </div>
       </Card>
       <Card title={t("ppap.elements")} description={t("ppap.elementsHelp")}>
+        {canSetManual && (
+          <details className="stack">
+            <summary>{t("ppap.manualEvidence")}</summary>
+            <p className="muted">{t("ppap.manualHelp")}</p>
+            <PpapForm
+              kind="manual_attachment"
+              locale={locale}
+              label={t("ppap.manualSave")}
+              hidden={{ projectId, submissionId }}
+              fields={[
+                {
+                  name: "itemId",
+                  label: t("ppap.elementLabel"),
+                  type: "select",
+                  required: true,
+                  options: manualItems.map((item) => ({
+                    id: item.id,
+                    label: elementLabel(item.requirementCode, item.requirementLabel),
+                  })),
+                },
+                {
+                  name: "attachmentId",
+                  label: t("ppap.manualEvidence"),
+                  type: "select",
+                  required: true,
+                  options: [
+                    ...manualFiles.map((file) => ({
+                      id: file.id,
+                      label: `${file.name} / V${file.version}`,
+                    })),
+                    { id: "remove", label: t("ppap.manualRemove") },
+                  ],
+                },
+                { name: "reason", label: t("ppap.manualReason"), type: "textarea", required: true },
+              ]}
+            />
+          </details>
+        )}
         <div className="table-wrap">
           <table className="table">
             <thead>

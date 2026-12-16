@@ -1,22 +1,24 @@
+import { sites } from "@qualichain/db/schema";
 import { hasPermission } from "@qualichain/domain";
-import { AccessDenied, Alert, Badge, Card, EmptyState, PageHeader } from "@/components/ui";
-import { formatDate } from "@/lib/format";
+import { and, asc, eq, ilike, or } from "drizzle-orm";
+import { SiteEditor } from "@/components/governance-editors";
+import { Field, SelectField } from "@/components/governance-fields";
+import { AccessDenied, Card, EmptyState, PageHeader } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
-import { listSites } from "@/server/services";
+import { listSiteManagers, readOrganization } from "@/server/organization-governance";
+import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
-import { SiteForm } from "./site-form";
 
 export default async function SitesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ created?: string }>;
+  searchParams: Promise<{ q?: string; status?: string }>;
 }) {
   const context = await requireRequestContext();
-  const locale = await getLocale();
+  const [locale, query] = await Promise.all([getLocale(), searchParams]);
+  const fr = locale === "fr";
   const t = createTranslator(locale);
-  const params = await searchParams;
-
-  if (!hasPermission(context.actor.role, "site:read")) {
+  if (!actorHasPermission(context.actor, "site:read")) {
     return (
       <AccessDenied
         title={t("common.forbiddenTitle")}
@@ -25,75 +27,102 @@ export default async function SitesPage({
       />
     );
   }
-
-  const siteList = await listSites(context.db, context.actor);
-  const canCreate = hasPermission(context.actor.role, "site:create");
-
+  const editable = hasPermission(context.actor.role, "site:create") && !context.actor.siteId;
+  const q = typeof query.q === "string" ? query.q.slice(0, 120).trim() : "";
+  const status =
+    query.status === "active" || query.status === "inactive" || query.status === "archived"
+      ? query.status
+      : null;
+  const labels = fr
+    ? { active: "Actif", inactive: "Inactif", archived: "Archivé" }
+    : { active: "Active", inactive: "Inactive", archived: "Archived" };
+  const [rows, org, managers] = await Promise.all([
+    context.db
+      .select()
+      .from(sites)
+      .where(
+        and(
+          eq(sites.tenantId, context.actor.tenantId),
+          ...(context.actor.siteId ? [eq(sites.id, context.actor.siteId)] : []),
+          ...(status ? [eq(sites.status, status)] : []),
+          ...(q ? [or(ilike(sites.name, `%${q}%`), ilike(sites.code, `%${q}%`))] : []),
+        ),
+      )
+      .orderBy(asc(sites.code)),
+    readOrganization(context.db, context.actor),
+    editable ? listSiteManagers(context.db, context.actor) : Promise.resolve([]),
+  ]);
   return (
-    <>
-      <PageHeader
-        eyebrow={t("nav.group.workspace")}
-        title={t("sites.title")}
-        subtitle={t("sites.subtitle")}
-        actions={
-          canCreate ? (
-            <a className="btn btn-primary" href="#new-site">
-              {t("sites.new")}
-            </a>
-          ) : undefined
-        }
-      />
-
-      {params.created ? <Alert tone="success">{t("sites.created")}</Alert> : null}
-
-      <div className={canCreate ? "split" : ""}>
-        <Card
-          title={t("sites.list")}
-          actions={<Badge tone="tone-slate">{t("sites.count", { count: siteList.length })}</Badge>}
-        >
-          {siteList.length === 0 ? (
-            <EmptyState title={t("sites.empty")} />
+    <div className="stack">
+      <PageHeader title={fr ? "Sites industriels" : "Industrial sites"} subtitle={org.name} />
+      <Card title={fr ? "Rechercher un site" : "Find a site"}>
+        <form action="/sites" className="governance-filters">
+          <Field
+            name="q"
+            type="search"
+            label={fr ? "Nom ou code" : "Name or code"}
+            defaultValue={q}
+            maxLength={120}
+          />
+          <SelectField
+            name="status"
+            label={fr ? "Statut" : "Status"}
+            defaultValue={status ?? ""}
+            choices={[["", fr ? "Tous" : "All"], ...Object.entries(labels)]}
+          />
+          <button type="submit" className="btn btn-secondary">
+            {fr ? "Filtrer" : "Filter"}
+          </button>
+        </form>
+      </Card>
+      {editable ? (
+        <details className="governance-detail">
+          <summary>{fr ? "Ajouter un site" : "Add site"}</summary>
+          <SiteEditor
+            locale={locale}
+            defaults={org.profile}
+            managers={managers.filter(({ siteId }) => siteId === null)}
+          />
+        </details>
+      ) : null}
+      {rows.map((site) => (
+        <details key={site.id} className="governance-detail">
+          <summary>
+            <strong>
+              {site.code} · {site.name}
+            </strong>{" "}
+            <span>{labels[site.status]}</span>
+          </summary>
+          <p>
+            {[
+              site.profile.city,
+              site.profile.country,
+              managers.find(({ id }) => id === site.profile.managerUserId)?.name ??
+                site.profile.manager,
+              site.profile.timeZone,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {editable ? (
+            <SiteEditor
+              key={`${site.id}-${site.status}`}
+              locale={locale}
+              site={site}
+              defaults={org.profile}
+              managers={managers.filter(({ siteId }) => siteId === null || siteId === site.id)}
+            />
           ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t("common.code")}</th>
-                    <th>{t("common.name")}</th>
-                    <th>{t("sites.owner")}</th>
-                    <th>{t("common.createdAt")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {siteList.map((site) => (
-                    <tr key={site.id}>
-                      <td>
-                        <span className="code-pill">{site.code}</span>
-                      </td>
-                      <td>
-                        <strong>{site.name}</strong>
-                      </td>
-                      <td className="muted">{context.membership.tenantName}</td>
-                      <td className="muted">{formatDate(locale, site.createdAt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <p>{[site.profile.address, site.profile.description].filter(Boolean).join(" · ")}</p>
           )}
-        </Card>
-
-        {canCreate ? (
-          <Card
-            id="new-site"
-            title={t("sites.form.title")}
-            description={t("sites.form.subtitle")}
-            className="sticky-card"
-          >
-            <SiteForm locale={locale} />
-          </Card>
-        ) : null}
-      </div>
-    </>
+        </details>
+      ))}
+      {!rows.length ? (
+        <EmptyState
+          title={fr ? "Aucun site" : "No sites"}
+          body={fr ? "Aucun site ne correspond à la recherche." : "No sites match the search."}
+        />
+      ) : null}
+    </div>
   );
 }
