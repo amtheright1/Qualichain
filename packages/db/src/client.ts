@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "./migrate";
 import * as schema from "./schema";
@@ -10,11 +11,11 @@ function createDb(client: PGlite) {
   return drizzle(client, { schema });
 }
 
-export type Database = ReturnType<typeof createDb>;
+export type Database = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 export type DatabaseHandle = {
   db: Database;
-  client: PGlite;
+  client: Pick<PGlite, "close">;
 };
 
 const globalForDb = globalThis as typeof globalThis & {
@@ -41,6 +42,12 @@ function findWorkspaceRoot(start: string): string {
 }
 
 async function initialize(): Promise<DatabaseHandle> {
+  if (process.env.QUALICHAIN_DB === "postgres") {
+    const { connectPostgres } = await import("./postgres");
+    return connectPostgres();
+  }
+  if (process.env.QUALICHAIN_DB && process.env.QUALICHAIN_DB !== "pglite")
+    throw Error("Invalid database provider");
   const configuredDir = process.env.PGLITE_DATA_DIR ?? ".data/pglite";
   const workspaceRoot = findWorkspaceRoot(process.cwd());
   const dataDir = path.isAbsolute(configuredDir)
@@ -57,7 +64,10 @@ async function initialize(): Promise<DatabaseHandle> {
 
 export function getDatabase(): Promise<DatabaseHandle> {
   if (!globalForDb.__qualichainDb) {
-    globalForDb.__qualichainDb = initialize();
+    globalForDb.__qualichainDb = initialize().catch((error: unknown) => {
+      globalForDb.__qualichainDb = undefined;
+      throw error;
+    });
   }
   return globalForDb.__qualichainDb;
 }

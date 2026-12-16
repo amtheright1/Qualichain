@@ -1,7 +1,11 @@
 import { access, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PGlite } from "@electric-sql/pglite";
+
+interface MigrationConnection {
+  exec(sql: string): Promise<unknown>;
+  query(sql: string, params?: string[]): Promise<{ rows: { name: string }[] }>;
+}
 
 async function exists(candidate: string): Promise<boolean> {
   try {
@@ -31,7 +35,10 @@ async function findMigrationsDir(): Promise<string> {
   throw new Error(`Migrations directory not found. Tried: ${candidates.join(", ")}`);
 }
 
-export async function migrate(client: PGlite, options: { through?: string } = {}): Promise<void> {
+export async function migrate(
+  client: MigrationConnection,
+  options: { through?: string } = {},
+): Promise<void> {
   await client.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       name text PRIMARY KEY,
@@ -47,7 +54,7 @@ export async function migrate(client: PGlite, options: { through?: string } = {}
     throw new Error(`Unknown migration boundary: ${options.through}`);
   }
 
-  const appliedResult = await client.query<{ name: string }>("SELECT name FROM schema_migrations");
+  const appliedResult = await client.query("SELECT name FROM schema_migrations");
   const applied = new Set(appliedResult.rows.map((row) => row.name));
 
   for (const file of files) {

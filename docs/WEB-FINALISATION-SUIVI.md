@@ -41,3 +41,11 @@ Migration additive 0056 pour familles et emplacements. Renommage audité des fam
 Contrôles · Edge développement, NEXA TEST avec alias +, vérification et attente, activation plateforme, deux sites, rôle organisationnel, invitation acceptée, un client et trois fournisseurs, création article. Aucune erreur React observée. Catalogue, gammes, import, PDS et restauration historique réussis sur bases isolées. Après incident V8 en threads, reprise réussie en processus séparé à un worker. TypeScript web réussi.
 
 Reprise · Recréer la démonstration autonome et rejouer les parcours en production. Contrôler la diffusion publique des chemins locaux et traiter les prérequis hébergeur.
+
+## PostgreSQL et pièces privées · 0057
+
+Opt-in QUALICHAIN_DB=postgres, TLS vérifié, migrations avec verrou de session et table privée pour les octets. Les deux workspaces utilisent la même résolution de Drizzle. Démo PostgreSQL sur une base dédiée vide nommée qualichain_nexa. Le mode local NEXA reste forcé sur PGlite.
+
+Contrôles · PostgreSQL 17.12 local en TLS, 58 migrations, génération de deux organisations fictives, 13 comptes, 4 projets dont un témoin isolé et 4 fichiers privés. TypeScript sur sept workspaces et 12 tests ciblés réussis, dont restauration à 0057. Mise en ligne non effectuée.
+
+Reprise · Vérifier le build et Edge sur les deux moteurs, finir les contrôles UI, la documentation et la publication sans chemin personnel.

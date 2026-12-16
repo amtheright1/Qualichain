@@ -12,7 +12,7 @@ const fresh=process.argv.includes("--reset")||!existsSync(active);
 const name=fresh?"nexa-video-"+randomBytes(6).toString("hex"):readFileSync(active,"utf8").trim();
 if(!/^nexa-video-[a-f0-9]{12}$/.test(name))throw Error("Nom de démo invalide.");
 const dir=join(data,name);
-const env={...process.env,MAIL_PROVIDER:"local",MAIL_LOCAL_DIR:join(dir,"mail"),PGLITE_DATA_DIR:join(dir,"pglite"),ATTACHMENT_STORAGE_DIR:join(dir,"fichiers"),NEXT_ISOLATED_BUILD:"nexa",APP_PUBLIC_URL:"http://localhost:3130",DATABASE_URL:"",NEXT_TELEMETRY_DISABLED:"1"};
+const env={...process.env,QUALICHAIN_DB:"pglite",MAIL_PROVIDER:"local",MAIL_LOCAL_DIR:join(dir,"mail"),PGLITE_DATA_DIR:join(dir,"pglite"),ATTACHMENT_STORAGE_DIR:join(dir,"fichiers"),NEXT_ISOLATED_BUILD:"nexa",APP_PUBLIC_URL:"http://localhost:3130",DATABASE_URL:"",NEXT_TELEMETRY_DISABLED:"1"};
 delete env.NODE_ENV;
 function run(args,cwd=root){
  const p=spawnSync(process.execPath,args,{cwd,env,stdio:"inherit"});

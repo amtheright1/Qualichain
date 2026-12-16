@@ -209,10 +209,10 @@ describe("industrial reference upgrade from the 879c244 schema", () => {
       expect(
         (
           await restored.query(
-            "SELECT name FROM schema_migrations WHERE name IN ('0054_customer_rules.sql','0055_project_evidence.sql')",
+            "SELECT name FROM schema_migrations WHERE name IN ('0054_customer_rules.sql','0055_project_evidence.sql','0056_reference_directory.sql','0057_private_attachment_bytes.sql')",
           )
         ).rows,
-      ).toHaveLength(2);
+      ).toHaveLength(4);
       expect(await legacyEvidence(restored)).toEqual({
         ...snapshot,
         fmea_document: {

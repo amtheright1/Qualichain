@@ -843,23 +843,20 @@ describe("industrial reference foundations on a fresh database", () => {
     form.set("productId", initial.id);
     form.set("expectedUpdatedAt", initial.updatedAt.toISOString());
     form.set("name", "  ");
-    vi.mocked(requireRequestContext).mockResolvedValue({ db, actor: org.admin } as Awaited<
-      ReturnType<typeof requireRequestContext>
-    >);
+    vi.mocked(requireRequestContext, { partial: true }).mockResolvedValue({ db, actor: org.admin });
     expect(await industrialAction("edit", {}, form)).toMatchObject({
       fieldErrors: { name: expect.any(String) },
     });
     form.set("name", "Faisceau modifié");
-    vi.mocked(requireRequestContext).mockResolvedValue({ db, actor: org.member } as Awaited<
-      ReturnType<typeof requireRequestContext>
-    >);
+    vi.mocked(requireRequestContext, { partial: true }).mockResolvedValue({
+      db,
+      actor: org.member,
+    });
     expect(await industrialAction("edit", {}, form)).toEqual({ error: "forbidden" });
     expect(await industrialAction("archive", {}, form)).toMatchObject({ error: "invalid_input" });
     form.set("reason", "Essai");
     expect(await industrialAction("archive", {}, form)).toEqual({ error: "forbidden" });
-    vi.mocked(requireRequestContext).mockResolvedValue({ db, actor: org.admin } as Awaited<
-      ReturnType<typeof requireRequestContext>
-    >);
+    vi.mocked(requireRequestContext, { partial: true }).mockResolvedValue({ db, actor: org.admin });
     expect(await industrialAction("edit", {}, form)).toEqual({ success: "saved" });
     expect(await industrialAction("edit", {}, form)).toEqual({
       error: "industrial_article_conflict",

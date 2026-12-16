@@ -11,6 +11,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -3295,3 +3296,13 @@ export const externalArchive = pgTable("external_archive", {
   digest: text("digest").notNull(),
   content: text("content").notNull(),
 });
+
+export const privateAttachmentBytes = pgTable(
+  "private_attachment_bytes",
+  {
+    tenantId: uuid("tenant_id").notNull(),
+    storageKey: text("storage_key").notNull(),
+    contentBase64: text("content_base64").notNull(),
+  },
+  (row) => [primaryKey({ columns: [row.tenantId, row.storageKey] })],
+);

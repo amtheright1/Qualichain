@@ -2,6 +2,9 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { getDatabase } from "@qualichain/db";
+import { privateAttachmentBytes } from "@qualichain/db/schema";
+import { and, eq } from "drizzle-orm";
 import { ServiceError } from "./services";
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -108,6 +111,13 @@ export function validateAttachmentSignature(extension: string, buffer: Buffer): 
   }
 }
 
+function storageFilter(tenantId: string, key: string) {
+  return and(
+    eq(privateAttachmentBytes.tenantId, tenantId),
+    eq(privateAttachmentBytes.storageKey, key),
+  );
+}
+
 export async function saveAttachmentBytes(
   tenantId: string,
   attachmentId: string,
@@ -117,6 +127,13 @@ export async function saveAttachmentBytes(
     throw new ServiceError("attachment_size_invalid", 400);
   }
   const storageKey = `${tenantId}/${attachmentId}`;
+  if (process.env.QUALICHAIN_DB === "postgres") {
+    const { db } = await getDatabase();
+    await db
+      .insert(privateAttachmentBytes)
+      .values({ tenantId, storageKey, contentBase64: buffer.toString("base64") });
+    return { storageKey, sha256: createHash("sha256").update(buffer).digest("hex") };
+  }
   const target = path.resolve(attachmentStorageRoot(), storageKey);
   const root = attachmentStorageRoot();
   if (!target.startsWith(root + path.sep)) {
@@ -131,6 +148,15 @@ export async function readAttachmentBytes(tenantId: string, storageKey: string):
   if (!storageKey.startsWith(`${tenantId}/`) || storageKey.includes("..")) {
     throw new ServiceError("attachment_storage_invalid", 500);
   }
+  if (process.env.QUALICHAIN_DB === "postgres") {
+    const { db } = await getDatabase();
+    const [blob] = await db
+      .select()
+      .from(privateAttachmentBytes)
+      .where(storageFilter(tenantId, storageKey));
+    if (!blob) throw new ServiceError("attachment_not_found", 404);
+    return Buffer.from(blob.contentBase64, "base64");
+  }
   const root = attachmentStorageRoot();
   const target = path.resolve(root, storageKey);
   if (!target.startsWith(root + path.sep)) {
@@ -141,6 +167,11 @@ export async function readAttachmentBytes(tenantId: string, storageKey: string):
 
 export async function removeAttachmentBytes(tenantId: string, storageKey: string): Promise<void> {
   try {
+    if (process.env.QUALICHAIN_DB === "postgres") {
+      const { db } = await getDatabase();
+      await db.delete(privateAttachmentBytes).where(storageFilter(tenantId, storageKey));
+      return;
+    }
     const root = attachmentStorageRoot();
     const target = path.resolve(root, storageKey);
     if (storageKey.startsWith(`${tenantId}/`) && target.startsWith(root + path.sep)) {

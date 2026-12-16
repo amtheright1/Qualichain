@@ -64,7 +64,18 @@ import { createProductionRecipeChain } from "./chantier-02-08-parcours";
 import { addProcess, addVideoRecords, createVideoTemplate, drawHarness } from "./nexa-video";
 
 const name = process.argv[2] ?? "mega-02-recette";
-const video = process.argv[3] === "--nexa-video";
+const hosted = process.argv[3] === "--nexa-postgres";
+if (hosted) {
+  let dedicated = false;
+  try {
+    dedicated = new URL(process.env.DATABASE_URL ?? "").pathname === "/qualichain_nexa";
+  } catch {
+    /* Never output connection details. */
+  }
+  if (!dedicated || process.env.QUALICHAIN_DB !== "postgres")
+    throw Error("Une base PostgreSQL de démonstration dédiée qualichain_nexa est obligatoire.");
+}
+const video = hosted || process.argv[3] === "--nexa-video";
 const productionFixture = video || process.argv[3] === "--production-fixture";
 if (video && !/^nexa-video-[0-9a-f]{12}$/.test(name)) throw Error("Utilisez le lanceur NEXA.");
 const tag = video ? "NX" : "MEGA";
@@ -94,11 +105,12 @@ async function recipe() {
   await mkdir(path.join(root, ".data"), { recursive: true });
   // Creation is exclusive. Neither the working database nor a previous recipe can be overwritten.
   await mkdir(local);
+  if (!hosted) process.env.QUALICHAIN_DB = "pglite";
   process.env.PGLITE_DATA_DIR = path.join(local, "pglite");
   process.env.ATTACHMENT_STORAGE_DIR = path.join(local, "fichiers");
   process.env.MAIL_PROVIDER = "local";
   process.env.MAIL_LOCAL_DIR = path.join(local, "mail");
-  if (productionFixture) {
+  if (productionFixture && !hosted) {
     await writeFile(
       path.join(local, "recette.env"),
       [
@@ -115,6 +127,13 @@ async function recipe() {
     );
   }
   const { db } = await getDatabase();
+  if (
+    hosted &&
+    ((await db.select({ id: tenants.id }).from(tenants).limit(1)).length ||
+      (await db.select({ id: users.id }).from(users).limit(1)).length)
+  ) {
+    throw new ServiceError("demo_requires_empty_database", 409);
+  }
   const main = randomUUID(),
     other = randomUUID(),
     kenitra = randomUUID(),
