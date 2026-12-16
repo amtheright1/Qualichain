@@ -61,12 +61,16 @@ import {
 } from "../src/server/reference-services";
 import { type Actor, ServiceError } from "../src/server/services";
 import { createProductionRecipeChain } from "./chantier-02-08-parcours";
+import { addProcess, addVideoRecords, createVideoTemplate, drawHarness } from "./nexa-video";
 
 const name = process.argv[2] ?? "mega-02-recette";
-const productionFixture = process.argv[3] === "--production-fixture";
-if (!/^mega-02-[a-z0-9-]{2,36}$/.test(name))
+const video = process.argv[3] === "--nexa-video";
+const productionFixture = video || process.argv[3] === "--production-fixture";
+if (video && !/^nexa-video-[0-9a-f]{12}$/.test(name)) throw Error("Utilisez le lanceur NEXA.");
+const tag = video ? "NX" : "MEGA";
+if (!video && !/^mega-02-[a-z0-9-]{2,36}$/.test(name))
   throw new Error("Utilisez un nom de recette commençant par mega-02-.");
-if (productionFixture && !name.startsWith("mega-02-prod-"))
+if (!video && productionFixture && !name.startsWith("mega-02-prod-"))
   throw new Error("La recette du build requiert un nom commençant par mega-02-prod-.");
 const root = process.cwd();
 if (
@@ -77,6 +81,7 @@ if (
 }
 const local = path.join(root, ".data", name);
 const scopes: Permission[] = [
+  "reference:read",
   "reference:define",
   "reference:history",
   "reference:context_read",
@@ -102,7 +107,7 @@ async function recipe() {
         `ATTACHMENT_STORAGE_DIR=.data/${name}/fichiers`,
         `MAIL_LOCAL_DIR=.data/${name}/mail`,
         "MAIL_PROVIDER=local",
-        "APP_PUBLIC_URL=http://localhost:3122",
+        video ? "APP_PUBLIC_URL=http://localhost:3130" : "APP_PUBLIC_URL=http://localhost:3122",
         "NEXT_ISOLATED_BUILD=1",
         "",
       ].join("\n"),
@@ -122,12 +127,16 @@ async function recipe() {
   const passwords: Record<string, string> = {};
   await db.transaction(async (tx) => {
     await tx.insert(tenants).values([
-      { id: main, name: "MEGA INDUSTRIES", slug: "mega-industries" },
+      {
+        id: main,
+        name: video ? "NEXA Cable Systems" : "MEGA INDUSTRIES",
+        slug: video ? "nexa-cable-systems" : "mega-industries",
+      },
       { id: other, name: "ATLAS INDUSTRIES FICTIF", slug: "atlas-fictif" },
     ]);
     await tx.insert(sites).values([
-      { id: kenitra, tenantId: main, code: "MEGA-KEN", name: "Kénitra" },
-      { id: tanger, tenantId: main, code: "MEGA-TNG", name: "Tanger" },
+      { id: kenitra, tenantId: main, code: `${tag}-KEN`, name: "Kénitra" },
+      { id: tanger, tenantId: main, code: `${tag}-TNG`, name: "Tanger" },
       { id: rival, tenantId: other, code: "ATLAS-01", name: "Site Atlas" },
     ]);
     await tx.insert(tenantRoles).values({
@@ -143,10 +152,16 @@ async function recipe() {
         id: first,
         tenantId: main,
         siteId: kenitra,
-        code: "MEGA-APQ-01",
-        name: "Assemblage faisceau",
+        code: `${tag}-APQ-01`,
+        name: video ? "Faisceau électrique de porte avant" : "Assemblage faisceau",
       },
-      { id: second, tenantId: main, siteId: tanger, code: "MEGA-APQ-02", name: "Pilote intersite" },
+      {
+        id: second,
+        tenantId: main,
+        siteId: tanger,
+        code: `${tag}-APQ-02`,
+        name: video ? "Faisceau électrique de tableau de bord" : "Pilote intersite",
+      },
       { id: foreign, tenantId: other, siteId: rival, code: "ATLAS-APQ-01", name: "Projet isolé" },
     ]);
     async function user(
@@ -159,6 +174,7 @@ async function recipe() {
     ): Promise<Actor> {
       const userId = randomUUID(),
         membershipId = randomUUID();
+      if (video) key = key.replace(/^mega-/, "nexa-");
       const email = `${key}@qualichain.example.test`;
       const password = randomBytes(18).toString("base64url");
       passwords[email] = password;
@@ -168,7 +184,20 @@ async function recipe() {
         displayName,
         passwordHash: await hashPassword(password),
         isDemo: !productionFixture,
-        profile: { jobTitle: displayName },
+        profile: {
+          jobTitle: video
+            ? ((
+                {
+                  "nexa-admin": "Directrice qualité",
+                  "nexa-projet": "Chef de projet",
+                  "nexa-qualite": "Ingénieure qualité",
+                  "nexa-methodes": "Ingénieur méthodes",
+                  "nexa-metrologie": "Technicienne métrologie",
+                  "nexa-operateur": "Opérateur de sertissage",
+                } as Record<string, string>
+              )[key] ?? displayName)
+            : displayName,
+        },
       });
       const permission = tenantId === main && role === "admin_client";
       await tx.insert(memberships).values({
@@ -185,9 +214,17 @@ async function recipe() {
           .values({ id: randomUUID(), tenantId, projectId: team, membershipId });
       return { userId, tenantId, siteId, role, organizationPermissions: permission ? scopes : [] };
     }
-    const admin = await user("mega-admin", "Administration MEGA", "admin_client", main, null);
+    const admin = await user(
+      "mega-admin",
+      video ? "Salma Arif" : "Administration MEGA",
+      "admin_client",
+      main,
+      null,
+    );
     if (productionFixture) {
-      const email = "mega-plateforme@qualichain.example.test";
+      const email = video
+        ? "nexa-plateforme@qualichain.example.test"
+        : "mega-plateforme@qualichain.example.test";
       const password = randomBytes(18).toString("base64url");
       passwords[email] = password;
       await tx.insert(users).values({
@@ -202,7 +239,7 @@ async function recipe() {
     }
     const manager = await user(
       "mega-projet",
-      "Chef de projet Kénitra",
+      video ? "Younes Azmi" : "Chef de projet Kénitra",
       "project_manager",
       main,
       kenitra,
@@ -210,7 +247,7 @@ async function recipe() {
     );
     const quality = await user(
       "mega-qualite",
-      "Ingénierie qualité",
+      video ? "Lina Rami" : "Ingénierie qualité",
       "quality_engineer",
       main,
       null,
@@ -218,14 +255,28 @@ async function recipe() {
     );
     const methods = await user(
       "mega-methodes",
-      "Méthodes de fabrication",
+      video ? "Adam Tazi" : "Méthodes de fabrication",
       "methods",
       main,
       kenitra,
       first,
     );
-    await user("mega-metrologie", "Métrologie Tanger", "methods", main, tanger, second);
-    await user("mega-operateur", "Opérateur Kénitra", "operator", main, kenitra, first);
+    await user(
+      "mega-metrologie",
+      video ? "Imane Belkadi" : "Métrologie Tanger",
+      "methods",
+      main,
+      tanger,
+      second,
+    );
+    await user(
+      "mega-operateur",
+      video ? "Rayan Taha" : "Opérateur Kénitra",
+      "operator",
+      main,
+      kenitra,
+      first,
+    );
     const isolated = await user("atlas-admin", "Administration Atlas", "admin_client", other, null);
     const classId = randomUUID();
     await tx
@@ -233,36 +284,36 @@ async function recipe() {
       .values({ id: classId, tenantId: main, code: "CC", label: "Critique de recette" });
     const customer = await saveIndustrialParty(tx, admin, {
       kind: "customer",
-      code: "MEGA-CLI-01",
+      code: `${tag}-CLI-01`,
       name: "Atlas Mobilité (fictif)",
     });
     await saveIndustrialParty(tx, admin, {
       kind: "customer",
-      code: "MEGA-CLI-02",
+      code: `${tag}-CLI-02`,
       name: "Rif Équipements (fictif)",
     });
     const supplier = await saveIndustrialParty(tx, admin, {
       kind: "supplier",
-      code: "MEGA-FOU-01",
+      code: `${tag}-FOU-01`,
       name: "Nord Connectique (fictif)",
     });
     const cable = await createProduct(tx, admin, {
-      code: "MEGA-CAB",
-      name: "Faisceau de recette",
+      code: `${tag}-CAB`,
+      name: video ? "Faisceau de porte avant gauche" : "Faisceau de recette",
       itemType: "finished",
     });
     const subset = await createProduct(tx, admin, {
-      code: "MEGA-ASS",
+      code: `${tag}-ASS`,
       name: "Connecteur assemblé",
       itemType: "assembly",
     });
     const leaf = await createProduct(tx, admin, {
-      code: "MEGA-CMP",
+      code: `${tag}-CMP`,
       name: "Cosse à sertir",
       itemType: "component",
     });
     await createProduct(tx, isolated, {
-      code: "MEGA-CAB",
+      code: `${tag}-CAB`,
       name: "Article témoin Atlas",
     });
     await linkIndustrialArticleReference(tx, admin, {
@@ -300,7 +351,7 @@ async function recipe() {
     const specification = {
       productRevisionId: a.id,
       classId,
-      code: "MEGA-DIM",
+      code: `${tag}-DIM`,
       name: "Hauteur de sertissage",
       nominalValue: 2,
       specificationMode: "symmetric" as const,
@@ -311,10 +362,12 @@ async function recipe() {
       ? await versionIndustrialCustomerRequirement(tx, admin, {
           customerId: customer.id,
           expectedVersion: 0,
-          code: "MEGA-EXG-01",
-          module: "apqp",
+          code: `${tag}-EXG-01`,
+          module: video ? "general" : "apqp",
           title: "Traçabilité du sertissage",
-          content: "Exigence fictive interne à la recette.",
+          content: video
+            ? "Tracer la hauteur sur le lot pilote, conserver la preuve dimensionnelle."
+            : "Exigence fictive interne à la recette.",
         })
       : null;
     const customerSymbol = productionFixture
@@ -324,7 +377,7 @@ async function recipe() {
       await versionIndustrialCustomerClassification(tx, admin, {
         customerId: customer.id,
         expectedVersion: 0,
-        code: "MEGA-CLASSE",
+        code: `${tag}-CLASSE`,
         classId,
         label: "Sertissage critique fictif",
         symbol: "S-MEGA",
@@ -339,7 +392,7 @@ async function recipe() {
     const visual = await createCharacteristic(tx, admin, {
       productRevisionId: a.id,
       classId,
-      code: "MEGA-VIS",
+      code: `${tag}-VIS`,
       name: "Aspect du sertissage",
       kind: "process",
       specificationMode: "qualitative",
@@ -367,12 +420,21 @@ async function recipe() {
       childBomVersionId: childBom,
     });
     await sealIndustrialBom(tx, admin, { bomId: bom, expectedVersion: 1 });
+    if (video) await addProcess(tx, admin, a.id, kenitra, dimension.id, classId, unitId);
     const pdf = await PDFDocument.create();
-    pdf.addPage([595, 842]).drawText("MEGA INDUSTRIES - Plan de recette fictif", { x: 76, y: 780 });
+    pdf
+      .addPage([595, 842])
+      .drawText(
+        video
+          ? "NEXA Cable Systems     /     NX-CAB     /     REV A"
+          : "MEGA INDUSTRIES - Plan de recette fictif",
+        { x: 76, y: 780 },
+      );
+    if (video) drawHarness(pdf);
     const rotatedPage = pdf.addPage([595, 842]);
     rotatedPage.setCropBox(25, 32, 540, 780);
     rotatedPage.setRotation(degrees(90));
-    rotatedPage.drawText("MEGA - Vue complementaire", { x: 80, y: 750 });
+    rotatedPage.drawText(`${tag} - Vue complementaire`, { x: 80, y: 750 });
     const drawingFile = {
       name: "mega-plan.pdf",
       mimeType: "application/pdf",
@@ -382,7 +444,7 @@ async function recipe() {
       tx,
       admin,
       {
-        code: "MEGA-PLAN",
+        code: `${tag}-PLAN`,
         title: "Plan de recette",
         category: "drawing",
         reason: "Fichier fictif",
@@ -441,13 +503,13 @@ async function recipe() {
     const workshop = await createIndustrialLocation(tx, admin, {
       siteId: kenitra,
       kind: "workshop",
-      code: "MEGA-AT",
+      code: `${tag}-AT`,
       name: "Atelier de câblage",
     });
     const station = await createIndustrialLocation(tx, admin, {
       siteId: kenitra,
       kind: "station",
-      code: "MEGA-ST",
+      code: `${tag}-ST`,
       name: "Poste de sertissage",
       parentId: workshop,
     });
@@ -455,26 +517,26 @@ async function recipe() {
       siteId: kenitra,
       locationId: station,
       kind: "machine",
-      code: "MEGA-MAC",
+      code: `${tag}-MAC`,
       name: "Sertisseuse",
     });
     const tool = await createIndustrialResource(tx, admin, {
       siteId: kenitra,
       locationId: station,
       kind: "tool",
-      code: "MEGA-OUT",
+      code: `${tag}-OUT`,
       name: "Matrice de sertissage",
     });
     const instrument = await createInstrument(tx, admin, {
       siteId: kenitra,
-      code: "MEGA-INS",
-      name: "Micromètre de recette",
+      code: `${tag}-INS`,
+      name: video ? "Micromètre numérique K-04" : "Micromètre de recette",
       unit: "mm",
       resolution: 0.01,
     });
-    await createInstrument(tx, admin, {
+    const instrumentB = await createInstrument(tx, admin, {
       siteId: tanger,
-      code: "MEGA-INS-TNG",
+      code: `${tag}-INS-TNG`,
       name: "Micromètre de Tanger",
       unit: "mm",
       resolution: 0.01,
@@ -483,7 +545,7 @@ async function recipe() {
       siteId: kenitra,
       productId: cable.id,
       productRevisionId: a.id,
-      code: "MEGA-GAM",
+      code: `${tag}-GAM`,
       name: "Gamme de câblage",
       reason: "Démonstration",
     });
@@ -551,7 +613,7 @@ async function recipe() {
       previousRevisionId: a.id,
       changeReason: "Nouvelle tolérance",
     });
-    await createCharacteristic(tx, admin, {
+    const changed = await createCharacteristic(tx, admin, {
       ...specification,
       productRevisionId: b.id,
       previousSpecificationId: dimension.id,
@@ -566,6 +628,7 @@ async function recipe() {
       approverId: quality.userId,
     });
     if (productionFixture) {
+      const templateId = video ? await createVideoTemplate(tx, admin) : undefined;
       const parcours = await createProductionRecipeChain(
         tx,
         { admin, manager, quality },
@@ -577,8 +640,31 @@ async function recipe() {
           specificationId: dimension.id,
           instrumentId: instrument.id,
           workstationId: station,
+          video: templateId
+            ? { templateId, line: "A", requirementId: customerRequirement?.id }
+            : undefined,
         },
       );
+      const extras = templateId
+        ? await addVideoRecords(tx, {
+            main,
+            admin,
+            manager,
+            quality,
+            methods,
+            user,
+            first,
+            second,
+            kenitra,
+            tanger,
+            templateId,
+            classId,
+            unitId,
+            customerId: customer.id,
+            cableId: cable.id,
+            instrumentId: instrumentB.id,
+          })
+        : {};
       const routingDraftId = await createIndustrialRouting(tx, admin, {
         routingId: (await getIndustrialRouting(tx, admin, routingVersionId))?.version.routingId,
         expectedVersion: 1,
@@ -587,7 +673,14 @@ async function recipe() {
       await writeFile(
         path.join(local, "parcours.local.json"),
         JSON.stringify(
-          { ...parcours, routingDraftId, successorRevisionId: b.id, restrictedProjectId: second },
+          {
+            ...extras,
+            ...parcours,
+            changedId: changed.id,
+            routingDraftId,
+            successorRevisionId: b.id,
+            restrictedProjectId: second,
+          },
           null,
           2,
         ),
@@ -595,7 +688,10 @@ async function recipe() {
       );
       await writeFile(
         path.join(local, "specifications-recette.csv"),
-        "articleCode;revision;code;name;classCode;kind;specificationMode;unitCode;lowerLimit;upperLimit\nMEGA-CAB;B;MEGA-EPAIS;Épaisseur du sertissage;CC;process;interval;MM;1.8;2.2\nMEGA-CAB;A;MEGA-VERROU;Révision déjà approuvée;CC;process;interval;MM;1.8;2.2\n",
+        "articleCode;revision;code;name;classCode;kind;specificationMode;unitCode;lowerLimit;upperLimit\nMEGA-CAB;B;MEGA-EPAIS;Épaisseur du sertissage;CC;process;interval;MM;1.8;2.2\nMEGA-CAB;A;MEGA-VERROU;Révision déjà approuvée;CC;process;interval;MM;1.8;2.2\n".replaceAll(
+          "MEGA",
+          tag,
+        ),
         { flag: "wx" },
       );
       await writeFile(
@@ -604,7 +700,9 @@ async function recipe() {
           "articleCode;siteCode;routingCode;routingVersion;rowType;operationCode;name;sequence;workstationCode;cycleSeconds;fromCode;toCode;edgeKind",
           "MEGA-CAB;MEGA-KEN;MEGA-GAM;2;operation;OP-30;Vérifier le lot;30;MEGA-ST;27",
           "MEGA-CAB;MEGA-KEN;MEGA-GAM;2;edge;;;;;;OP-20;OP-30;sequence",
-        ].join("\n"),
+        ]
+          .join("\n")
+          .replaceAll("MEGA", tag),
         { flag: "wx" },
       );
     }
@@ -621,7 +719,7 @@ async function recipe() {
     JSON.stringify(passwords, null, 2),
     { flag: "wx", mode: 0o600 },
   );
-  console.log(`Jeu MEGA créé dans .data/${name}. Accès fictifs dans acces-fixtures.local.json.`);
+  console.log(`Jeu ${tag} créé dans .data/${name}. Accès fictifs dans acces-fixtures.local.json.`);
 }
 
 async function main() {

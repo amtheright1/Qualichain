@@ -11,6 +11,7 @@ import {
   verifyControlPlanLine,
 } from "../src/server/control-plan-services";
 import {
+  addFmeaAction,
   addFmeaCause,
   addFmeaFailureChain,
   addFmeaFailureMode,
@@ -27,6 +28,8 @@ import {
   createPpapProfile,
   createPpapSubmission,
   getPpapSubmission,
+  setPpapManualAttachment,
+  signPpapPsw,
 } from "../src/server/ppap-services";
 import type { Actor, DbExecutor } from "../src/server/services";
 import {
@@ -47,20 +50,23 @@ export async function createProductionRecipeChain(
     specificationId: string;
     instrumentId: string;
     workstationId: string;
+    video?: { line: "A" | "B"; templateId: string; requirementId?: string };
   },
 ) {
   const { admin, manager, quality } = actors;
-  await ensureApqpDemoTemplate(db, admin.tenantId);
+  const video = ids.video;
+  const tag = video ? `NX-${video.line}` : "MEGA";
+  if (!video) await ensureApqpDemoTemplate(db, admin.tenantId);
   const [template] = await listApqpTemplates(db, admin);
   if (!template) throw new Error("Modèle APQP de recette indisponible");
   await initializeProjectFromTemplate(db, admin, {
     projectId: ids.projectId,
-    templateId: template.id,
+    templateId: video?.templateId ?? template.id,
     teamMembershipIds: [],
   });
 
   const rating = await createFmeaRatingProfile(db, admin, {
-    code: "MEGA-RISQUE",
+    code: `${tag}-RISQUE`,
     name: "Cotation fictive",
     version: 1,
     scaleMin: 1,
@@ -69,7 +75,7 @@ export async function createProductionRecipeChain(
     apRules: [],
   });
   const pfmea = await createFmea(db, manager, {
-    code: "MEGA-PFMEA",
+    code: `${tag}-PFMEA`,
     name: "Analyse du sertissage",
     projectId: ids.projectId,
     productRevisionId: ids.revisionId,
@@ -114,6 +120,39 @@ export async function createProductionRecipeChain(
     controlKind: "detection",
     text: "Contrôler au micromètre",
   });
+  if (video) {
+    const extra = await addFmeaFailureChain(db, manager, {
+      ...operation,
+      functionId: func.id,
+      effect: "Perte intermittente de continuité",
+      severity: 7,
+    });
+    const defect = await addFmeaFailureMode(db, manager, {
+      ...operation,
+      chainId: extra.id,
+      text: "Brins coupés au dénudage",
+    });
+    const fault = await addFmeaCause(db, manager, {
+      ...operation,
+      modeId: defect.id,
+      text: "Dérive du réglage des lames",
+      characteristicId: ids.specificationId,
+      occurrence: 2,
+      detection: 5,
+    });
+    if (video.line === "B")
+      for (const [index, source] of [cause, fault].entries())
+        await addFmeaAction(db, manager, {
+          ...operation,
+          causeId: source.id,
+          ownerUserId: quality.userId,
+          description: index
+            ? "Vérifier la butée de dénudage"
+            : "Remplacer la matrice et contrôler cinq pièces",
+          dueDate: new Date(Date.now() + (index ? 4 : -2) * 86400000).toISOString().slice(0, 10),
+          actionType: "prevention",
+        });
+  }
   await transitionFmea(db, manager, {
     ...operation,
     action: "submitted",
@@ -127,8 +166,8 @@ export async function createProductionRecipeChain(
   });
 
   const profile = await createPlanPhaseProfile(db, admin, {
-    name: "Phases MEGA fictives",
-    version: 1,
+    name: `Phases ${tag} fictives`,
+    version: video?.line === "B" ? 2 : 1,
     phases: (["prototype", "prelaunch", "safe_launch", "production"] as const).map((code) => ({
       code,
       exitCriteria: ["Vérification interne du scénario fictif"],
@@ -137,7 +176,7 @@ export async function createProductionRecipeChain(
   const { revisionId: planId } = await createControlPlanFromPfmea(db, manager, {
     fmeaId: pfmea.id,
     profileId: profile.id,
-    code: "MEGA-PDS",
+    code: `${tag}-PDS`,
     name: "Contrôle du sertissage",
   });
   const [line] = (await getControlPlanRevision(db, quality, planId)).lines;
@@ -151,7 +190,7 @@ export async function createProductionRecipeChain(
     revisionId: planId,
     lineId: line.id,
     measurementMethod: "Lecture au micromètre",
-    measurementMeans: "MEGA-INS",
+    measurementMeans: `${tag}-INS`,
     sample: "5 pièces",
     frequency: "Toutes les heures",
     reactionPlan: "Arrêter puis isoler le lot",
@@ -163,10 +202,10 @@ export async function createProductionRecipeChain(
     performedAt: day(-2),
     dueAt: day(30),
     passed: true,
-    certificate: "MEGA-CERT-FICTIF",
+    certificate: `${tag}-CERT-FICTIF`,
   });
   const rules = await createMsaRuleSet(db, admin, {
-    code: "MEGA-MSA",
+    code: `${tag}-MSA`,
     version: 1,
     provenance: "Politique synthétique appliquée dans le jeu isolé",
     validated: true,
@@ -198,23 +237,35 @@ export async function createProductionRecipeChain(
   });
   const series = { characteristicId: ids.specificationId, instrumentId: ids.instrumentId };
   const firstMeasurementAt = Date.now() + 1000;
-  for (const [index, value] of [1.98, 2.02, 2, 2.03, 2.04, 2.01].entries()) {
+  const baseline = [1.98, 2.02, 2, 2.03, 2.04, 2.01];
+  const readings = video
+    ? Array.from({ length: 60 }, (_, i) =>
+        Number(
+          (
+            (baseline[i % 6] ?? 2) +
+            (i >= 48 ? (video.line === "B" ? 0.1 : 0.04) : 0) +
+            ((Math.floor(i / 6) % 3) - 1) * 0.01
+          ).toFixed(2),
+        ),
+      )
+    : baseline;
+  for (const [index, value] of readings.entries()) {
     await ingestMeasurement(db, quality, {
       ...series,
       value,
       unit: "mm",
       precision: 0.01,
-      lot: "MEGA-LOT-FICTIF",
+      lot: `${tag}-LOT-FICTIF`,
       measuredAt: new Date(firstMeasurementAt + index * 1000),
-      clientMutationId: `mega-recette-${index}`,
+      clientMutationId: `${tag}-recette-${index}`,
     });
   }
   const chart = await createSpcRuleSet(db, quality, {
-    code: "MEGA-SPC",
+    code: `${tag}-SPC`,
     version: 1,
     chartKind: "xbar_s",
     validated: false,
-    constants: { c4: 0.8, subgroupSize: 3, sigmaMultiplier: 0.1 },
+    constants: { c4: 0.8, subgroupSize: 3, sigmaMultiplier: video ? 2.5 : 0.1 },
     rules: [{ id: "mega-limites", kind: "beyond_limits", params: {} }],
   });
   await evaluateChart(db, quality, { ...series, ruleSetId: chart.id });
@@ -225,8 +276,9 @@ export async function createProductionRecipeChain(
   }
 
   const ppap = await createPpapProfile(db, quality, {
-    code: "MEGA-PPAP-18",
-    name: "Profil fictif MEGA",
+    code: `${tag}-PPAP-18`,
+    requirementId: video?.requirementId,
+    name: `Profil fictif ${tag}`,
     version: 1,
     elements: DEFAULT_PPAP_DEMO_PROFILE.elements.map((item) =>
       item.code === "dimensional_results"
@@ -247,13 +299,20 @@ export async function createProductionRecipeChain(
       },
     ],
   });
-  const evidence = Buffer.from("Contrôle fictif. Lot MEGA-LOT-FICTIF.\n", "utf8");
+  const evidence = Buffer.from(
+    video
+      ? `NEXA Cable Systems - contrôle synthétique - lot ${tag}
+Mesures en mm
+${readings.join("\n")}`
+      : "Contrôle fictif. Lot MEGA-LOT-FICTIF.\n",
+    "utf8",
+  );
   const file = await uploadProjectAttachment(
     db,
     admin,
     { projectId: ids.projectId, productRevisionId: ids.revisionId, kind: "other" },
     {
-      name: "mega-resultats-dimensionnels.txt",
+      name: video ? `${tag}-resultats.txt` : "mega-resultats-dimensionnels.txt",
       mimeType: "text/plain",
       sizeBytes: evidence.length,
       bytes: evidence,
@@ -262,7 +321,7 @@ export async function createProductionRecipeChain(
   const dossier = await createPpapSubmission(db, quality, {
     projectId: ids.projectId,
     productRevisionId: ids.revisionId,
-    code: "MEGA-PPAP-RECETTE",
+    code: `${tag}-PPAP-RECETTE`,
     level: 1,
     profileId: ppap.profileId,
   });
@@ -275,6 +334,20 @@ export async function createProductionRecipeChain(
     mandatoryMissing[0]?.requirementCode !== "dimensional_results"
   ) {
     throw new Error("Justificatifs obligatoires inattendus dans le PPAP de recette");
+  }
+  if (video?.line === "A" && mandatoryMissing[0]) {
+    await setPpapManualAttachment(db, quality, {
+      submissionId: dossier.id,
+      itemId: mandatoryMissing[0].id,
+      attachmentId: file.id,
+      reason: "Relevé des mesures du lot pilote",
+    });
+    await signPpapPsw(db, quality, {
+      submissionId: dossier.id,
+      statement: "Dossier de démonstration NEXA, sans homologation industrielle",
+      signatureIntent: "Figer la version pour présentation",
+      confirmed: true,
+    });
   }
   return {
     ...ids,

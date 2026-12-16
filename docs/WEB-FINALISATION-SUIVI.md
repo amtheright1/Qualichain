@@ -17,3 +17,11 @@ Actions client et fournisseur distinctes, filtre de partenaire, pagination masqu
 Contrôles · 5 tests ciblés sur cinq suites et TypeScript web réussis. Vérification navigateur à suivre.
 
 Reprise · Générer NEXA sur base exclusive, vérifier les pourcentages et les parcours avant et après la refonte.
+
+## Démonstration NEXA
+
+Générateur et lanceur indépendants. Trois projets, deux sites, comptes et justifications fictives, fil industriel de la PFMEA au PPAP. Les réinitialisations créent un nouveau dossier et basculent uniquement le pointeur après succès.
+
+Contrôles · Création isolée complète, deux réutilisations avec --prepare et TypeScript web. Aucun courriel externe.
+
+Reprise · Captures avant/après, contrôle Edge des profils et guide vidéo, puis validation générale et publication.

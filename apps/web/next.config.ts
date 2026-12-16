@@ -33,11 +33,13 @@ for (const candidate of [
 const nextConfig: NextConfig = {
   logging: { serverFunctions: false },
   distDir:
-    process.env.NEXT_ISOLATED_BUILD === "1"
-      ? ".next/chantier-01"
-      : process.env.NEXT_ISOLATED_BUILD === "2"
-        ? ".next/chantier-01-build"
-        : ".next",
+    process.env.NEXT_ISOLATED_BUILD === "nexa"
+      ? ".next/nexa"
+      : process.env.NEXT_ISOLATED_BUILD === "1"
+        ? ".next/chantier-01"
+        : process.env.NEXT_ISOLATED_BUILD === "2"
+          ? ".next/chantier-01-build"
+          : ".next",
   async headers() {
     return ["/activate", "/verify-email", "/reset-password"].map((source) => ({
       source,
