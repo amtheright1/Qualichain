@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Database } from "@qualichain/db";
 import {
   memberships,
   products,
@@ -6,6 +7,7 @@ import {
   projectPhases,
   projects,
   projectTeamMembers,
+  tenantRoles,
 } from "@qualichain/db/schema";
 import type { Role } from "@qualichain/domain";
 import { and, asc, eq } from "drizzle-orm";
@@ -34,6 +36,7 @@ import {
   sealIndustrialRouting,
 } from "../src/server/industrial-routing";
 import { decideIndustrialTask, saveIndustrialTask } from "../src/server/industrial-work";
+import { assignScopedProjectRole, saveTenantRole } from "../src/server/organization-governance";
 import {
   approveProductRevision,
   submitProductRevisionForReview,
@@ -200,7 +203,7 @@ type Scenario = {
     team?: string,
   ) => Promise<Actor>;
 };
-export async function addVideoRecords(db: DbExecutor, x: Scenario) {
+export async function addVideoRecords(db: Database, x: Scenario) {
   const { main, admin, first, second, kenitra, tanger, templateId, classId, unitId, instrumentId } =
     x;
   const third = randomUUID();
@@ -387,11 +390,34 @@ export async function addVideoRecords(db: DbExecutor, x: Scenario) {
     templateId,
     teamMembershipIds: [],
   });
+  const leadName = "Pilotage du programme";
+  await saveTenantRole(db, admin, {
+    scope: "project",
+    name: leadName,
+    description: "Planning et constitution de l’équipe sur le projet attribué",
+    permissions: ["apqp:read", "apqp:manage", "project:team_manage"],
+    status: "active",
+  });
+  const [leadRole] = await db
+    .select({ id: tenantRoles.id })
+    .from(tenantRoles)
+    .where(and(eq(tenantRoles.tenantId, main), eq(tenantRoles.name, leadName)));
+  if (!leadRole) throw Error("Rôle de pilotage absent");
   for (const [projectId, manager, quality, methods, done, offset] of [
     [first, x.manager, x.quality, x.methods, 10, -56],
     [second, leadB, qualityB, methodsB, 5, -36],
     [third, x.manager, x.quality, x.methods, 1, -2],
   ] as const) {
+    await assignScopedProjectRole(
+      db,
+      admin,
+      projectId,
+      await membership(manager),
+      leadRole.id,
+      false,
+      undefined,
+      true,
+    );
     const phases = await db
       .select()
       .from(projectPhases)

@@ -190,7 +190,7 @@ export async function createProductionRecipeChain(
     revisionId: planId,
     lineId: line.id,
     measurementMethod: "Lecture au micromètre",
-    measurementMeans: `${tag}-INS`,
+    measurementMeans: video ? (video.line === "A" ? "NX-INS" : "NX-INS-TNG") : `${tag}-INS`,
     sample: "5 pièces",
     frequency: "Toutes les heures",
     reactionPlan: "Arrêter puis isoler le lot",
@@ -301,7 +301,7 @@ export async function createProductionRecipeChain(
   });
   const evidence = Buffer.from(
     video
-      ? `NEXA Cable Systems - contrôle synthétique - lot ${tag}
+      ? `NEXA Cable Systems - contrôle synthétique - lot ${tag}-LOT-FICTIF
 Mesures en mm
 ${readings.join("\n")}`
       : "Contrôle fictif. Lot MEGA-LOT-FICTIF.\n",

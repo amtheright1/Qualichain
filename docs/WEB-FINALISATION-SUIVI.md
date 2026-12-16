@@ -49,3 +49,11 @@ Opt-in QUALICHAIN_DB=postgres, TLS vérifié, migrations avec verrou de session 
 Contrôles · PostgreSQL 17.12 local en TLS, 58 migrations, génération de deux organisations fictives, 13 comptes, 4 projets dont un témoin isolé et 4 fichiers privés. TypeScript sur sept workspaces et 12 tests ciblés réussis, dont restauration à 0057. Mise en ligne non effectuée.
 
 Reprise · Vérifier le build et Edge sur les deux moteurs, finir les contrôles UI, la documentation et la publication sans chemin personnel.
+
+## Portefeuille, administration et recette Edge
+
+La plateforme partage le menu rétractable et le focus du web. Mon travail distingue tâches en cours et en retard. Le script verify-nexa vérifie les profils, les aperçus de progression, les identifiants de preuves, la non-publication au poste, les exports et l’isolation. La dernière génération désigne explicitement les chefs via un rôle projet et rapproche les libellés des lots SPC et du PDS.
+
+Contrôles · Build de production en un worker, Edge PostgreSQL sur dix profils en plusieurs passages, 1366, 820 et 390 px. ZIP, PDF et Excel contrôlés. Imports CSV sur révision et gamme brouillons sans écrasement de la version figée. Tâche visible au planning et mesure importée. Nouvelle génération PGlite et réutilisation réussies après corrections des codes.
+
+Reprise · Suite Vitest à un worker en cours. Rejouer verify-nexa complet sur la génération locale, compiler la dernière interface, vérifier la branche publiable puis créer la PR.

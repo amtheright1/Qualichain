@@ -349,8 +349,8 @@ export const fr = {
   "spc.backToSpc": "Retour au SPC",
   "spc.demoTitle": "DÉMO — non normatif",
   "spc.demoNotice":
-    "Aucune constante, règle ou seuil validé n'est fourni. Les cartes, signaux, capabilité et normalité sont calculés de façon déterministe mais restent exploratoires (unvalidated) ; aucune conformité normative n'est établie.",
-  "spc.unvalidated": "unvalidated — non validé",
+    "Aucune constante, règle ou seuil validé n'est fourni. Les cartes, les signaux et les résultats de capabilité et de normalité restent exploratoires. Ils ne permettent pas de conclure à une conformité normative.",
+  "spc.unvalidated": "Non validé",
   "spc.characteristics": "Caractéristiques accessibles",
   "spc.characteristicsHelp": "Identité canonique conservée ; une seule caractéristique par ligne.",
   "spc.noCharacteristics": "Aucune caractéristique accessible.",

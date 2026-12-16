@@ -213,6 +213,11 @@ async function recipe() {
                   "nexa-methodes": "Ingénieur méthodes",
                   "nexa-metrologie": "Technicienne métrologie",
                   "nexa-operateur": "Opérateur de sertissage",
+                  "nexa-projet-tanger": "Cheffe de projet",
+                  "nexa-qualite-tanger": "Ingénieur qualité",
+                  "nexa-methodes-tanger": "Ingénieure méthodes",
+                  "nexa-operateur-tanger": "Opérateur de sertissage",
+                  "nexa-audit": "Auditrice interne",
                 } as Record<string, string>
               )[key] ?? displayName)
             : displayName,

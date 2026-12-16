@@ -58,6 +58,7 @@ const nextConfig: NextConfig = {
   ],
   serverExternalPackages: ["@electric-sql/pglite", "bcryptjs"],
   experimental: {
+    ...(process.env.NEXT_ISOLATED_BUILD === "nexa" ? { cpus: 1 } : {}),
     serverActions: {
       bodySizeLimit: "11mb",
     },

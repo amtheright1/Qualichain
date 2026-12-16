@@ -360,3 +360,47 @@ textarea:not(.input) {
   z-index: 20;
   pointer-events: none;
 }
+
+.governance-detail summary {
+  cursor: pointer;
+  padding: 5px 0;
+  font-weight: 650;
+  color: #16495c;
+}
+.permission-option {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.permission-option:hover {
+  background: #f3f7fb;
+}
+.permission-option:has(input:checked) {
+  border-color: #abdcd6;
+  background: #effaf8;
+}
+.permission-option:has(input:focus-visible) {
+  outline: 2px solid #1475ab;
+}
+.permission-copy .field-hint {
+  font-size: 13px;
+  color: #4b5e70;
+  line-height: 1.5;
+}
+.permission-option input {
+  accent-color: var(--accent-strong);
+}
+.reference-list .industrial-toolbar {
+  margin-top: 6px;
+}
+.content .stat-grid + .split {
+  margin-top: 18px;
+}
+@media (max-width: 640px) {
+  .portfolio-list a {
+    gap: 8px;
+  }
+  .table td:first-child a {
+    white-space: nowrap;
+  }
+}

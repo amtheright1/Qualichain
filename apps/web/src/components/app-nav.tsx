@@ -173,7 +173,9 @@ export function AppNav({ groups, fr = true }: { groups: NavGroup[]; fr?: boolean
           <span className="nav-group-label">{group.label}</span>
           <div className="nav-links">
             {group.items.map((item) => {
-              const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+              const active =
+                pathname === item.href ||
+                (item.href !== "/platform" && pathname.startsWith(`${item.href}/`));
               return (
                 <Link
                   key={item.href}

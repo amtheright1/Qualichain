@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AccessDenied, Badge, Card, PageHeader } from "@/components/ui";
+import { AccessDenied, Badge, Card, PageHeader, StatCard } from "@/components/ui";
 import { createTranslator, getLocale } from "@/lib/i18n";
 import { workLabels } from "@/lib/industrial-work-labels";
 import { industrialTaskChoices, listIndustrialWork } from "@/server/industrial-work";
@@ -19,9 +19,29 @@ export default async function MyWorkPage() {
       />
     );
   const work = await listIndustrialWork(db, actor);
+  const today = new Date().toISOString().slice(0, 10);
+  const outstanding = work.tasks.filter(
+    (task) => task.status !== "closed" && task.status !== "obsolete",
+  );
+  const late = outstanding.filter((task) => task.dueOn && task.dueOn < today);
+  const fr = locale === "fr";
   return (
     <>
       <PageHeader title={tr.title} />
+      <div className="stat-grid dashboard-counts">
+        <StatCard
+          tone="teal"
+          label={fr ? "Tâches en cours" : "Outstanding tasks"}
+          value={String(outstanding.length)}
+        />
+        <StatCard
+          tone="amber"
+          label={fr ? "Tâches en retard" : "Overdue tasks"}
+          value={String(late.length)}
+        />
+        <StatCard label={tr.deliverables} value={String(work.deliverables.length)} />
+        <StatCard label={tr.actions} value={String(work.actions.length)} />
+      </div>
       <div className="split">
         <div className="stack">
           <Card title={tr.tasks}>
@@ -32,7 +52,11 @@ export default async function MyWorkPage() {
                     <Link className="link" href={`/my-work/${task.projectId}#task-${task.id}`}>
                       {task.title}
                     </Link>{" "}
-                    · {task.dueOn ?? "—"} · {tr[task.priority]}{" "}
+                    ·{" "}
+                    <span className={late.includes(task) ? "portfolio-delay" : undefined}>
+                      {task.dueOn ?? "—"}
+                    </span>{" "}
+                    · {tr[task.priority]}{" "}
                     <Badge
                       tone={
                         industrialTaskChoices(task, actor.userId, false).length
