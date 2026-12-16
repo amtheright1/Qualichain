@@ -7,7 +7,7 @@ Version web vérifiée le 15 décembre 2026 au code `59b4312`. Voir le [rapport 
 Dans une nouvelle fenêtre PowerShell, utiliser le jeu préparé avec deux organisations, huit comptes, six mesures et un dossier PPAP sans PSW. Le serveur de recette est livré arrêté. Le dossier de la campagne automatisée reste séparé. Ne lancer qu’un serveur à la fois sur cette base.
 
 ```powershell
-Set-Location -LiteralPath '.'
+ # Depuis la racine du dépôt
 $recette = 'mega-02-prod-recette-55'
 $dossier = (Resolve-Path -LiteralPath ".data\$recette").Path
 $fichierEnv = Join-Path $dossier 'recette.env'
@@ -25,7 +25,7 @@ Ouvrir [la connexion](http://localhost:3122/login). Pour les identifiants, consu
 
 ## Créer une nouvelle recette isolée sur Windows
 
-Depuis `.`, avec Node.js 22 ou plus récent et pnpm 12.26.0, installer les dépendances si nécessaire avec `pnpm install --frozen-lockfile`. Ouvrir un terminal PowerShell et choisir un nom de dossier de recette inédit. Le jeu de données comprend deux entreprises. Il utilise des fichiers réservés à la recette pour PGlite, les justificatifs et la messagerie locale.
+Depuis la racine du dépôt, avec Node.js 22 ou plus récent et pnpm 12.26.0, installer les dépendances si nécessaire avec `pnpm install --frozen-lockfile`. Ouvrir un terminal PowerShell et choisir un nom de dossier de recette inédit. Le jeu de données comprend deux entreprises. Il utilise des fichiers réservés à la recette pour PGlite, les justificatifs et la messagerie locale.
 
 ```powershell
 $recette = 'mega-02-prod-ma-recette'

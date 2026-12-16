@@ -33,3 +33,11 @@ Menu rétractable, icônes par outil, navigation clavier, focus et formulaires, 
 Contrôles · Captures locales avant et après de l’accueil entreprise, des partenaires et du référentiel. Edge développement à 1366 et 390 px sur ces pages, accueil public et connexion, zéro erreur console et aucune largeur excédentaire de page. Taux 100 %, 50 %, 10 % vérifiés.
 
 Reprise · Recette des invitations et des écritures manuelles. Compléter les familles et emplacements puis la vérification des profils.
+
+## Gouvernance en situation et annuaire industriel
+
+Migration additive 0056 pour familles et emplacements. Renommage audité des familles, emplacements et ressources. Archivage motivé, verrou optimiste et refus si utilisé. Sélection active en PDS, gammes et import. Dialogue de création fermé après réussite.
+
+Contrôles · Edge développement, NEXA TEST avec alias +, vérification et attente, activation plateforme, deux sites, rôle organisationnel, invitation acceptée, un client et trois fournisseurs, création article. Aucune erreur React observée. Catalogue, gammes, import, PDS et restauration historique réussis sur bases isolées. Après incident V8 en threads, reprise réussie en processus séparé à un worker. TypeScript web réussi.
+
+Reprise · Recréer la démonstration autonome et rejouer les parcours en production. Contrôler la diffusion publique des chemins locaux et traiter les prérequis hébergeur.

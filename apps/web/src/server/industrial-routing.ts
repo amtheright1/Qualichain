@@ -94,6 +94,22 @@ function routingError(error: unknown): never {
   throw error;
 }
 
+async function checkLocation(db: DbExecutor, actor: Actor, siteId: string, id?: string) {
+  if (!id) return;
+  const [row] = await db
+    .select({ id: industrialLocations.id })
+    .from(industrialLocations)
+    .where(
+      and(
+        eq(industrialLocations.tenantId, actor.tenantId),
+        eq(industrialLocations.siteId, siteId),
+        eq(industrialLocations.id, id),
+        eq(industrialLocations.archived, false),
+      ),
+    )
+    .for("share");
+  if (!row) throw new ServiceError("industrial_location_parent", 409);
+}
 export async function createIndustrialLocation(db: DbExecutor, actor: Actor, raw: unknown) {
   assertOrganizationReferencePermission(actor, "reference:define");
   const data = industrialLocationSchema.parse(raw),
@@ -101,6 +117,7 @@ export async function createIndustrialLocation(db: DbExecutor, actor: Actor, raw
   try {
     return await db.transaction(async (tx) => {
       await activeSite(tx, actor, data.siteId);
+      await checkLocation(tx, actor, data.siteId, data.parentId);
       await tx.insert(industrialLocations).values({ id, tenantId: actor.tenantId, ...data });
       await audit(tx, actor, "reference.location_created", "industrial_location", id, data);
       return id;
@@ -117,6 +134,7 @@ export async function createIndustrialResource(db: DbExecutor, actor: Actor, raw
   try {
     return await db.transaction(async (tx) => {
       await activeSite(tx, actor, data.siteId);
+      await checkLocation(tx, actor, data.siteId, data.locationId);
       await tx.insert(industrialResources).values({ id, tenantId: actor.tenantId, ...data });
       await audit(tx, actor, "reference.resource_created", "industrial_resource", id, data);
       return id;
@@ -396,6 +414,7 @@ async function changeRouting(
 export async function saveIndustrialRoutingOperation(db: DbExecutor, actor: Actor, raw: unknown) {
   const input = industrialRoutingOperationSchema.parse(raw);
   return changeRouting(db, actor, input, "reference.routing_operation_saved", async (tx, route) => {
+    await checkLocation(tx, actor, route.siteId, input.workstationId);
     const { code, name, sequence } = input;
     const data = {
       code,

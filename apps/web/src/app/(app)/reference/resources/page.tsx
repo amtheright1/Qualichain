@@ -8,6 +8,7 @@ import { hasOrganizationReferencePermission } from "@/server/industrial-referenc
 import { industrialDirectory } from "@/server/industrial-routing";
 import { actorHasPermission } from "@/server/services";
 import { requireRequestContext } from "@/server/session";
+import { DirectoryControls } from "../directory-controls";
 import { ReferenceBreadcrumb } from "../industrial-ui";
 
 export default async function ResourceDirectoryPage() {
@@ -22,10 +23,12 @@ export default async function ResourceDirectoryPage() {
     .filter((item) => item.status === "active")
     .map((item) => ({ value: item.id, label: `${item.code} · ${item.name}` }));
   const siteName = (id: string) => directory.sites.find((site) => site.id === id)?.name ?? "—";
-  const places = directory.locations.map((item) => ({
-    value: item.id,
-    label: `${siteName(item.siteId)} · ${tr(item.kind)} · ${item.code} · ${item.name}`,
-  }));
+  const places = directory.locations
+    .filter((item) => !item.archived)
+    .map((item) => ({
+      value: item.id,
+      label: `${siteName(item.siteId)} · ${tr(item.kind)} · ${item.code} · ${item.name}`,
+    }));
   return (
     <>
       <ReferenceBreadcrumb locale={locale} items={[{ label: tr("means") }]} />
@@ -109,6 +112,15 @@ export default async function ResourceDirectoryPage() {
                   <Badge>{tr(row.kind)}</Badge> {siteName(row.siteId)} · {row.code} · {row.name}
                   {row.parentId &&
                     ` · ${tr("parentLocation")} ${directory.locations.find((item) => item.id === row.parentId)?.code ?? "—"}`}
+                  <div className="industrial-toolbar">
+                    <DirectoryControls
+                      row={row}
+                      target="location"
+                      define={define}
+                      archive={archive}
+                      locale={locale}
+                    />
+                  </div>
                 </li>
               ))}
             </ul>
@@ -144,6 +156,15 @@ export default async function ResourceDirectoryPage() {
                       <td>
                         <div className="industrial-toolbar">
                           <Badge>{tr(resource.status)}</Badge>
+                          {resource.status !== "archived" && (
+                            <DirectoryControls
+                              row={resource}
+                              target="resource"
+                              define={define}
+                              archive={false}
+                              locale={locale}
+                            />
+                          )}
                           {resource.status !== "archived" && (define || archive) && (
                             <IndustrialPanel title={tr("resourceState")} locale={locale}>
                               <IndustrialForm

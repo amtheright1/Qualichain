@@ -371,7 +371,10 @@ async function recipe() {
         })
       : null;
     const customerSymbol = productionFixture
-      ? await createCustomerSymbol(tx, admin, { code: "SYM-MEGA", label: "Symbole fictif MEGA" })
+      ? await createCustomerSymbol(tx, admin, {
+          code: video ? "SYM-NX" : "SYM-MEGA",
+          label: video ? "Marquage fictif NEXA" : "Symbole fictif MEGA",
+        })
       : null;
     if (customerRequirement)
       await versionIndustrialCustomerClassification(tx, admin, {
@@ -380,7 +383,7 @@ async function recipe() {
         code: `${tag}-CLASSE`,
         classId,
         label: "Sertissage critique fictif",
-        symbol: "S-MEGA",
+        symbol: video ? "S-NX" : "S-MEGA",
         requirementId: customerRequirement.id,
       });
     const dimension = await createCharacteristic(tx, admin, {
@@ -436,7 +439,7 @@ async function recipe() {
     rotatedPage.setRotation(degrees(90));
     rotatedPage.drawText(`${tag} - Vue complementaire`, { x: 80, y: 750 });
     const drawingFile = {
-      name: "mega-plan.pdf",
+      name: video ? "NX-CAB-plan.pdf" : "mega-plan.pdf",
       mimeType: "application/pdf",
       bytes: Buffer.from(await pdf.save()),
     };

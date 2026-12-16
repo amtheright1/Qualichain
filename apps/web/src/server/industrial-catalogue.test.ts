@@ -14,9 +14,11 @@ import { describe, expect, it } from "vitest";
 import {
   archiveIndustrialParty,
   createIndustrialFamily,
+  editIndustrialDirectory,
   getIndustrialArticleDetails,
   getIndustrialParty,
   linkIndustrialArticleReference,
+  listIndustrialFamilies,
   listIndustrialParties,
   saveIndustrialArticleDetails,
   saveIndustrialParty,
@@ -79,6 +81,44 @@ describe("industrial catalogue", () => {
       ).rejects.toThrow();
       await expect(
         createIndustrialFamily(db, other, { code: "STR", name: "Structure", parentId: family }),
+      ).rejects.toMatchObject({ code: "industrial_catalogue_reference" });
+      const unused = await createIndustrialFamily(db, actor, { code: "LOT", name: "Hors série" });
+      const version = async (id: string) =>
+        (await listIndustrialFamilies(db, actor)).find((f) => f.id === id)?.updatedAt.toISOString();
+      const change = {
+        id: unused,
+        expectedUpdatedAt: await version(unused),
+        target: "family",
+        action: "rename",
+        name: "Réserve",
+        reason: "Essai",
+      };
+      await expect(editIndustrialDirectory(db, other, change)).rejects.toThrow();
+      await expect(
+        editIndustrialDirectory(db, { ...actor, siteId: randomUUID() }, change),
+      ).rejects.toThrow();
+      await editIndustrialDirectory(db, actor, change);
+      await expect(editIndustrialDirectory(db, actor, change)).rejects.toMatchObject({
+        code: "industrial_catalogue_conflict",
+      });
+      const retire = { ...change, action: "archive", expectedUpdatedAt: await version(unused) };
+      await expect(
+        editIndustrialDirectory(
+          db,
+          { ...actor, organizationPermissions: ["reference:define"] },
+          retire,
+        ),
+      ).rejects.toMatchObject({ code: "forbidden" });
+      await expect(
+        editIndustrialDirectory(db, actor, {
+          ...retire,
+          id: family,
+          expectedUpdatedAt: await version(family),
+        }),
+      ).rejects.toMatchObject({ code: "industrial_directory_used" });
+      await editIndustrialDirectory(db, actor, retire);
+      await expect(
+        createIndustrialFamily(db, actor, { code: "SUB", name: "Enfant", parentId: unused }),
       ).rejects.toMatchObject({ code: "industrial_catalogue_reference" });
       const [article] = await db.select().from(products).where(eq(products.id, productId));
       if (!article) throw new Error("Missing article");

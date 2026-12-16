@@ -153,7 +153,9 @@ async function lookupImportReferences(
     const families = await db
       .select({ id: industrialFamilies.id, code: industrialFamilies.code })
       .from(industrialFamilies)
-      .where(eq(industrialFamilies.tenantId, tenantId));
+      .where(
+        and(eq(industrialFamilies.tenantId, tenantId), eq(industrialFamilies.archived, false)),
+      );
     return new Map(families.map((row) => [row.code, row.id]));
   }
   if (category === "resource") {

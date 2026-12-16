@@ -516,6 +516,8 @@ export const industrialFamilies = pgTable(
       .references(() => tenants.id, { onDelete: "restrict" }),
     parentId: uuid("parent_id"),
     code: text("code").notNull(),
+    archived: boolean("archived").notNull().default(false),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     name: text("name").notNull(),
   },
   (row) => [
@@ -672,6 +674,8 @@ export const industrialLocations = pgTable("industrial_locations", {
   parentId: uuid("parent_id"),
   kind: text("kind").$type<"workshop" | "line" | "station">().notNull(),
   code: text("code").notNull(),
+  archived: boolean("archived").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   name: text("name").notNull(),
 });
 export const industrialResources = pgTable("industrial_resources", {

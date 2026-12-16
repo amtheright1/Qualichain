@@ -63,3 +63,15 @@ export const coreToolReferenceContextSchema = z.object({
   module: z.enum(["apqp", "fmea", "control_plan", "msa", "spc", "ppap"]),
   customerId: z.uuid().optional(),
 });
+
+export const industrialDirectoryEditSchema = z
+  .object({
+    id: z.uuid(),
+    expectedUpdatedAt: z.iso.datetime(),
+    target: z.enum(["family", "location", "resource"]),
+    action: z.enum(["rename", "archive"]),
+    name: name.optional(),
+    reason: z.string().trim().min(1).max(500),
+  })
+  .refine((v) => v.action !== "rename" || v.name !== undefined, { path: ["name"] })
+  .refine((v) => v.target !== "resource" || v.action === "rename");

@@ -10,6 +10,7 @@ import {
 import { createTestDatabase } from "@qualichain/db/test-utils";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
+import { editIndustrialDirectory } from "./industrial-catalogue";
 import {
   addIndustrialOperationUse,
   createIndustrialLocation,
@@ -72,6 +73,36 @@ it("builds versioned routings with relational transitions, site-bound means and 
         code: "LI-01",
         name: "Ligne",
         parentId: workshop,
+      }),
+    ).rejects.toMatchObject({ code: "industrial_location_parent" });
+    const keeper: Actor = {
+      ...actor,
+      organizationPermissions: ["reference:define", "reference:archive"],
+    };
+    const temp = await createIndustrialLocation(db, actor, {
+      siteId,
+      kind: "workshop",
+      name: "Essais",
+      code: "TEMP",
+    });
+    const rows = (await industrialDirectory(db, keeper)).locations;
+    const retire = (id: string) =>
+      editIndustrialDirectory(db, keeper, {
+        target: "location",
+        id,
+        action: "archive",
+        reason: "Fin de ligne",
+        expectedUpdatedAt: rows.find((r) => r.id === id)?.updatedAt.toISOString(),
+      });
+    await expect(retire(workshop)).rejects.toMatchObject({ code: "industrial_directory_used" });
+    await retire(temp);
+    await expect(
+      createIndustrialResource(db, actor, {
+        siteId,
+        kind: "machine",
+        code: "TEMP-M",
+        name: "Sertir",
+        locationId: temp,
       }),
     ).rejects.toMatchObject({ code: "industrial_location_parent" });
     const machine = await createIndustrialResource(db, actor, {

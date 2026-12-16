@@ -95,7 +95,7 @@ export default async function RoutingPage({ params }: { params: Promise<{ id: st
       ),
   ]);
   const stationOptions = directory.locations
-    .filter((row) => row.siteId === version.siteId && row.kind === "station")
+    .filter((row) => !row.archived && row.siteId === version.siteId && row.kind === "station")
     .map((row) => ({ value: row.id, label: `${row.code} · ${row.name}` }));
   const targets = [
     ...directory.resources

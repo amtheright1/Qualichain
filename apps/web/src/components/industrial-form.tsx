@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useActionState, useId, useState } from "react";
+import { type ReactNode, useActionState, useEffect, useId, useRef, useState } from "react";
 import { type IndustrialOperation, industrialAction } from "@/actions/industrial-reference";
 import { EMPTY_FORM_STATE } from "@/lib/form-state";
 import { type Locale, translate, translateDynamic } from "@/lib/i18n/dictionaries";
@@ -52,6 +52,10 @@ export function IndustrialForm({
     industrial_applicability_conflict: tr("stale"),
     industrial_article_conflict: tr("stale"),
     industrial_catalogue_conflict: tr("stale"),
+    industrial_directory_used:
+      locale === "fr"
+        ? "Cet élément est encore utilisé. Vérifiez ses rattachements avant archivage."
+        : "This entry is still in use. Check its links before archiving.",
     industrial_catalogue_reference: tr("invalidScope"),
     industrial_catalogue_duplicate: tr("duplicate"),
     industrial_bom_conflict: tr("stale"),
@@ -103,9 +107,27 @@ export function IndustrialForm({
     unknown: tr("unknown"),
   } as Record<string, string>;
   const errors = state.fieldErrors ?? {};
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (state.error) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    if (
+      state.success &&
+      !state.result &&
+      [
+        "party",
+        "family",
+        "directoryEdit",
+        "product",
+        "industrialLocation",
+        "industrialResource",
+      ].includes(operation)
+    ) {
+      form.current?.closest("dialog")?.close("saved");
+    }
+  }, [state, operation]);
 
   return (
-    <form action={action} className="form" id={formId}>
+    <form ref={form} action={action} className="form" id={formId}>
       {Object.entries(hidden ?? {}).map(([key, value]) => (
         <input key={key} type="hidden" name={key} value={value} />
       ))}
@@ -204,6 +226,12 @@ export function IndustrialPanel({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(false), 3500);
+    return () => clearTimeout(timer);
+  }, [saved]);
   const titleId = useId();
   return (
     <>
@@ -218,7 +246,15 @@ export function IndustrialPanel({
       >
         {title}
       </button>
-      <dialog className="industrial-panel" aria-labelledby={titleId} onClose={() => setOpen(false)}>
+      <dialog
+        className="industrial-panel"
+        aria-labelledby={titleId}
+        onClose={(event) => {
+          setOpen(false);
+          setSaved(event.currentTarget.returnValue === "saved");
+          event.currentTarget.returnValue = "";
+        }}
+      >
         <div className="industrial-panel-head">
           <h2 id={titleId}>{title}</h2>
           <button
@@ -231,6 +267,11 @@ export function IndustrialPanel({
         </div>
         {open && children}
       </dialog>
+      {saved && (
+        <span className="save-notice" role="status">
+          {industrialLabels(locale)("saved")}
+        </span>
+      )}
     </>
   );
 }

@@ -502,9 +502,11 @@ async function planWorkstations(db: DbExecutor, actor: Actor, siteId: string | n
         eq(industrialLocations.tenantId, actor.tenantId),
         eq(industrialLocations.siteId, siteId),
         eq(industrialLocations.kind, "station"),
+        eq(industrialLocations.archived, false),
       ),
     )
-    .orderBy(asc(industrialLocations.code));
+    .orderBy(asc(industrialLocations.code))
+    .for("share");
 }
 
 export async function listControlPlanVerificationOptions(

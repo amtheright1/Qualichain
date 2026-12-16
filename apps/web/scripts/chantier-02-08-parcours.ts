@@ -266,7 +266,7 @@ export async function createProductionRecipeChain(
     chartKind: "xbar_s",
     validated: false,
     constants: { c4: 0.8, subgroupSize: 3, sigmaMultiplier: video ? 2.5 : 0.1 },
-    rules: [{ id: "mega-limites", kind: "beyond_limits", params: {} }],
+    rules: [{ id: video ? `${tag}-limites` : "mega-limites", kind: "beyond_limits", params: {} }],
   });
   await evaluateChart(db, quality, { ...series, ruleSetId: chart.id });
   const capability = await recordCapabilityStudy(db, quality, { ...series, d2: 1.128 });

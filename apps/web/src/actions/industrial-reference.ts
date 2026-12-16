@@ -23,6 +23,7 @@ import {
 import {
   archiveIndustrialParty,
   createIndustrialFamily,
+  editIndustrialDirectory,
   linkIndustrialArticleReference,
   saveIndustrialArticleDetails,
   saveIndustrialParty,
@@ -86,6 +87,7 @@ export type IndustrialOperation =
   | "close"
   | "party"
   | "partyArchive"
+  | "directoryEdit"
   | "family"
   | "articleDetails"
   | "articleReference"
@@ -296,6 +298,9 @@ export async function industrialAction(
         break;
       case "partyArchive":
         await archiveIndustrialParty(db, actor, values);
+        break;
+      case "directoryEdit":
+        await editIndustrialDirectory(db, actor, values);
         break;
       case "family":
         await createIndustrialFamily(db, actor, values);

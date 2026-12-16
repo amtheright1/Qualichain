@@ -5,7 +5,9 @@ import {
   industrialCustomerClassifications,
   industrialCustomerRequirements,
   industrialFamilies,
+  industrialLocations,
   industrialParties,
+  industrialResources,
   products,
 } from "@qualichain/db/schema";
 import {
@@ -13,6 +15,7 @@ import {
   industrialArticleReferenceSchema,
   industrialCustomerClassificationSchema,
   industrialCustomerRequirementSchema,
+  industrialDirectoryEditSchema,
   industrialFamilySchema,
   industrialPartyArchiveSchema,
   industrialPartySchema,
@@ -27,10 +30,22 @@ import {
   ServiceError,
 } from "./services";
 
-const nextClock = (column: typeof products.updatedAt | typeof industrialParties.updatedAt) =>
+const nextClock = (
+  column:
+    | typeof products.updatedAt
+    | typeof industrialParties.updatedAt
+    | typeof industrialLocations.updatedAt
+    | typeof industrialFamilies.updatedAt
+    | typeof industrialResources.updatedAt,
+) =>
   sql`greatest(clock_timestamp(), date_trunc('milliseconds', ${column}) + interval '1 millisecond')`;
 const atVersion = (
-  column: typeof products.updatedAt | typeof industrialParties.updatedAt,
+  column:
+    | typeof products.updatedAt
+    | typeof industrialParties.updatedAt
+    | typeof industrialLocations.updatedAt
+    | typeof industrialFamilies.updatedAt
+    | typeof industrialResources.updatedAt,
   version: string,
 ) => sql`date_trunc('milliseconds', ${column}) = ${version}::timestamptz`;
 
@@ -231,8 +246,10 @@ export async function createIndustrialFamily(db: DbExecutor, actor: Actor, raw: 
           and(
             eq(industrialFamilies.tenantId, actor.tenantId),
             eq(industrialFamilies.id, values.parentId),
+            eq(industrialFamilies.archived, false),
           ),
-        );
+        )
+        .for("share");
       if (!parent) throw new ServiceError("industrial_catalogue_reference", 404);
     }
     await tx.insert(industrialFamilies).values({ id, tenantId: actor.tenantId, ...values });
@@ -250,8 +267,13 @@ export async function saveIndustrialArticleDetails(db: DbExecutor, actor: Actor,
         .select({ id: industrialFamilies.id })
         .from(industrialFamilies)
         .where(
-          and(eq(industrialFamilies.tenantId, actor.tenantId), eq(industrialFamilies.id, familyId)),
-        );
+          and(
+            eq(industrialFamilies.tenantId, actor.tenantId),
+            eq(industrialFamilies.id, familyId),
+            eq(industrialFamilies.archived, false),
+          ),
+        )
+        .for("share");
       if (!family) throw new ServiceError("industrial_catalogue_reference", 404);
     }
     const [product] = await tx
@@ -481,6 +503,74 @@ export async function versionIndustrialCustomerClassification(
           classId: input.classId,
           requirementId: input.requirementId,
         },
+      };
+    },
+  );
+}
+
+/** Keep stable codes and ancestry. Unlink live dependencies before retiring a directory entry. */
+export async function editIndustrialDirectory(db: DbExecutor, actor: Actor, raw: unknown) {
+  const { id, target, expectedUpdatedAt, action, name, reason } =
+    industrialDirectoryEditSchema.parse(raw);
+  const archive = action === "archive";
+  assertOrganizationReferencePermission(actor, archive ? "reference:archive" : "reference:define");
+  const table =
+    target === "family"
+      ? industrialFamilies
+      : target === "location"
+        ? industrialLocations
+        : industrialResources;
+  return auditMutation(
+    db,
+    actor,
+    archive ? "reference.directory_archived" : "reference.directory_renamed",
+    `industrial_${target}`,
+    async (tx) => {
+      const [entry] = await tx
+        .select({ name: table.name })
+        .from(table)
+        .where(
+          and(
+            eq(table.id, id),
+            eq(table.tenantId, actor.tenantId),
+            atVersion(table.updatedAt, expectedUpdatedAt),
+            "archived" in table
+              ? eq(table.archived, false)
+              : sql`${industrialResources.status} <> 'archived'`,
+          ),
+        )
+        .for("update");
+      if (!entry) throw new ServiceError("industrial_catalogue_conflict", 409);
+      if (archive) {
+        const occupied =
+          target === "family"
+            ? (
+                await tx
+                  .select({ used: sql<number>`1` })
+                  .from(sql`(SELECT 1 FROM industrial_families WHERE tenant_id=${actor.tenantId} AND parent_id=${id} AND NOT archived
+ UNION ALL SELECT 1 FROM products WHERE tenant_id=${actor.tenantId} AND family_id=${id} LIMIT 1) AS dependencies`)
+              ).length
+            : (
+                await tx
+                  .select({ used: sql<number>`1` })
+                  .from(sql`(SELECT 1 FROM industrial_locations WHERE tenant_id=${actor.tenantId} AND parent_id=${id} AND NOT archived
+ UNION ALL SELECT 1 FROM industrial_resources WHERE tenant_id=${actor.tenantId} AND location_id=${id}
+ UNION ALL SELECT 1 FROM industrial_routing_operations WHERE tenant_id=${actor.tenantId} AND workstation_id=${id}
+ UNION ALL SELECT 1 FROM control_plan_lines WHERE tenant_id=${actor.tenantId} AND workstation_id=${id} LIMIT 1) AS dependencies`)
+              ).length;
+        if (occupied) throw new ServiceError("industrial_directory_used", 409);
+      }
+      await tx
+        .update(table)
+        .set({
+          ...(archive ? { archived: true } : { name }),
+          updatedAt: nextClock(table.updatedAt),
+        })
+        .where(and(eq(table.tenantId, actor.tenantId), eq(table.id, id)));
+      return {
+        id,
+        result: id,
+        metadata: { reason, previousName: entry.name, name: archive ? entry.name : name },
       };
     },
   );

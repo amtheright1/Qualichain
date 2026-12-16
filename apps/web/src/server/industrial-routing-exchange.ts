@@ -154,6 +154,7 @@ export async function prepareRoutingExchangeRows(db: DbExecutor, actor: Actor, r
         and(
           eq(industrialLocations.tenantId, tenantId),
           eq(industrialLocations.kind, "station"),
+          eq(industrialLocations.archived, false),
           inArray(
             industrialLocations.code,
             rows.map((row) => code(row.workstationCode)),

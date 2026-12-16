@@ -34,10 +34,12 @@ export async function CatalogueDetails({
     listIndustrialBomUsage(db, actor, article.id),
   ]);
   if (!details) return null;
-  const familyOptions = families.map((row) => ({
-    value: row.id,
-    label: `${row.code} · ${row.name}`,
-  }));
+  const familyOptions = families
+    .filter((row) => !row.archived)
+    .map((row) => ({
+      value: row.id,
+      label: `${row.code} · ${row.name}`,
+    }));
   return (
     <>
       <Card

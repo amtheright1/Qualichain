@@ -12,6 +12,7 @@ import {
   scopeKey,
   workspaceArticles,
 } from "@/lib/reference-workspace";
+import { listIndustrialFamilies } from "@/server/industrial-catalogue";
 import {
   hasOrganizationReferencePermission,
   listIndustrialScopes,
@@ -19,6 +20,7 @@ import {
 } from "@/server/industrial-reference";
 import { listIndustrialSavedViews } from "@/server/industrial-table-actions";
 import { actorHasPermission } from "@/server/services";
+import { DirectoryControls } from "../directory-controls";
 import { IndustrialTable, ReferenceBreadcrumb, ReferenceScope } from "../industrial-ui";
 
 export default async function ArticlesPage({
@@ -41,9 +43,10 @@ export default async function ArticlesPage({
     );
   const globalCatalogue =
     !work.scope && hasOrganizationReferencePermission(work.actor, "reference:read");
-  const [articles, views] = await Promise.all([
+  const [articles, views, families] = await Promise.all([
     workspaceArticles(work),
     globalCatalogue ? listIndustrialSavedViews(work.db, work.actor, "articles") : [],
+    globalCatalogue ? listIndustrialFamilies(work.db, work.actor) : [],
   ]);
   const define = hasOrganizationReferencePermission(work.actor, "reference:define");
   const create =
@@ -71,6 +74,26 @@ export default async function ArticlesPage({
         title={tr("articles")}
         actions={
           <div className="industrial-toolbar">
+            {globalCatalogue && define && (
+              <IndustrialPanel title={tr("newFamily")} locale={locale}>
+                <IndustrialForm
+                  locale={locale}
+                  operation="family"
+                  fields={[
+                    { name: "code", label: tr("code"), required: true },
+                    { name: "name", label: tr("designation"), required: true },
+                    {
+                      name: "parentId",
+                      label: tr("parentFamily"),
+                      type: "select",
+                      options: families
+                        .filter((item) => !item.archived)
+                        .map((item) => ({ value: item.id, label: `${item.code} · ${item.name}` })),
+                    },
+                  ]}
+                />
+              </IndustrialPanel>
+            )}
             {create && (
               <IndustrialPanel title={tr("newArticle")} locale={locale}>
                 <IndustrialForm
@@ -122,6 +145,34 @@ export default async function ArticlesPage({
       />
       <div className="stack">
         <ReferenceScope locale={locale} path="/reference/articles" work={work} />
+        {families.length > 0 && (
+          <details className="governance-detail">
+            <summary>
+              {tr("families")} ({families.length})
+            </summary>
+            <ul className="reference-list">
+              {families.map((f) => (
+                <li key={f.id}>
+                  <strong>{f.code}</strong> · {f.name}
+                  {f.parentId &&
+                    " · " +
+                      tr("parentFamily") +
+                      " " +
+                      families.find((row) => row.id === f.parentId)?.code}
+                  <div className="industrial-toolbar">
+                    <DirectoryControls
+                      locale={locale}
+                      row={f}
+                      target="family"
+                      define={define}
+                      archive={hasOrganizationReferencePermission(work.actor, "reference:archive")}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <IndustrialTable
           locale={locale}
           query={query}
